@@ -17,7 +17,9 @@ use App\Modules\Finance\Services\BankReconciliationService;
 use App\Modules\Organization\Models\User;
 use DomainException;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Lazy;
 use Livewire\Attributes\Url;
@@ -273,12 +275,6 @@ class BankReconciliationWorkbench extends Component
     {
         $tenantId = (int) app(TenantContext::class)->requireTenantId();
 
-        $accounts = CashBankAccount::query()
-            ->where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->orderBy('account_code')
-            ->get();
-
         $session = null;
         $unreconciledStatementLines = collect();
         $unreconciledTransactions = collect();
@@ -299,6 +295,7 @@ class BankReconciliationWorkbench extends Component
                     ->where('cash_bank_account_id', $session->cash_bank_account_id)
                     ->where('match_status', BankStatementLineMatchStatusEnum::UNMATCHED)
                     ->orderBy('value_date')
+                    ->limit(100)
                     ->get();
 
                 $unreconciledTransactions = CashBankTransaction::query()
@@ -306,6 +303,7 @@ class BankReconciliationWorkbench extends Component
                     ->where('cash_bank_account_id', $session->cash_bank_account_id)
                     ->where('is_reconciled', false)
                     ->orderBy('transaction_date')
+                    ->limit(100)
                     ->get();
 
                 $matches = $session->matches;
@@ -320,7 +318,7 @@ class BankReconciliationWorkbench extends Component
             ->get();
 
         return view('livewire.finance.bank-reconciliation-workbench', [
-            'accounts' => $accounts,
+            'accounts' => $this->accounts(),
             'session' => $session,
             'sessionsList' => $sessionsList,
             'unreconciledStatementLines' => $unreconciledStatementLines,
@@ -328,5 +326,21 @@ class BankReconciliationWorkbench extends Component
             'matches' => $matches,
             'difference' => $difference,
         ]);
+    }
+
+    /**
+     * @return Collection<int, CashBankAccount>
+     */
+    #[Computed]
+    public function accounts(): Collection
+    {
+        $tenantId = (int) app(TenantContext::class)->requireTenantId();
+
+        return CashBankAccount::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->orderBy('account_code')
+            ->limit(100)
+            ->get();
     }
 }

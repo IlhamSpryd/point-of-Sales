@@ -14,7 +14,9 @@ use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\User;
 use DomainException;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -161,8 +163,6 @@ class FixedAssetManager extends Component
         }
 
         $assets = $query->latest('id')->paginate(15);
-        $categories = FixedAssetCategory::query()->where('tenant_id', $tenantId)->get();
-        $stores = Store::query()->where('tenant_id', $tenantId)->get();
 
         $selectedAsset = $this->selectedAssetId
             ? FixedAsset::query()->where('tenant_id', $tenantId)->with(['schedules', 'category'])->find($this->selectedAssetId)
@@ -170,9 +170,31 @@ class FixedAssetManager extends Component
 
         return view('livewire.finance.fixed-asset-manager', [
             'assets' => $assets,
-            'categories' => $categories,
-            'stores' => $stores,
+            'categories' => $this->categories(),
+            'stores' => $this->stores(),
             'selectedAsset' => $selectedAsset,
         ]);
+    }
+
+    /**
+     * @return Collection<int, FixedAssetCategory>
+     */
+    #[Computed]
+    public function categories(): Collection
+    {
+        $tenantId = (int) app(TenantContext::class)->requireTenantId();
+
+        return FixedAssetCategory::query()->where('tenant_id', $tenantId)->limit(100)->get();
+    }
+
+    /**
+     * @return Collection<int, Store>
+     */
+    #[Computed]
+    public function stores(): Collection
+    {
+        $tenantId = (int) app(TenantContext::class)->requireTenantId();
+
+        return Store::query()->where('tenant_id', $tenantId)->limit(100)->get();
     }
 }

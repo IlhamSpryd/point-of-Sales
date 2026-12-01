@@ -9,7 +9,9 @@ use App\Livewire\Concerns\RequiresTenantContext;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ShelfLabel;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -19,6 +21,8 @@ class ShelfLabelManager extends Component
     use WithPagination;
 
     public string $search = '';
+
+    public string $productSearch = '';
 
     public string $statusFilter = 'ALL'; // ALL, PENDING, PRINTED
 
@@ -106,11 +110,28 @@ class ShelfLabelManager extends Component
             ->orderByDesc('id');
 
         $labels = $query->paginate(15);
-        $products = Product::where('tenant_id', $tenantId)->orderBy('id')->get();
 
         return view('livewire.retail.shelf-label-manager', [
             'labels' => $labels,
-            'products' => $products,
+            'products' => $this->products(),
         ]);
+    }
+
+    /**
+     * @return Collection<int, Product>
+     */
+    #[Computed]
+    public function products(): Collection
+    {
+        $tenantId = (int) app(TenantContext::class)->requireTenantId();
+
+        return Product::where('tenant_id', $tenantId)
+            ->when($this->productSearch !== '', function ($q): void {
+                $term = '%'.trim($this->productSearch).'%';
+                $q->where(fn ($sub) => $sub->where('product_name', 'like', $term)->orWhere('product_code', 'like', $term));
+            })
+            ->orderBy('id')
+            ->limit(100)
+            ->get(['id', 'product_name', 'product_code', 'product_price']);
     }
 }

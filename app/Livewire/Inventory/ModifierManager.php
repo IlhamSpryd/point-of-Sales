@@ -8,18 +8,16 @@ use App\Modules\Catalog\Services\MenuCacheService;
 use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\Modifier;
 use App\Modules\Inventory\Models\ModifierGroup;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class ModifierManager extends Component
 {
     use RequiresTenantContext;
-
-    public $groups = [];
-
-    public $ingredients = [];
 
     // Form State untuk Group
     public $showGroupForm = false;
@@ -59,21 +57,39 @@ class ModifierManager extends Component
         }
     }
 
-    public function mount()
+    public function mount(): void
     {
         $this->loadData();
-        $this->ingredients = Ingredient::where('is_active', true)->orderBy('name')->get();
     }
 
-    public function loadData()
+    public function loadData(): void
     {
-        $this->groups = ModifierGroup::with(['modifiers.ingredients'])->orderBy('id')->get();
+        unset($this->groups, $this->ingredients);
+    }
+
+    /**
+     * @return Collection<int, Ingredient>
+     */
+    #[Computed]
+    public function ingredients(): Collection
+    {
+        return Ingredient::where('is_active', true)->orderBy('name')->limit(100)->get();
+    }
+
+    /**
+     * @return Collection<int, ModifierGroup>
+     */
+    #[Computed]
+    public function groups(): Collection
+    {
+        return ModifierGroup::with(['modifiers.ingredients'])->orderBy('id')->limit(100)->get();
     }
 
     public function render()
     {
-        return view('livewire.inventory.modifier-manager')
-            ->layout('layouts.app');
+        return view('livewire.inventory.modifier-manager', [
+            'groups' => $this->groups(),
+        ])->layout('layouts.app');
     }
 
     // --- GROUP ACTIONS ---

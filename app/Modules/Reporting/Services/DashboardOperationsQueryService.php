@@ -171,26 +171,65 @@ class DashboardOperationsQueryService
         $stores = DB::table('stores')->where('tenant_id', $tenantId)->where('is_active', true)
             ->select('id', 'name', 'code', DB::raw("COALESCE(address, 'Jakarta') as district"))->get();
 
+        // Set-based Query 1: Daily net sales & transaction counts per store (replaces 3N queries)
+        $orderDailyRows = DB::table('orders')
+            ->where('tenant_id', $tenantId)
+            ->whereBetween('order_date', [$startStr, $endStr])
+            ->whereIn('order_status', ['paid', 'completed'])
+            ->selectRaw('store_id, order_date, COUNT(*) as orders_count, COALESCE(SUM(subtotal_amount - discount_amount), 0) as day_net')
+            ->groupBy('store_id', 'order_date')
+            ->get();
+
+        $salesByStore = [];
+        $ordersCountByStore = [];
+        $dailyByStore = [];
+        foreach ($orderDailyRows as $orderRow) {
+            $sid = (int) $orderRow->store_id;
+            $dayNet = (float) $orderRow->day_net;
+            $salesByStore[$sid] = ($salesByStore[$sid] ?? 0.0) + $dayNet;
+            $ordersCountByStore[$sid] = ($ordersCountByStore[$sid] ?? 0) + (int) $orderRow->orders_count;
+            $dateKey = substr((string) $orderRow->order_date, 0, 10);
+            $dailyByStore[$sid][$dateKey] = ($dailyByStore[$sid][$dateKey] ?? 0.0) + $dayNet;
+        }
+
+        // Set-based Query 2: Targets per store for active period
+        $targetsByStore = DB::table('store_targets')
+            ->where('tenant_id', $tenantId)
+            ->where('target_period', $now->format('Y-m'))
+            ->selectRaw('store_id, COALESCE(SUM(target_net_sales), 0) as target_net_sales')
+            ->groupBy('store_id')
+            ->pluck('target_net_sales', 'store_id')
+            ->all();
+
+        // Set-based Query 3: COGS per store (tenant-isolated product join)
+        $cogsByStore = $hasMarginPermission
+            ? DB::table('order_items as oi')
+                ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
+                ->leftJoin('products as p', fn ($j) => $j->on('oi.product_id', '=', 'p.id')->on('oi.tenant_id', '=', 'p.tenant_id'))
+                ->where('o.tenant_id', $tenantId)
+                ->whereBetween('o.order_date', [$startStr, $endStr])
+                ->whereIn('o.order_status', ['paid', 'completed'])
+                ->selectRaw('o.store_id, COALESCE(SUM(oi.qty * COALESCE(NULLIF(oi.hpp_snapshot, 0), p.standard_cost, 0)), 0) as total_cogs')
+                ->groupBy('o.store_id')
+                ->pluck('total_cogs', 'o.store_id')
+                ->all()
+            : [];
+
         $rows = [];
         $totalAll = 0.0;
+        $stepDays = max(1, (int) round($days / 7));
+
         foreach ($stores as $s) {
-            $q = DB::table('orders')->where('tenant_id', $tenantId)->where('store_id', $s->id)->whereBetween('order_date', [$startStr, $endStr])->whereIn('order_status', ['paid', 'completed']);
-            $sales = (float) (clone $q)->sum(DB::raw('subtotal_amount - discount_amount'));
-            $orders = (int) (clone $q)->count();
+            $sid = (int) $s->id;
+            $sales = (float) ($salesByStore[$sid] ?? 0.0);
+            $orders = (int) ($ordersCountByStore[$sid] ?? 0);
             $totalAll += $sales;
-            $tgt = (float) DB::table('store_targets')->where('tenant_id', $tenantId)->where('store_id', $s->id)->where('target_period', $now->format('Y-m'))->sum('target_net_sales');
+            $tgt = (float) ($targetsByStore[$sid] ?? 0.0);
             $attainment = $tgt > 0 ? round(($sales / $tgt) * 100, 1) : 0.0;
 
-            // Sample sparkline trend points covering the active date range
-            $outletDaily = DB::table('orders')->where('tenant_id', $tenantId)->where('store_id', $s->id)
-                ->whereBetween('order_date', [$startStr, $endStr])
-                ->whereIn('order_status', ['paid', 'completed'])
-                ->select('order_date', DB::raw('COALESCE(SUM(subtotal_amount - discount_amount), 0) as day_net'))
-                ->groupBy('order_date')->pluck('day_net', 'order_date')->all();
-
+            $outletDaily = $dailyByStore[$sid] ?? [];
             $outletSpark = [];
             $curDate = $start->copy();
-            $stepDays = max(1, (int) round($days / 7));
             while ($curDate->lte($end)) {
                 $dStr = $curDate->toDateString();
                 $outletSpark[] = (float) ($outletDaily[$dStr] ?? 0.0);
@@ -222,15 +261,7 @@ class DashboardOperationsQueryService
             ];
 
             if ($hasMarginPermission) {
-                $cogs = (float) DB::table('order_items as oi')
-                    ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
-                    ->leftJoin('products as p', 'oi.product_id', '=', 'p.id')
-                    ->where('o.tenant_id', $tenantId)
-                    ->where('o.store_id', $s->id)
-                    ->whereBetween('o.order_date', [$startStr, $endStr])
-                    ->whereIn('o.order_status', ['paid', 'completed'])
-                    ->sum(DB::raw('oi.qty * COALESCE(NULLIF(oi.hpp_snapshot, 0), p.standard_cost, 0)'));
-
+                $cogs = (float) ($cogsByStore[$sid] ?? 0.0);
                 $profit = max(0.0, $sales - $cogs);
                 $margin = $sales > 0 ? round(($profit / $sales) * 100, 1) : 0.0;
                 $item['cogs'] = $cogs;
@@ -370,15 +401,60 @@ class DashboardOperationsQueryService
      */
     public function getInventoryIntelligence(int $tenantId, ?int $storeId): array
     {
-        $base = DB::table('products')->where('tenant_id', $tenantId)->where('is_active', true);
-        $total = (int) (clone $base)->count();
-        $out = (int) (clone $base)->where('stock', '<=', 0)->count();
-        $low = (int) (clone $base)->where('stock', '>', 0)->where('stock', '<=', 10)->count();
-        $val = (float) (clone $base)->sum(DB::raw('stock * COALESCE(standard_cost, 0)'));
+        if ($storeId !== null) {
+            $stockExpr = 'COALESCE(psb.quantity, p.stock, 0)';
+            $minExpr = 'COALESCE(NULLIF(psb.min_stock_level, 0), 10)';
+            $costExpr = 'COALESCE(NULLIF(psb.average_unit_cost, 0), p.standard_cost, 0)';
 
-        $ctrl = DB::table('products as p')->leftJoin('categories as c', fn ($j) => $j->on('p.category_id', '=', 'c.id')->on('p.tenant_id', '=', 'c.tenant_id'))
-            ->where('p.tenant_id', $tenantId)->where('p.is_active', true)->where('p.stock', '<=', 10)
-            ->select('p.id', 'p.product_code as sku', 'p.product_name as name', DB::raw("COALESCE(c.category_name, 'Umum') as cat_name"), 'p.stock', DB::raw('10 as min_s'))->limit(8)->get();
+            $base = DB::table('products as p')
+                ->leftJoin('product_stock_balances as psb', function ($join) use ($tenantId, $storeId): void {
+                    $join->on('psb.product_id', '=', 'p.id')
+                        ->where('psb.tenant_id', '=', $tenantId)
+                        ->where('psb.store_id', '=', $storeId);
+                })
+                ->where('p.tenant_id', $tenantId)
+                ->where('p.is_active', true);
+        } else {
+            $psbAgg = DB::table('product_stock_balances')
+                ->where('tenant_id', $tenantId)
+                ->selectRaw('product_id, SUM(quantity) as qty, MAX(NULLIF(min_stock_level, 0)) as min_s, AVG(NULLIF(average_unit_cost, 0)) as avg_cost')
+                ->groupBy('product_id');
+
+            $stockExpr = 'COALESCE(psb_agg.qty, p.stock, 0)';
+            $minExpr = 'COALESCE(psb_agg.min_s, 10)';
+            $costExpr = 'COALESCE(psb_agg.avg_cost, p.standard_cost, 0)';
+
+            $base = DB::table('products as p')
+                ->leftJoinSub($psbAgg, 'psb_agg', fn ($join) => $join->on('psb_agg.product_id', '=', 'p.id'))
+                ->where('p.tenant_id', $tenantId)
+                ->where('p.is_active', true);
+        }
+
+        $agg = (clone $base)->selectRaw(
+            'COUNT(*) as total_skus, '.
+            "COALESCE(SUM(CASE WHEN {$stockExpr} <= 0 THEN 1 ELSE 0 END), 0) as out_of_stock_count, ".
+            "COALESCE(SUM(CASE WHEN {$stockExpr} > 0 AND {$stockExpr} <= {$minExpr} THEN 1 ELSE 0 END), 0) as low_stock_count, ".
+            "COALESCE(SUM({$stockExpr} * {$costExpr}), 0) as valuation"
+        )->first();
+
+        $total = (int) ($agg->total_skus ?? 0);
+        $out = (int) ($agg->out_of_stock_count ?? 0);
+        $low = (int) ($agg->low_stock_count ?? 0);
+        $val = (float) ($agg->valuation ?? 0);
+
+        $ctrl = (clone $base)
+            ->leftJoin('categories as c', fn ($j) => $j->on('p.category_id', '=', 'c.id')->on('p.tenant_id', '=', 'c.tenant_id'))
+            ->whereRaw("{$stockExpr} <= {$minExpr}")
+            ->select(
+                'p.id',
+                'p.product_code as sku',
+                'p.product_name as name',
+                DB::raw("COALESCE(c.category_name, 'Umum') as cat_name"),
+                DB::raw("{$stockExpr} as stock"),
+                DB::raw("{$minExpr} as min_s")
+            )
+            ->limit(8)
+            ->get();
 
         $table = [];
         foreach ($ctrl as $it) {
