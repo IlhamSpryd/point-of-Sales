@@ -5,16 +5,17 @@ declare(strict_types=1);
 namespace App\Exports;
 
 use App\Exports\Concerns\SanitizesSpreadsheetFormulas;
+use App\Exports\Concerns\StreamsWithExportDriver;
 use Maatwebsite\Excel\Concerns\FromArray;
-use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-class FinancialStatementExport implements FromArray, ShouldAutoSize, WithHeadings, WithStyles
+class FinancialStatementExport implements FromArray, WithHeadings, WithStyles
 {
     use SanitizesSpreadsheetFormulas;
+    use StreamsWithExportDriver;
 
     public function __construct(
         protected string $reportType,
@@ -177,6 +178,18 @@ class FinancialStatementExport implements FromArray, ShouldAutoSize, WithHeading
         }
 
         return array_map(fn (array $row): array => $this->sanitizeRow($row), $rows);
+    }
+
+    /**
+     * Stream rows directly into CSV/XLSX without allocating PhpSpreadsheet DOM.
+     *
+     * @param  callable(array<mixed>): void  $emit
+     */
+    protected function produceStreamRows(callable $emit): void
+    {
+        foreach ($this->array() as $row) {
+            $emit($row);
+        }
     }
 
     public function styles(Worksheet $sheet): array

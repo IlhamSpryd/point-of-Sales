@@ -66,10 +66,10 @@ class ProcessSalesReportExportJobTest extends TestCase
 
     public function test_job_fails_if_tenant_id_is_missing()
     {
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Tenant ID is required to process export job.');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('TenantAwareJob requires a positive tenant ID');
 
-        // Pass 0 as tenantId to test the empty check in handle()
+        // Pass 0 as tenantId -> TenantAwareJob rejects non-positive tenant IDs fail-closed at instantiation
         $job = new ProcessSalesReportExportJob($this->taskA, 0);
         $job->handle();
     }

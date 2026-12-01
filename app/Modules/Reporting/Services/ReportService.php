@@ -21,13 +21,15 @@ use App\Modules\Sales\Models\PaymentAttempt;
 use App\Modules\Sales\Models\PaymentRefund;
 use App\Modules\Sales\Models\Shift;
 use App\Platform\Audit\AuditLoggerInterface;
+use App\Platform\Exports\StreamingExportDriver;
 use App\Platform\Money\OfflineCashVarianceSummary;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use Maatwebsite\Excel\Facades\Excel;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportService
 {
@@ -35,6 +37,8 @@ class ReportService
     // any caller of AsyncExportButton request a full-history export,
     // reliably reproducing the memory-exhaustion risk fixed in M6-B-001.
     private const MAX_EXPORT_RANGE_DAYS = 366;
+
+    public const MAX_SYNC_EXPORT_ROWS = StreamingExportDriver::MAX_SYNC_EXPORT_ROWS;
 
     /**
      * Method ini generik: bisa dipanggil untuk rentang tanggal APAPUN
@@ -86,22 +90,44 @@ class ReportService
     }
 
     /**
-     * Mengekspor laporan penjualan ke dalam format Excel (.xlsx) rapi.
-     *
-     * @return BinaryFileResponse
+     * Mengekspor laporan penjualan menggunakan Zero-OOM StreamingExportDriver (P0-06),
+     * otomatis mengalihkan ke antrean ExportTask bila melewati MAX_SYNC_EXPORT_ROWS.
      */
-    public function exportCsv(Carbon $start, Carbon $end, ?bool $allStores = null)
+    public function exportCsv(Carbon $start, Carbon $end, ?bool $allStores = null): StreamedResponse|JsonResponse|RedirectResponse
     {
-        $tenantContext = app(TenantContext::class);
+        if ($start->diffInDays($end) > self::MAX_EXPORT_RANGE_DAYS) {
+            throw ValidationException::withMessages([
+                'range' => 'Rentang tanggal ekspor maksimal '.self::MAX_EXPORT_RANGE_DAYS.' hari. Silakan pecah menjadi beberapa ekspor.',
+            ]);
+        }
+
         $user = auth()->user();
         $isOwner = $user?->role !== null && ($user->role->name === 'Owner' || $user->role->is_admin);
         $isAll = $allStores ?? (
             $isOwner &&
             (session('active_store_id') === 'all' || session('active_store_id') === null)
         );
+
+        $export = new SalesExport($start, $end, $isAll);
+        $rowCount = $export->query()->clone()->reorder()->toBase()->count();
+
+        if ($rowCount > self::MAX_SYNC_EXPORT_ROWS) {
+            $task = $this->queueExport($start, $end, $user?->id !== null ? (int) $user->id : null, $isAll);
+
+            return app(StreamingExportDriver::class)->queuedResponse(
+                request(),
+                [
+                    'task_id' => (int) $task->id,
+                    'status' => $task->status->value,
+                    'status_url' => route('exports.status', $task),
+                ],
+                $rowCount
+            );
+        }
+
         $filename = 'Laporan_Penjualan_'.$start->format('Ymd').'-'.$end->format('Ymd').'.xlsx';
 
-        return Excel::download(new SalesExport($start, $end, $isAll), $filename);
+        return $export->streamDownload($filename, 'xlsx');
     }
 
     /**

@@ -8,10 +8,11 @@ use App\Http\Requests\UpdateRoleRequest;
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Services\RoleService;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * RoleController: Penghubung delegasi antarmuka permohonan manajemen Peran
@@ -30,7 +31,7 @@ class RoleController extends Controller
     /**
      * Menampilkan daftar indeks Roles.
      */
-    public function index(Request $request): View|BinaryFileResponse
+    public function index(Request $request): View|StreamedResponse|JsonResponse|RedirectResponse
     {
         $this->authorize('viewAny', Role::class);
 

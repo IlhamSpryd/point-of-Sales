@@ -30,6 +30,7 @@
         "maatwebsite/excel": "^4.0",
         "midtrans/midtrans-php": "^2.6",
         "mike42/escpos-php": "^5.0",
+        "openspout/openspout": "^4.0",
         "predis/predis": "^3.0",
         "simplesoftwareio/simple-qrcode": "^4.2"
     },

@@ -12,10 +12,11 @@ use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Models\UserInvitation;
 use App\Modules\Organization\Services\UserService;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * UserController: Bertanggung jawab penuh menjembatani lalu lintas data UI
@@ -34,7 +35,7 @@ class UserController extends Controller
     /**
      * Menampilkan daftar semua resource user.
      */
-    public function index(Request $request): View|BinaryFileResponse
+    public function index(Request $request): View|StreamedResponse|JsonResponse|RedirectResponse
     {
         $this->authorize('viewAny', User::class);
 

@@ -12,13 +12,15 @@ use App\Modules\Workforce\Enums\GenderEnum;
 use App\Modules\Workforce\Models\Department;
 use App\Modules\Workforce\Models\Employee;
 use App\Modules\Workforce\Models\JobTitle;
+use App\Platform\Exports\StreamingExportDriver;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Maatwebsite\Excel\Facades\Excel;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * UserService adalah otak pemrosesan di balik layar yang berkaitan erat
@@ -26,6 +28,8 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  */
 class UserService
 {
+    public const MAX_SYNC_EXPORT_ROWS = StreamingExportDriver::MAX_SYNC_EXPORT_ROWS;
+
     /**
      * @return Builder<User>
      */
@@ -48,14 +52,22 @@ class UserService
     }
 
     /**
-     * Mencetak daftar Akun secara format Excel.
+     * Mencetak daftar Akun via Zero-OOM StreamingExportDriver (<= 2,000 baris sync) atau ExportTask asinkron.
      */
-    public function exportCsv(Request $request): BinaryFileResponse
+    public function exportCsv(Request $request): StreamedResponse|JsonResponse|RedirectResponse
     {
-        $query = $this->getFilteredQuery($request);
+        $exporter = new UsersExport($this->getFilteredQuery($request));
         $fileName = 'users_export_'.now()->format('Y-m-d_H-i-s').'.xlsx';
 
-        return Excel::download(new UsersExport($query), $fileName);
+        return app(StreamingExportDriver::class)->exportOrQueueMasterList(
+            $request,
+            $exporter->query(),
+            $exporter,
+            $fileName,
+            'users_export',
+            'xlsx',
+            self::MAX_SYNC_EXPORT_ROWS
+        );
     }
 
     /**

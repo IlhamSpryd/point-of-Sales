@@ -35,7 +35,7 @@ class SalesExportJobTest extends TestCase
         $this->assertTrue($reflection->implementsInterface(ShouldBeUnique::class));
     }
 
-    public function test_unique_id_is_based_on_user_and_parameters()
+    public function test_unique_id_is_based_on_tenant_and_task()
     {
         [$tenant, $store] = $this->bootstrapTenantWithStore();
         $user = User::factory()->create(['tenant_id' => $tenant->id]);
@@ -52,7 +52,7 @@ class SalesExportJobTest extends TestCase
 
         $job = new ProcessSalesReportExportJob($task);
 
-        $expectedUniqueId = $user->id.'_'.md5(json_encode($params));
+        $expectedUniqueId = "sales_export_{$tenant->id}_{$task->id}";
         $this->assertEquals($expectedUniqueId, $job->uniqueId());
     }
 }

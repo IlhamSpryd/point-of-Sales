@@ -13,12 +13,13 @@ use App\Modules\Reporting\Services\ReportService;
 use App\Modules\Sales\Models\EodSettlement;
 use App\Modules\Sales\Models\Payment;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
 {
@@ -28,7 +29,7 @@ class ReportController extends Controller
      * Menampilkan antarmuka Laporan Penjualan (Harian, Mingguan, Bulanan)
      * atau mengekspor laporan jika ada query string export=csv
      */
-    public function index(Request $request): View|BinaryFileResponse
+    public function index(Request $request): View|StreamedResponse|JsonResponse|RedirectResponse
     {
         $title = 'Sales Report';
 

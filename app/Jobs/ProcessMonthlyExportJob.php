@@ -1,106 +1,117 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Jobs;
 
-use App\Core\Context\TenantContext;
+use App\Enums\ExportTaskStatus;
+use App\Modules\Reporting\Models\ExportTask;
 use App\Modules\Sales\Models\Order;
-use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Queue\SerializesModels;
+use App\Platform\Exports\StreamingExportDriver;
+use App\Platform\Tenancy\TenantAwareJob;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
-class ProcessMonthlyExportJob implements ShouldQueue
+class ProcessMonthlyExportJob extends TenantAwareJob implements ShouldBeUnique
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    public int $tries = 2;
 
-    // Batasi retries agar tidak menumpuk file rusak
-    public $tries = 1;
+    public int $timeout = 600;
+
+    public int $backoff = 10;
+
+    public ?int $storeId = null;
 
     public function __construct(
         public string $month,
         public string $year,
-        public int $tenantId,
-        public ?int $storeId = null
-    ) {}
+        int $tenantId,
+        ?int $storeId = null,
+        public ?ExportTask $exportTask = null
+    ) {
+        $this->storeId = $storeId;
 
-    public function handle(): void
+        parent::__construct(
+            tenantId: $tenantId,
+            companyId: null,
+            branchId: $storeId,
+            actorId: $exportTask?->requested_by !== null ? (int) $exportTask->requested_by : null,
+        );
+
+        $this->onQueue('exports');
+    }
+
+    public function uniqueId(): string
     {
-        if (empty($this->tenantId)) {
-            throw new \RuntimeException('Tenant ID is required to process monthly export job.');
+        $storeScope = $this->storeId !== null ? (string) $this->storeId : 'all';
+        $taskPart = $this->exportTask !== null ? (string) $this->exportTask->id : 'batch';
+
+        return "monthly_export_{$this->tenantId}_{$this->year}_{$this->month}_{$storeScope}_{$taskPart}";
+    }
+
+    protected function execute(): void
+    {
+        if ($this->exportTask !== null) {
+            if ($this->exportTask->status !== ExportTaskStatus::Pending && $this->exportTask->status !== ExportTaskStatus::Processing) {
+                return;
+            }
+            if ($this->exportTask->status !== ExportTaskStatus::Processing) {
+                $this->exportTask->update(['status' => ExportTaskStatus::Processing]);
+            }
         }
 
-        $tenantContext = app(TenantContext::class);
-        $prevTenantId = $tenantContext->getTenantId();
-        $prevStoreId = $tenantContext->getStoreId();
+        $dir = "exports/tenant_{$this->tenantId}";
+        Storage::disk('local')->makeDirectory($dir);
+        $suffix = $this->exportTask !== null ? (string) $this->exportTask->id : (string) time();
+        $filename = "{$dir}/sales_{$this->month}_{$this->year}_{$suffix}.csv";
+        $fullPath = Storage::disk('local')->path($filename);
 
-        try {
-            $tenantContext->setTenantId($this->tenantId);
-            $tenantContext->setStoreId($this->storeId);
+        app(StreamingExportDriver::class)->writeCsvStream(
+            $fullPath,
+            ['Order Code', 'Total', 'Payment Method', 'Status', 'Date'],
+            function (callable $emit): void {
+                $orderQuery = $this->storeId !== null ? Order::query() : Order::allStores();
+                $orderQuery->where('tenant_id', $this->tenantId);
+                if ($this->storeId !== null) {
+                    $orderQuery->where('store_id', $this->storeId);
+                }
 
-            $this->processExport();
-        } finally {
-            $tenantContext->clear();
-            if ($prevTenantId !== null) {
-                $tenantContext->setTenantId($prevTenantId);
-                $tenantContext->setStoreId($prevStoreId);
+                $orderQuery->whereMonth('created_at', $this->month)
+                    ->whereYear('created_at', $this->year)
+                    ->chunkById(StreamingExportDriver::DEFAULT_CHUNK_SIZE, function ($orders) use ($emit): void {
+                        foreach ($orders as $order) {
+                            $emit([
+                                $order->order_code,
+                                $order->order_amount,
+                                $order->payment_method !== null ? $order->payment_method->value : '-',
+                                $order->order_status->value,
+                                $order->created_at?->format('Y-m-d H:i:s'),
+                            ]);
+                        }
+                    }, 'orders.id', 'id');
             }
+        );
+
+        if ($this->exportTask !== null) {
+            $fileSize = file_exists($fullPath) ? filesize($fullPath) : null;
+            $this->exportTask->update([
+                'status' => ExportTaskStatus::Completed,
+                'file_path' => $filename,
+                'file_size_bytes' => $fileSize !== false ? $fileSize : null,
+                'completed_at' => now(),
+                'error_message' => null,
+            ]);
         }
     }
 
-    private function processExport(): void
+    public function failed(?Throwable $exception): void
     {
-        $dir = "exports/tenant_{$this->tenantId}";
-        Storage::disk('local')->makeDirectory($dir);
-        $filename = "{$dir}/sales_{$this->month}_{$this->year}_".time().'.csv';
-        $fullPath = Storage::disk('local')->path($filename);
-        $handle = fopen($fullPath, 'w');
-
-        if ($handle === false) {
-            throw new \RuntimeException("Gagal membuka file ekspor untuk penulisan: {$fullPath}");
+        if ($this->exportTask !== null && $this->exportTask->status !== ExportTaskStatus::Failed) {
+            $this->exportTask->update([
+                'status' => ExportTaskStatus::Failed,
+                'error_message' => $exception?->getMessage() ?? 'Monthly export failed.',
+            ]);
         }
-
-        try {
-            fputcsv($handle, ['Order Code', 'Total', 'Payment Method', 'Status', 'Date']);
-
-            // Menggunakan chunkById agar memori flat walau ada 1 juta data
-            $orderQuery = $this->storeId !== null ? Order::query() : Order::allStores();
-            $orderQuery->where('tenant_id', $this->tenantId);
-            if ($this->storeId !== null) {
-                $orderQuery->where('store_id', $this->storeId);
-            }
-
-            $orderQuery->whereMonth('created_at', $this->month)
-                ->whereYear('created_at', $this->year)
-                ->chunkById(1000, function ($orders) use ($handle) {
-                    foreach ($orders as $order) {
-                        fputcsv($handle, [$order->order_code,
-                            $order->order_amount, $order->payment_method !== null ? $order->payment_method->value : '-',
-                            $order->order_status->value,
-                            $order->created_at->format('Y-m-d H:i:s'),
-                        ]);
-                    }
-                });
-        } catch (Throwable $e) {
-            if (is_resource($handle)) {
-                fclose($handle);
-            }
-            if (file_exists($fullPath)) {
-                @unlink($fullPath);
-            }
-
-            throw $e;
-        } finally {
-            if (is_resource($handle)) {
-                fclose($handle);
-            }
-        }
-
-        // ┌─ SYNC ALERT — NODE 2 (UI) ───────────────────────────┐
-        // │ Beri tahu UI bahwa export selesai (misal via WebSocket
-        // │ atau update status di tabel `export_tasks` untuk didownload).
-        // └──────────────────────────────────────────────────────┘
     }
 }

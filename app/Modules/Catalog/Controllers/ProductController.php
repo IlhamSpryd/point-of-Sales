@@ -24,11 +24,12 @@ use App\Modules\Inventory\Models\ModifierGroup;
 use App\Modules\Organization\Models\Store;
 use App\Platform\Audit\AuditLoggerInterface;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * ProductController: Pengatur alur pertukaran formulir entitas Produk seraya mendelegasikan
@@ -46,7 +47,7 @@ class ProductController extends Controller
     /**
      * Menampilkan daftar semua kueri produk.
      */
-    public function index(Request $request): View|BinaryFileResponse
+    public function index(Request $request): View|StreamedResponse|JsonResponse|RedirectResponse
     {
         $this->authorize('viewAny', Product::class);
 
@@ -66,7 +67,7 @@ class ProductController extends Controller
     /**
      * Endpoint terdedikasi untuk ekspor katalog produk.
      */
-    public function export(Request $request): BinaryFileResponse
+    public function export(Request $request): StreamedResponse|JsonResponse|RedirectResponse
     {
         $this->authorize('viewAny', Product::class);
 

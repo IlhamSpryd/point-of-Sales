@@ -86,6 +86,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            \App\Platform\Exports\AsyncExportQueueInterface::class,
+            \App\Modules\Reporting\Services\AsyncExportDispatcherService::class
+        );
+
+        $this->app->bind(
             \App\Modules\Subscription\Contracts\SubscriptionPaymentSettlementInterface::class,
             \App\Modules\Subscription\Application\Services\SubscriptionBillingOrchestrator::class
         );

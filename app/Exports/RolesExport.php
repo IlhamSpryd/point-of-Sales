@@ -1,28 +1,31 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Exports;
 
 use App\Core\Context\TenantContext;
 use App\Exports\Concerns\SanitizesSpreadsheetFormulas;
+use App\Exports\Concerns\StreamsEloquentQueryExport;
+use App\Platform\Exports\StreamableExportInterface;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
-use Maatwebsite\Excel\Concerns\FromCollection;
-use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
-use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-class RolesExport implements FromCollection, ShouldAutoSize, WithHeadings, WithMapping, WithStyles
+class RolesExport implements FromQuery, StreamableExportInterface, WithCustomChunkSize, WithHeadings, WithMapping, WithStyles
 {
     use SanitizesSpreadsheetFormulas;
+    use StreamsEloquentQueryExport;
 
     public function __construct(protected Builder $query) {}
 
-    public function collection(): Collection
+    public function query(): Builder
     {
         $tenantId = app(TenantContext::class)->requireTenantId();
 
@@ -30,8 +33,13 @@ class RolesExport implements FromCollection, ShouldAutoSize, WithHeadings, WithM
         $this->query->where($table.'.tenant_id', $tenantId);
 
         return $this->query->withCount(['users' => function ($q) use ($tenantId) {
-            $q->where('tenant_id', $tenantId);
-        }])->get();
+            $q->where('users.tenant_id', $tenantId);
+        }]);
+    }
+
+    public function chunkSize(): int
+    {
+        return 1000;
     }
 
     public function headings(): array
@@ -56,33 +64,21 @@ class RolesExport implements FromCollection, ShouldAutoSize, WithHeadings, WithM
 
     public function styles(Worksheet $sheet): array
     {
-        $lastRow = $sheet->getHighestRow();
-        $lastCol = $sheet->getHighestColumn();
-
-        $sheet->getStyle("A1:{$lastCol}1")->applyFromArray([
-            'font' => [
-                'bold' => true,
-                'color' => ['argb' => 'FFFFFFFF'],
-            ],
-            'fill' => [
-                'fillType' => Fill::FILL_SOLID,
-                'startColor' => ['argb' => 'FF09090B'],
-            ],
-            'alignment' => [
-                'horizontal' => Alignment::HORIZONTAL_CENTER,
-                'vertical' => Alignment::VERTICAL_CENTER,
-            ],
-        ]);
-
-        $sheet->getStyle("A1:{$lastCol}{$lastRow}")->applyFromArray([
-            'borders' => [
-                'allBorders' => [
-                    'borderStyle' => Border::BORDER_THIN,
-                    'color' => ['argb' => 'FFE4E4E7'],
+        return [
+            1 => [
+                'font' => [
+                    'bold' => true,
+                    'color' => ['argb' => 'FFFFFFFF'],
+                ],
+                'fill' => [
+                    'fillType' => Fill::FILL_SOLID,
+                    'startColor' => ['argb' => 'FF09090B'],
+                ],
+                'alignment' => [
+                    'horizontal' => Alignment::HORIZONTAL_CENTER,
+                    'vertical' => Alignment::VERTICAL_CENTER,
                 ],
             ],
-        ]);
-
-        return [];
+        ];
     }
 }

@@ -7,19 +7,23 @@ namespace App\Modules\Catalog\Services;
 use App\Core\Context\TenantContext;
 use App\Exports\CategoriesExport;
 use App\Modules\Catalog\Models\Category;
+use App\Platform\Exports\StreamingExportDriver;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use Maatwebsite\Excel\Facades\Excel;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * CategoryService mengisolasi interaksi database kategori produk.
  */
 class CategoryService
 {
+    public const MAX_SYNC_EXPORT_ROWS = StreamingExportDriver::MAX_SYNC_EXPORT_ROWS;
+
     public function __construct(protected MenuCacheService $menuCache) {}
 
     /**
@@ -39,12 +43,20 @@ class CategoryService
         return $query;
     }
 
-    public function exportCsv(Request $request): BinaryFileResponse
+    public function exportCsv(Request $request): StreamedResponse|JsonResponse|RedirectResponse
     {
-        $query = $this->getFilteredQuery($request);
+        $exporter = new CategoriesExport($this->getFilteredQuery($request));
         $fileName = 'categories_export_'.now()->format('Y-m-d_H-i-s').'.xlsx';
 
-        return Excel::download(new CategoriesExport($query), $fileName);
+        return app(StreamingExportDriver::class)->exportOrQueueMasterList(
+            $request,
+            $exporter->query(),
+            $exporter,
+            $fileName,
+            'categories_export',
+            'xlsx',
+            self::MAX_SYNC_EXPORT_ROWS
+        );
     }
 
     /**

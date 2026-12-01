@@ -12,10 +12,11 @@ use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Services\CategoryService;
 use App\Platform\Audit\AuditLoggerInterface;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * CategoryController: Kontroler minimalis pemantau Kategori tanpa beban logika tinggi.
@@ -33,7 +34,7 @@ class CategoryController extends Controller
     /**
      * Menampilkan list daftar indeks dari resource kategori.
      */
-    public function index(Request $request): View|BinaryFileResponse
+    public function index(Request $request): View|StreamedResponse|JsonResponse|RedirectResponse
     {
         $this->authorize('viewAny', Category::class);
 
@@ -52,7 +53,7 @@ class CategoryController extends Controller
     /**
      * Endpoint ekspor kategori terdedikasi.
      */
-    public function export(Request $request): BinaryFileResponse
+    public function export(Request $request): StreamedResponse|JsonResponse|RedirectResponse
     {
         $this->authorize('viewAny', Category::class);
 

@@ -7,129 +7,62 @@ namespace App\Exports;
 use App\Core\Context\TenantContext;
 use App\Enums\StockMovementType;
 use App\Exports\Concerns\SanitizesSpreadsheetFormulas;
+use App\Exports\Concerns\StreamsWithExportDriver;
 use App\Modules\Inventory\Models\IngredientStockMovement;
 use App\Modules\Inventory\Models\StockMovement;
+use App\Platform\Exports\StreamingExportDriver;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
-use Maatwebsite\Excel\Concerns\WithColumnWidths;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
-use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 /**
- * Export Kartu Stok (Stock Card / Inventory Ledger).
+ * Export Kartu Stok (Stock Card / Inventory Ledger) — Zero-OOM Streaming (P0-06).
  */
-class InventoryLedgerExport implements FromCollection, WithColumnWidths, WithHeadings, WithMapping, WithStyles
+class InventoryLedgerExport implements FromCollection, WithHeadings, WithMapping, WithStyles
 {
     use SanitizesSpreadsheetFormulas;
+    use StreamsWithExportDriver;
 
     public function __construct(
         protected Carbon $startDate,
         protected Carbon $endDate,
         protected ?int $storeId = null,
-        protected string $itemType = 'all', // 'all', 'product', 'ingredient'
+        protected string $itemType = 'all',
         protected ?int $itemId = null
     ) {}
 
     public function collection(): Collection
     {
         $tenantId = app(TenantContext::class)->requireTenantId();
-        $targetStoreId = $this->storeId ?? app(TenantContext::class)->getStoreId();
+        $targetStoreId = $this->storeId;
 
         $rows = collect();
 
-        // 1. Ambil mutasi produk jika itemType 'all' atau 'product'
         if ($this->itemType === 'all' || $this->itemType === 'product') {
-            // @tenant-bypass: background_job
-            $productMovementsQuery = StockMovement::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereBetween('created_at', [$this->startDate->startOfDay(), $this->endDate->endOfDay()])
-                ->with(['product', 'store']);
-
-            if ($targetStoreId !== null) {
-                $productMovementsQuery->where('store_id', $targetStoreId);
-            }
-
-            if ($this->itemId !== null && $this->itemType === 'product') {
-                $productMovementsQuery->where('product_id', $this->itemId);
-            }
-
-            $productMovements = $productMovementsQuery->get();
-
-            foreach ($productMovements as $pm) {
-                $typeVal = $pm->type instanceof \BackedEnum ? $pm->type->value : (string) $pm->type;
-                $isPositive = $pm->type instanceof StockMovementType ? $pm->type->isPositive() : true;
-                $rawQty = (string) $pm->quantity;
-                $signedQty = $isPositive ? $rawQty : '-'.abs((float) $rawQty);
-                $unitCost = (string) ($pm->unit_cost ?? '0.0000');
-                $totalCost = bcmul((string) abs((float) $rawQty), $unitCost, 2);
-
-                $rows->push([
-                    'created_at' => $pm->created_at?->format('Y-m-d H:i:s'),
-                    'store_name' => $pm->store->name ?? "Cabang #{$pm->store_id}",
-                    'item_type' => 'Produk',
-                    'item_name' => $pm->product->product_name ?? "Produk #{$pm->product_id}",
-                    'item_code' => $pm->product->product_code ?? '-',
-                    'movement_type' => strtoupper($typeVal),
-                    'quantity' => $signedQty,
-                    'unit_cost' => number_format((float) $unitCost, 2, '.', ''),
-                    'total_cost' => number_format((float) $totalCost, 2, '.', ''),
-                    'reason' => $pm->reason ?? '-',
-                    'order_id' => $pm->order_id ? "Order #{$pm->order_id}" : '-',
-                    '_raw_time' => $pm->created_at->timestamp ?? 0,
-                ]);
-            }
+            $this->buildProductMovementsQuery($tenantId, $targetStoreId)
+                ->chunkById(StreamingExportDriver::DEFAULT_CHUNK_SIZE, function ($movements) use ($rows): void {
+                    foreach ($movements as $pm) {
+                        $rows->push($this->formatProductMovement($pm));
+                    }
+                }, 'stock_movements.id', 'id');
         }
 
-        // 2. Ambil mutasi bahan baku jika itemType 'all' atau 'ingredient'
         if ($this->itemType === 'all' || $this->itemType === 'ingredient') {
-            // @tenant-bypass: background_job
-            $ingredientMovementsQuery = IngredientStockMovement::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereBetween('created_at', [$this->startDate->startOfDay(), $this->endDate->endOfDay()])
-                ->with(['ingredient', 'store']);
-
-            if ($targetStoreId !== null) {
-                $ingredientMovementsQuery->where('store_id', $targetStoreId);
-            }
-
-            if ($this->itemId !== null && $this->itemType === 'ingredient') {
-                $ingredientMovementsQuery->where('ingredient_id', $this->itemId);
-            }
-
-            $ingredientMovements = $ingredientMovementsQuery->get();
-
-            foreach ($ingredientMovements as $im) {
-                $typeVal = $im->type->value;
-                $isPositive = $im->type->isPositive();
-                $rawQty = (string) $im->quantity;
-                $signedQty = $isPositive ? $rawQty : '-'.abs((float) $rawQty);
-                $unitCost = (string) ($im->unit_cost ?? '0.0000');
-                $totalCost = bcmul((string) abs((float) $rawQty), $unitCost, 2);
-
-                $rows->push([
-                    'created_at' => $im->created_at?->format('Y-m-d H:i:s'),
-                    'store_name' => $im->store->name ?? "Cabang #{$im->store_id}",
-                    'item_type' => 'Bahan Baku',
-                    'item_name' => $im->ingredient->name ?? "Bahan #{$im->ingredient_id}",
-                    'item_code' => $im->ingredient->ingredient_code ?? '-',
-                    'movement_type' => strtoupper($typeVal),
-                    'quantity' => $signedQty,
-                    'unit_cost' => number_format((float) $unitCost, 2, '.', ''),
-                    'total_cost' => number_format((float) $totalCost, 2, '.', ''),
-                    'reason' => $im->reason ?? '-',
-                    'order_id' => $im->order_id ? "Order #{$im->order_id}" : '-',
-                    '_raw_time' => $im->created_at->timestamp ?? 0,
-                ]);
-            }
+            $this->buildIngredientMovementsQuery($tenantId, $targetStoreId)
+                ->chunkById(StreamingExportDriver::DEFAULT_CHUNK_SIZE, function ($movements) use ($rows): void {
+                    foreach ($movements as $im) {
+                        $rows->push($this->formatIngredientMovement($im));
+                    }
+                }, 'ingredient_stock_movements.id', 'id');
         }
 
-        // Urutkan kronologis
         return $rows->sortBy('_raw_time')->values();
     }
 
@@ -170,27 +103,8 @@ class InventoryLedgerExport implements FromCollection, WithColumnWidths, WithHea
         ]);
     }
 
-    public function columnWidths(): array
-    {
-        return [
-            'A' => 20,
-            'B' => 18,
-            'C' => 14,
-            'D' => 28,
-            'E' => 16,
-            'F' => 18,
-            'G' => 14,
-            'H' => 16,
-            'I' => 18,
-            'J' => 24,
-            'K' => 16,
-        ];
-    }
-
     public function styles(Worksheet $sheet): array
     {
-        $lastRow = $sheet->getHighestRow();
-
         return [
             1 => [
                 'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
@@ -203,113 +117,133 @@ class InventoryLedgerExport implements FromCollection, WithColumnWidths, WithHea
                     'vertical' => Alignment::VERTICAL_CENTER,
                 ],
             ],
-            "A1:K{$lastRow}" => [
-                'borders' => [
-                    'allBorders' => [
-                        'borderStyle' => Border::BORDER_THIN,
-                        'color' => ['rgb' => 'E5E7EB'],
-                    ],
-                ],
-            ],
         ];
     }
 
     /**
-     * Generator Streaming CSV murni (Anti-OOM) dengan chunkById(1000) dan memori flat < 50 MB.
+     * Stream inventory ledger rows directly via indexed chunkById(1000) without loading collections into RAM.
+     *
+     * @param  callable(array<mixed>): void  $emit
      */
-    public function streamCsv(string $filePath): void
+    protected function produceStreamRows(callable $emit): void
     {
-        $handle = fopen($filePath, 'w');
-        if ($handle === false) {
-            throw new \RuntimeException("Gagal membuka file ekspor CSV untuk penulisan: {$filePath}");
-        }
+        $tenantId = app(TenantContext::class)->requireTenantId();
+        $targetStoreId = $this->storeId;
 
-        try {
-            fputcsv($handle, $this->headings());
-            $tenantId = app(TenantContext::class)->requireTenantId();
-            $targetStoreId = $this->storeId ?? app(TenantContext::class)->getStoreId();
-
-            if ($this->itemType === 'all' || $this->itemType === 'product') {
-                $productMovementsQuery = StockMovement::query()
-                    ->where('tenant_id', $tenantId)
-                    ->whereBetween('created_at', [$this->startDate->startOfDay(), $this->endDate->endOfDay()])
-                    ->with(['product', 'store']);
-
-                if ($targetStoreId !== null) {
-                    $productMovementsQuery->where('store_id', $targetStoreId);
-                }
-
-                if ($this->itemId !== null && $this->itemType === 'product') {
-                    $productMovementsQuery->where('product_id', $this->itemId);
-                }
-
-                $productMovementsQuery->chunkById(1000, function ($movements) use ($handle) {
+        if ($this->itemType === 'all' || $this->itemType === 'product') {
+            $this->buildProductMovementsQuery($tenantId, $targetStoreId)
+                ->chunkById(StreamingExportDriver::DEFAULT_CHUNK_SIZE, function ($movements) use ($emit): void {
                     foreach ($movements as $pm) {
-                        $typeVal = $pm->type instanceof \BackedEnum ? $pm->type->value : (string) $pm->type;
-                        $isPositive = $pm->type instanceof StockMovementType ? $pm->type->isPositive() : true;
-                        $rawQty = (string) $pm->quantity;
-                        $signedQty = $isPositive ? $rawQty : '-'.abs((float) $rawQty);
-                        $unitCost = (string) ($pm->unit_cost ?? '0.0000');
-                        $totalCost = bcmul((string) abs((float) $rawQty), $unitCost, 2);
-
-                        fputcsv($handle, $this->sanitizeRow([
-                            $pm->created_at?->format('Y-m-d H:i:s'),
-                            $pm->store->name ?? "Cabang #{$pm->store_id}",
-                            'Produk',
-                            $pm->product->product_name ?? "Produk #{$pm->product_id}",
-                            $pm->product->product_code ?? '-',
-                            strtoupper($typeVal),
-                            $signedQty,
-                            number_format((float) $unitCost, 2, '.', ''),
-                            number_format((float) $totalCost, 2, '.', ''),
-                            $pm->reason ?? '-',
-                            $pm->order_id ? "Order #{$pm->order_id}" : '-',
-                        ]));
+                        $emit($this->map($this->formatProductMovement($pm)));
                     }
-                });
-            }
-
-            if ($this->itemType === 'all' || $this->itemType === 'ingredient') {
-                $ingredientMovementsQuery = IngredientStockMovement::query()
-                    ->where('tenant_id', $tenantId)
-                    ->whereBetween('created_at', [$this->startDate->startOfDay(), $this->endDate->endOfDay()])
-                    ->with(['ingredient', 'store']);
-
-                if ($targetStoreId !== null) {
-                    $ingredientMovementsQuery->where('store_id', $targetStoreId);
-                }
-
-                if ($this->itemId !== null && $this->itemType === 'ingredient') {
-                    $ingredientMovementsQuery->where('ingredient_id', $this->itemId);
-                }
-
-                $ingredientMovementsQuery->chunkById(1000, function ($movements) use ($handle) {
-                    foreach ($movements as $im) {
-                        $typeVal = $im->type->value;
-                        $isPositive = $im->type->isPositive();
-                        $rawQty = (string) $im->quantity;
-                        $signedQty = $isPositive ? $rawQty : '-'.abs((float) $rawQty);
-                        $unitCost = (string) ($im->unit_cost ?? '0.0000');
-                        $totalCost = bcmul((string) abs((float) $rawQty), $unitCost, 2);
-
-                        fputcsv($handle, $this->sanitizeRow([
-                            $im->created_at?->format('Y-m-d H:i:s'),
-                            $im->store->name ?? "Cabang #{$im->store_id}",
-                            'Bahan Baku',
-                            $im->ingredient->name ?? "Bahan #{$im->ingredient_id}",
-                            $im->ingredient->code ?? '-',
-                            strtoupper($typeVal),
-                            $signedQty,
-                            number_format((float) $unitCost, 2, '.', ''),
-                            number_format((float) $totalCost, 2, '.', ''),
-                            $im->reason ?? '-',
-                            $im->order_id ? "Order #{$im->order_id}" : '-',
-                        ]));
-                    }
-                });
-            }
-        } finally {
-            fclose($handle);
+                }, 'stock_movements.id', 'id');
         }
+
+        if ($this->itemType === 'all' || $this->itemType === 'ingredient') {
+            $this->buildIngredientMovementsQuery($tenantId, $targetStoreId)
+                ->chunkById(StreamingExportDriver::DEFAULT_CHUNK_SIZE, function ($movements) use ($emit): void {
+                    foreach ($movements as $im) {
+                        $emit($this->map($this->formatIngredientMovement($im)));
+                    }
+                }, 'ingredient_stock_movements.id', 'id');
+        }
+    }
+
+    /**
+     * @return Builder<StockMovement>
+     */
+    private function buildProductMovementsQuery(int $tenantId, ?int $targetStoreId): Builder
+    {
+        $query = ($targetStoreId !== null ? StockMovement::query() : StockMovement::allStores())
+            ->where('tenant_id', $tenantId)
+            ->whereBetween('created_at', [$this->startDate->copy()->startOfDay(), $this->endDate->copy()->endOfDay()])
+            ->with(['product', 'store']);
+
+        if ($targetStoreId !== null) {
+            $query->where('store_id', $targetStoreId);
+        }
+
+        if ($this->itemId !== null && $this->itemType === 'product') {
+            $query->where('product_id', $this->itemId);
+        }
+
+        return $query;
+    }
+
+    /**
+     * @return Builder<IngredientStockMovement>
+     */
+    private function buildIngredientMovementsQuery(int $tenantId, ?int $targetStoreId): Builder
+    {
+        $query = ($targetStoreId !== null ? IngredientStockMovement::query() : IngredientStockMovement::allStores())
+            ->where('tenant_id', $tenantId)
+            ->whereBetween('created_at', [$this->startDate->copy()->startOfDay(), $this->endDate->copy()->endOfDay()])
+            ->with(['ingredient', 'store']);
+
+        if ($targetStoreId !== null) {
+            $query->where('store_id', $targetStoreId);
+        }
+
+        if ($this->itemId !== null && $this->itemType === 'ingredient') {
+            $query->where('ingredient_id', $this->itemId);
+        }
+
+        return $query;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatProductMovement(StockMovement $pm): array
+    {
+        $typeVal = $pm->type instanceof \BackedEnum ? $pm->type->value : (string) $pm->type;
+        $isPositive = $pm->type instanceof StockMovementType ? $pm->type->isPositive() : true;
+        $rawQty = (string) $pm->quantity;
+        $signedQty = $isPositive ? $rawQty : '-'.abs((float) $rawQty);
+        $unitCost = (string) ($pm->unit_cost ?? '0.0000');
+        $totalCost = bcmul((string) abs((float) $rawQty), $unitCost, 2);
+
+        return [
+            'created_at' => $pm->created_at?->format('Y-m-d H:i:s'),
+            'store_name' => $pm->store->name ?? "Cabang #{$pm->store_id}",
+            'item_type' => 'Produk',
+            'item_name' => $pm->product->product_name ?? "Produk #{$pm->product_id}",
+            'item_code' => $pm->product->product_code ?? '-',
+            'movement_type' => strtoupper((string) $typeVal),
+            'quantity' => $signedQty,
+            'unit_cost' => number_format((float) $unitCost, 2, '.', ''),
+            'total_cost' => number_format((float) $totalCost, 2, '.', ''),
+            'reason' => $pm->reason ?? '-',
+            'order_id' => $pm->order_id ? "Order #{$pm->order_id}" : '-',
+            '_raw_time' => $pm->created_at->timestamp,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatIngredientMovement(IngredientStockMovement $im): array
+    {
+        $typeVal = $im->type->value;
+        $isPositive = $im->type->isPositive();
+        $rawQty = (string) $im->quantity;
+        $signedQty = $isPositive ? $rawQty : '-'.abs((float) $rawQty);
+        $unitCost = (string) ($im->unit_cost ?? '0.0000');
+        $totalCost = bcmul((string) abs((float) $rawQty), $unitCost, 2);
+
+        return [
+            'created_at' => $im->created_at?->format('Y-m-d H:i:s'),
+            'store_name' => $im->store->name ?? "Cabang #{$im->store_id}",
+            'item_type' => 'Bahan Baku',
+            'item_name' => $im->ingredient->name ?? "Bahan #{$im->ingredient_id}",
+            'item_code' => $im->ingredient->ingredient_code ?? '-',
+            'movement_type' => strtoupper($typeVal),
+            'quantity' => $signedQty,
+            'unit_cost' => number_format((float) $unitCost, 2, '.', ''),
+            'total_cost' => number_format((float) $totalCost, 2, '.', ''),
+            'reason' => $im->reason ?? '-',
+            'order_id' => $im->order_id ? "Order #{$im->order_id}" : '-',
+            '_raw_time' => $im->created_at->timestamp,
+        ];
     }
 }

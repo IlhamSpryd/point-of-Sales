@@ -177,8 +177,8 @@ class InventoryExportJobTest extends TestCase
             'status' => ExportTaskStatus::Pending,
         ]);
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Tenant ID is required to process inventory export job.');
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('TenantAwareJob requires a positive tenant ID');
 
         $job = new ProcessInventoryLedgerExportJob($task, 0, $this->storeA->id);
         $job->handle();

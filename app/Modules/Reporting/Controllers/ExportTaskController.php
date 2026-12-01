@@ -50,9 +50,7 @@ class ExportTaskController extends Controller
         // Validasi direktori penyimpanan terisolasi per tenant (mencegah path traversal dan kebocoran lintas tenant)
         if ($exportTask->file_path) {
             abort_if(str_contains($exportTask->file_path, '..'), 403);
-            if (str_starts_with($exportTask->file_path, 'exports/tenant_')) {
-                abort_unless(str_starts_with($exportTask->file_path, "exports/tenant_{$user->tenant_id}/"), 403);
-            }
+            abort_unless(str_starts_with($exportTask->file_path, "exports/tenant_{$user->tenant_id}/"), 403);
         }
     }
 }

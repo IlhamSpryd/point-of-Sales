@@ -6,26 +6,27 @@ namespace App\Exports;
 
 use App\Core\Context\TenantContext;
 use App\Exports\Concerns\SanitizesSpreadsheetFormulas;
+use App\Exports\Concerns\StreamsEloquentQueryExport;
+use App\Platform\Exports\StreamableExportInterface;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
-use Maatwebsite\Excel\Concerns\FromCollection;
-use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\WithStyles;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
-use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-class CategoriesExport implements FromCollection, ShouldAutoSize, WithHeadings, WithMapping, WithStyles
+class CategoriesExport implements FromQuery, StreamableExportInterface, WithCustomChunkSize, WithHeadings, WithMapping, WithStyles
 {
     use SanitizesSpreadsheetFormulas;
+    use StreamsEloquentQueryExport;
 
     public function __construct(protected Builder $query) {}
 
-    public function collection(): Collection
+    public function query(): Builder
     {
         $tenantId = app(TenantContext::class)->requireTenantId();
         $storeId = app(TenantContext::class)->getStoreId();
@@ -42,7 +43,12 @@ class CategoriesExport implements FromCollection, ShouldAutoSize, WithHeadings, 
                 if ($storeId !== null && Schema::hasColumn('products', 'store_id')) {
                     $q->where('store_id', $storeId);
                 }
-            }])->get();
+            }]);
+    }
+
+    public function chunkSize(): int
+    {
+        return 1000;
     }
 
     public function headings(): array
@@ -75,33 +81,21 @@ class CategoriesExport implements FromCollection, ShouldAutoSize, WithHeadings, 
 
     public function styles(Worksheet $sheet): array
     {
-        $lastRow = $sheet->getHighestRow();
-        $lastCol = $sheet->getHighestColumn();
-
-        $sheet->getStyle("A1:{$lastCol}1")->applyFromArray([
-            'font' => [
-                'bold' => true,
-                'color' => ['argb' => 'FFFFFFFF'],
-            ],
-            'fill' => [
-                'fillType' => Fill::FILL_SOLID,
-                'startColor' => ['argb' => 'FF09090B'],
-            ],
-            'alignment' => [
-                'horizontal' => Alignment::HORIZONTAL_CENTER,
-                'vertical' => Alignment::VERTICAL_CENTER,
-            ],
-        ]);
-
-        $sheet->getStyle("A1:{$lastCol}{$lastRow}")->applyFromArray([
-            'borders' => [
-                'allBorders' => [
-                    'borderStyle' => Border::BORDER_THIN,
-                    'color' => ['argb' => 'FFE4E4E7'],
+        return [
+            1 => [
+                'font' => [
+                    'bold' => true,
+                    'color' => ['argb' => 'FFFFFFFF'],
+                ],
+                'fill' => [
+                    'fillType' => Fill::FILL_SOLID,
+                    'startColor' => ['argb' => 'FF09090B'],
+                ],
+                'alignment' => [
+                    'horizontal' => Alignment::HORIZONTAL_CENTER,
+                    'vertical' => Alignment::VERTICAL_CENTER,
                 ],
             ],
-        ]);
-
-        return [];
+        ];
     }
 }
