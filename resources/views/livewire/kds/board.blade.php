@@ -1,23 +1,33 @@
 <div
     wire:poll.30s.visible="$refresh"
+    data-echo-required="true"
     x-data="{
-        init() {
-            if (window.Echo && {{ $tenantId ?? 0 }} > 0) {
-                const channelName = {{ $storeId ?? 0 }} > 0
-                    ? 'kds.tenant.{{ $tenantId }}.store.{{ $storeId }}'
-                    : 'kds.tenant.{{ $tenantId }}';
-                window.Echo.private(channelName)
-                    .listen('.kds.item.updated', () => {
-                        $wire.$refresh();
-                    })
-                    .listen('.kds.order.created', () => {
-                        $wire.$refresh();
-                    });
-                this.$cleanup(() => {
-                    if (window.Echo) {
-                        window.Echo.leave(channelName);
-                    }
+        echoChannelName: null,
+        async init() {
+            const tenantId = {{ (int) ($tenantId ?? 0) }};
+            if (tenantId <= 0) {
+                return;
+            }
+            const echo = window.Echo || (typeof window.loadEcho === 'function' ? await window.loadEcho() : null);
+            if (!echo) {
+                return;
+            }
+            const channelName = {{ (int) ($storeId ?? 0) }} > 0
+                ? 'kds.tenant.{{ (int) ($tenantId ?? 0) }}.store.{{ (int) ($storeId ?? 0) }}'
+                : 'kds.tenant.{{ (int) ($tenantId ?? 0) }}';
+            this.echoChannelName = channelName;
+            echo.private(channelName)
+                .listen('.kds.item.updated', () => {
+                    $wire.$refresh();
+                })
+                .listen('.kds.order.created', () => {
+                    $wire.$refresh();
                 });
+        },
+        destroy() {
+            if (this.echoChannelName && window.Echo) {
+                window.Echo.leave(this.echoChannelName);
+                this.echoChannelName = null;
             }
         }
     }"
@@ -139,3 +149,8 @@
         </section>
     </div>
 </div>
+
+@assets
+<script src="{{ asset('vendor/qz-tray.js') }}"></script>
+<x-qz-print />
+@endassets

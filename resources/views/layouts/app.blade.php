@@ -287,9 +287,6 @@
 
     @livewireScripts
     <x-fullscreen-toggle />
-    
-    <script src="{{ asset('vendor/qz-tray.js') }}"></script>
-    <x-qz-print />
     <x-ui.toast />
     <x-erp.confirm-dialog />
     <x-erp.command-palette />
@@ -304,6 +301,8 @@
             });
         }
     </script>
+
+    @stack('scripts')
 </body>
 
 </html>

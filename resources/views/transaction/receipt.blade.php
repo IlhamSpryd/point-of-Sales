@@ -234,4 +234,9 @@
             }
         });
     </script>
+
+    @push('scripts')
+        <script src="{{ asset('vendor/qz-tray.js') }}"></script>
+        <x-qz-print />
+    @endpush
 </x-app-layout>

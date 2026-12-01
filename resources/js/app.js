@@ -3,8 +3,92 @@ import Swal from './vendor/swal-bridge';
 import commandPalette from './components/commandPalette';
 import { erpMotion, initErpMotion, registerGsapAlpineDirectives } from './motion/erp-motion';
 import { initSidebarPersistence } from './navigation/sidebar-persistence';
-import dashboardChart from './components/dashboardCharts';
-import './echo';
+
+/**
+ * Dynamic proxy component for the accessible SVG analytics kit (dashboardCharts).
+ * Asynchronously loads ./components/dashboardCharts only on pages mounting dashboardChart().
+ */
+function dashboardChart(config = {}) {
+    let instance = null;
+    let destroyed = false;
+
+    return {
+        type: config.type || 'line',
+        chartData: config.data || {},
+        options: {
+            currency: false,
+            percentage: false,
+            height: config.options?.height || (config.type === 'sparkline' ? 40 : (config.type === 'stacked-bar' ? 220 : 240)),
+            interactive: config.options?.interactive !== false && config.type !== 'sparkline',
+            ariaLabel: config.options?.ariaLabel || '',
+            onDrillDown: config.options?.onDrillDown || null,
+            ...(config.options || {}),
+        },
+        width: 600,
+        height: config.options?.height || (config.type === 'sparkline' ? 40 : (config.type === 'stacked-bar' ? 220 : 240)),
+        activeIndex: null,
+        tooltipVisible: false,
+        tooltipX: 0,
+        tooltipY: 0,
+        announcement: '',
+        svgEl: null,
+        tipEl: null,
+        srEl: null,
+
+        init() {
+            import('./components/dashboardCharts')
+                .then(({ default: factory }) => {
+                    if (destroyed) return;
+                    instance = factory.call(this, config);
+                    Object.assign(this, instance);
+                    if (typeof instance.init === 'function') {
+                        instance.init.call(this);
+                    }
+                })
+                .catch((err) => {
+                    console.error('[dashboardChart] Dynamic component import failed:', err);
+                });
+        },
+
+        destroy() {
+            destroyed = true;
+            if (instance && typeof instance.destroy === 'function') {
+                instance.destroy.call(this);
+                instance = null;
+            }
+        },
+    };
+}
+
+let echoLoadPromise = null;
+
+/**
+ * Lazy-loads Laravel Echo and pusher-js only for real-time workspaces (e.g., KDS).
+ */
+function loadEcho() {
+    if (typeof window === 'undefined') {
+        return Promise.resolve(null);
+    }
+    if (window.Echo) {
+        return Promise.resolve(window.Echo);
+    }
+    if (!echoLoadPromise) {
+        echoLoadPromise = import('./echo')
+            .then((mod) => mod?.default ?? window.Echo ?? null)
+            .catch((err) => {
+                echoLoadPromise = null;
+                console.error('[Echo] Dynamic import failed:', err);
+                return null;
+            });
+    }
+    return echoLoadPromise;
+}
+
+function mountEchoIfNeeded() {
+    if (typeof document !== 'undefined' && document.querySelector('[data-echo-required]')) {
+        void loadEcho();
+    }
+}
 
 /**
  * Dynamic proxy component for erpChart.
@@ -163,12 +247,22 @@ if (typeof window !== 'undefined') {
     window.dashboardEcharts = dashboardEcharts;
     window.apeironCommandPalette = commandPalette;
     window.dashboardChart = dashboardChart;
+    window.loadEcho = loadEcho;
     window.loadGsap = erpMotion.loadGsap;
     // window.gsap = gsap dynamically provided by loadGsap
 
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', mountEchoIfNeeded, { once: true });
+    } else {
+        mountEchoIfNeeded();
+    }
+
     document.addEventListener('livewire:navigating', () => window.ApeironTheme.sync());
     document.addEventListener('livewire:navigate', () => window.ApeironTheme.sync());
-    document.addEventListener('livewire:navigated', () => window.ApeironTheme.sync());
+    document.addEventListener('livewire:navigated', () => {
+        window.ApeironTheme.sync();
+        mountEchoIfNeeded();
+    });
     window.addEventListener('storage', (e) => {
         if (e.key === 'apeiron-theme') window.ApeironTheme.sync();
     });

@@ -222,4 +222,6 @@
     window.ApeironShiftId = @js($this->activeShift?->id);
 </script>
 <script src="{{ asset('js/pos-offline-queue.js') }}"></script>
+<script src="{{ asset('vendor/qz-tray.js') }}"></script>
+<x-qz-print />
 @endassets

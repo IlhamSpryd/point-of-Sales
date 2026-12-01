@@ -148,11 +148,11 @@ jobs:
         run: |
           npm ci
           npm run build
-          # Enforce bundle budget: app.js must stay under 150 kB (153600 bytes)
+          # Enforce strict bundle budget: app.js must stay at or under 135000 bytes (~135 kB)
           APP_JS_SIZE=$(stat -c%s public/build/assets/app-*.js)
           echo "Built app.js size: $APP_JS_SIZE bytes"
-          if [ "$APP_JS_SIZE" -gt 153600 ]; then
-            echo "ERROR: app.js exceeded 150 kB budget ($APP_JS_SIZE bytes)"
+          if [ "$APP_JS_SIZE" -gt 135000 ]; then
+            echo "ERROR: app.js exceeded 135000 byte budget ($APP_JS_SIZE bytes)"
             exit 1
           fi
 
