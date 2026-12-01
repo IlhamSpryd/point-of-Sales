@@ -218,4 +218,3 @@ class Wave10CDashboardSqlAndHydrationTest extends TestCase
         }
     }
 }
-

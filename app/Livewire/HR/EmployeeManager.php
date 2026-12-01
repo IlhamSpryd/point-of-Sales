@@ -378,23 +378,14 @@ class EmployeeManager extends Component
 
         $employees = $query->paginate(10);
 
-        $totalEmployees = Employee::query()
-            ->where('tenant_id', $tenantId)
-            ->count();
-
-        $activeEmployees = Employee::query()
-            ->where('tenant_id', $tenantId)
+        $totalEmployees = Employee::query()->where('tenant_id', $tenantId)->count();
+        $activeEmployees = Employee::query()->where('tenant_id', $tenantId)
             ->where('employment_status', EmploymentStatusEnum::ACTIVE)
             ->count();
-
-        $contractEmployees = Employee::query()
-            ->where('tenant_id', $tenantId)
+        $contractEmployees = Employee::query()->where('tenant_id', $tenantId)
             ->where('employment_type', EmploymentTypeEnum::CONTRACT_PKWT)
             ->count();
-
-        $totalDepartments = Department::query()
-            ->where('tenant_id', $tenantId)
-            ->count();
+        $totalDepartments = Department::query()->where('tenant_id', $tenantId)->count();
 
         return view('livewire.hr.employee-manager', [
             'employees' => $employees,
@@ -408,48 +399,30 @@ class EmployeeManager extends Component
         ])->layout('layouts.app', ['title' => 'Employee Directory & Workforce — Apeiron']);
     }
 
-    /**
-     * @return Collection<int, Department>
-     */
+    /** @return Collection<int, Department> */
     #[Computed]
     public function departments(): Collection
     {
         $tenantId = (int) app(TenantContext::class)->requireTenantId();
 
-        return Department::query()
-            ->where('tenant_id', $tenantId)
-            ->orderBy('name')
-            ->limit(100)
-            ->get();
+        return Department::query()->where('tenant_id', $tenantId)->orderBy('name')->limit(100)->get();
     }
 
-    /**
-     * @return Collection<int, JobTitle>
-     */
+    /** @return Collection<int, JobTitle> */
     #[Computed]
     public function jobTitles(): Collection
     {
         $tenantId = (int) app(TenantContext::class)->requireTenantId();
 
-        return JobTitle::query()
-            ->where('tenant_id', $tenantId)
-            ->orderBy('name')
-            ->limit(100)
-            ->get();
+        return JobTitle::query()->where('tenant_id', $tenantId)->orderBy('name')->limit(100)->get();
     }
 
-    /**
-     * @return Collection<int, Role>
-     */
+    /** @return Collection<int, Role> */
     #[Computed]
     public function roles(): Collection
     {
         $tenantId = (int) app(TenantContext::class)->requireTenantId();
 
-        return Role::query()
-            ->where('tenant_id', $tenantId)
-            ->orderBy('name')
-            ->limit(100)
-            ->get();
+        return Role::query()->where('tenant_id', $tenantId)->orderBy('name')->limit(100)->get();
     }
 }
