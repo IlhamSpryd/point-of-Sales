@@ -23,6 +23,7 @@ use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Shift;
 use App\Modules\Sales\Services\TransactionService;
 use Closure;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\Concurrency;
@@ -280,11 +281,14 @@ class TransactionConcurrencyTest extends TestCase
             $caught = null;
             try {
                 $service->createTransaction($this->buildPayload([$product->id => 1]), $this->userId);
-            } catch (QueryException $e) {
+            } catch (QueryException|DeadlockException $e) {
                 $caught = $e;
             }
 
-            $this->assertInstanceOf(QueryException::class, $caught);
+            $this->assertTrue(
+                $caught instanceof QueryException || $caught instanceof DeadlockException,
+                'Expected QueryException or DeadlockException on lock wait timeout.'
+            );
             $this->assertStringContainsString('Lock wait timeout exceeded', $caught->getMessage());
             $this->assertStringContainsString('for update', strtolower($caught->getSql()));
             $this->assertSame(1, $this->getStock($product->id));
@@ -349,11 +353,14 @@ class TransactionConcurrencyTest extends TestCase
                     'shift_id' => $this->shiftId,
                     'idempotency_key' => (string) Str::uuid(),
                 ], $this->userId);
-            } catch (QueryException $e) {
+            } catch (QueryException|DeadlockException $e) {
                 $caught = $e;
             }
 
-            $this->assertInstanceOf(QueryException::class, $caught);
+            $this->assertTrue(
+                $caught instanceof QueryException || $caught instanceof DeadlockException,
+                'Expected QueryException or DeadlockException on lock wait timeout.'
+            );
             $this->assertStringContainsString('Lock wait timeout exceeded', $caught->getMessage());
             $this->assertSame(0, bccomp((string) $ingredient->fresh()->current_stock, '100.0000', 4));
         } finally {
@@ -401,7 +408,7 @@ class TransactionConcurrencyTest extends TestCase
             app(TransactionService::class)->createTransaction($payload, $this->userId);
             $this->fail('Harus melempar ValidationException');
         } catch (ValidationException $e) {
-            $this->assertStringContainsString('tidak mencukupi', $e->getMessage());
+            $this->assertStringContainsString('insufficient stock', mb_strtolower($e->getMessage()));
         }
 
         $this->assertSame(0, bccomp((string) $ingredientA->fresh()->current_stock, '1000.0000', 4));
@@ -554,8 +561,8 @@ class TransactionConcurrencyTest extends TestCase
             $this->assertSame($total, (int) $order->order_amount);
         }
 
-        // Verifikasi Loyalty Ledger urut & tidak hilang (lost updates)
-        $pointsPerOrder = (int) floor(($product->product_price / 1000) * 1.00);
+        // Verifikasi Loyalty Ledger urut & tidak hilang (lost updates) — 1 pt per Rp 10.000 DPP
+        $pointsPerOrder = (int) floor(($product->product_price / 10000) * 1.00);
         $ledgerRows = LoyaltyLedger::where('customer_id', $customer->id)->orderBy('id')->get();
         $this->assertCount($expectedSuccess, $ledgerRows);
 

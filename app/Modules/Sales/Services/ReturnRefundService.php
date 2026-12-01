@@ -785,43 +785,34 @@ class ReturnRefundService
             $approvedByUserId = $this->resolveApproverUserId($actorUser, $supervisorPin, $order);
 
             // 3. Eksekusi Atomik dengan Penguncian Baris Kanonis (A0/A8)
-            return DB::transaction(function () use (
-                $order,
-                $returnItemsWithDisposition,
-                $actorUserId,
-                $approvedByUserId,
-                $reason,
-                $idempotencyKey,
-                $customerInvoiceId,
-                $autoApplyToInvoice,
-                $shiftId,
-                $deviceId,
-                $restockInventory
-            ) {
-                // Resolusi Shift & Device jika tidak disertakan
-                $resolvedShiftId = $shiftId ?: ($order->shift_id ?: Shift::allStores()
-                    ->where('tenant_id', $order->tenant_id)
-                    ->where('store_id', $order->store_id)
-                    ->where('status', 'open')
-                    ->value('id') ?: Shift::allStores()
-                    ->where('tenant_id', $order->tenant_id)
-                    ->where('store_id', $order->store_id)
-                    ->value('id'));
+            return DB::transaction(function () use ($order, $returnItemsWithDisposition, $actorUserId, $approvedByUserId, $reason, $idempotencyKey, $customerInvoiceId, $autoApplyToInvoice, $shiftId, $deviceId, $restockInventory) {
+                $resolvedShiftId = $shiftId ?: ($order->shift_id
+                    ?: Shift::allStores()->where('tenant_id', $order->tenant_id)->where('store_id', $order->store_id)->where('status', 'open')->value('id')
+                    ?: Shift::allStores()->where('tenant_id', $order->tenant_id)->where('store_id', $order->store_id)->value('id'));
 
-                $resolvedDeviceId = $deviceId ?: ($order->device_id ?: Device::allStores()
-                    ->where('tenant_id', $order->tenant_id)
-                    ->where('store_id', $order->store_id)
-                    ->value('id'));
+                $resolvedDeviceId = $deviceId ?: ($order->created_by_device_id ?: ($order->device_id
+                    ?: Device::allStores()->where('tenant_id', $order->tenant_id)->where('store_id', $order->store_id)->value('id')));
 
                 if (! $resolvedShiftId || ! $resolvedDeviceId) {
                     throw new DomainException('Active shift and device are required to process returns.');
                 }
 
-                // 3.1 Lock Order
-                $lockedOrder = Order::allStores()
-                    ->where('id', $order->id)
+                // 3.1 Lock Order & Shift
+                $lockedOrder = Order::allStores()->where('id', $order->id)->lockForUpdate()->firstOrFail();
+                $lockedShift = Shift::allStores()
+                    ->where('tenant_id', $lockedOrder->tenant_id)
+                    ->where('store_id', $lockedOrder->store_id)
+                    ->where('id', $resolvedShiftId)
                     ->lockForUpdate()
                     ->firstOrFail();
+
+                $isCashLinked = $customerInvoiceId === null && (
+                    $lockedOrder->payment_method === PaymentMethod::Cash
+                    || Payment::allStores()->where('tenant_id', $lockedOrder->tenant_id)->where('order_id', $lockedOrder->id)->where('payment_method', 'cash')->exists()
+                );
+                if ($isCashLinked && $lockedShift->status !== 'open') {
+                    throw new DomainException("Shift #{$resolvedShiftId} is not in open status.");
+                }
 
                 // 3.2 Lock Target Invoice jika disertakan
                 $lockedInvoice = null;

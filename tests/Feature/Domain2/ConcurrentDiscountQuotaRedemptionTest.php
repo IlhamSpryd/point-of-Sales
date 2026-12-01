@@ -7,6 +7,7 @@ namespace Tests\Feature\Domain2;
 use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Organization\Models\Approval;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
@@ -211,7 +212,7 @@ class ConcurrentDiscountQuotaRedemptionTest extends TestCase
 
         // Pastikan pesan penolakan relevan dengan kuota habis
         foreach ($failures as $failure) {
-            $this->assertStringContainsString('kuota', mb_strtolower($failure['message']));
+            $this->assertStringContainsString('quota', mb_strtolower($failure['message']));
         }
 
         // Verifikasi tabel ledger discount_redemptions
@@ -323,6 +324,23 @@ class ConcurrentDiscountQuotaRedemptionTest extends TestCase
 
         $service = app(TransactionService::class);
 
+        $supervisor = User::create([
+            'tenant_id' => $this->tenantId,
+            'name' => 'Supervisor '.Str::random(6),
+            'email' => 'spv-'.uniqid().'@test.com',
+            'password' => 'password',
+        ]);
+        $itemDiscountApproval = Approval::create([
+            'tenant_id' => $this->tenantId,
+            'store_id' => $this->storeId,
+            'requester_user_id' => $this->userId,
+            'approver_user_id' => $supervisor->id,
+            'action_code' => Approval::ACTION_MANUAL_DISCOUNT,
+            'amount' => 5000.00,
+            'reason' => 'Proportional allocation test item discount',
+            'status' => Approval::STATUS_APPROVED,
+        ]);
+
         // Item 1 mendapat diskon item Rp5.000 (subtotal 30.000 - 5.000 = 25.000)
         // Item 2 subtotal 20.000
         // Item 3 subtotal 50.000
@@ -333,7 +351,7 @@ class ConcurrentDiscountQuotaRedemptionTest extends TestCase
         // Item 3 remainder -> 10.000 - (2632 + 2105) = 10.000 - 4737 = 5263
         $order = $service->createTransaction([
             'items' => [
-                ['product_id' => $product1->id, 'quantity' => 1, 'item_discount_amount' => 5000],
+                ['product_id' => $product1->id, 'quantity' => 1, 'item_discount_amount' => 5000, 'item_approval_id' => $itemDiscountApproval->id],
                 ['product_id' => $product2->id, 'quantity' => 1, 'item_discount_amount' => 0],
                 ['product_id' => $product3->id, 'quantity' => 1, 'item_discount_amount' => 0],
             ],
@@ -353,7 +371,11 @@ class ConcurrentDiscountQuotaRedemptionTest extends TestCase
 
         // Periksa net line total
         foreach ($items as $item) {
-            $expectedNet = (float) $item->order_subtotal - (float) $item->item_discount_amount - (float) $item->allocated_order_discount_amount;
+            $expectedNet = (float) bcsub(
+                bcsub((string) $item->order_subtotal, (string) $item->item_discount_amount, 2),
+                (string) $item->allocated_order_discount_amount,
+                2
+            );
             $this->assertEquals($expectedNet, (float) $item->net_line_total);
         }
 

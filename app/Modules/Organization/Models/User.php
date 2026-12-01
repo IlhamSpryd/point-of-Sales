@@ -292,6 +292,7 @@ class User extends Authenticatable implements \Illuminate\Contracts\Auth\MustVer
             return collect($this->role ? [$this->role] : []);
         }
 
+        // @tenant-bypass: auth_lookup
         $activeStoreRoles = UserStoreRole::withoutGlobalScopes()
             ->where('tenant_id', $this->tenant_id)
             ->where('user_id', $this->id)
@@ -355,6 +356,22 @@ class User extends Authenticatable implements \Illuminate\Contracts\Auth\MustVer
      */
     public function canAccessStore(int|string $storeId): bool
     {
+        $storeIdInt = (int) $storeId;
+        if ($storeIdInt <= 0) {
+            return false;
+        }
+
+        $storeBelongsToTenant = app(TenantContext::class)->runAs((int) $this->tenant_id, null, function () use ($storeIdInt): bool {
+            return Store::query()
+                ->where('tenant_id', (int) $this->tenant_id)
+                ->where('id', $storeIdInt)
+                ->exists();
+        });
+
+        if (! $storeBelongsToTenant) {
+            return false;
+        }
+
         $roleName = $this->role?->name;
         if ($roleName === 'Owner' || (bool) ($this->role->is_admin ?? false)) {
             return true;
@@ -365,15 +382,17 @@ class User extends Authenticatable implements \Illuminate\Contracts\Auth\MustVer
         }
 
         if ($this->stores()->exists()) {
-            return $this->stores()->where('stores.id', (int) $storeId)->exists();
+            return $this->stores()->where('stores.id', $storeIdInt)->exists();
         }
 
         // H-03 fail-closed fallback: if user has no assigned store, allow only if tenant has exactly 1 store
-        $allTenantStores = Store::query()
-            ->where('tenant_id', (int) $this->tenant_id)
-            ->pluck('id');
+        $allTenantStores = app(TenantContext::class)->runAs((int) $this->tenant_id, null, function () {
+            return Store::query()
+                ->where('tenant_id', (int) $this->tenant_id)
+                ->pluck('id');
+        });
 
-        return $allTenantStores->count() === 1 && (int) $allTenantStores->first() === (int) $storeId;
+        return $allTenantStores->count() === 1 && (int) $allTenantStores->first() === $storeIdInt;
     }
 
     /**

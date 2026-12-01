@@ -242,6 +242,8 @@ class ShiftManager extends Component
     {
         $cashSales = 0;
         $expectedCash = 0;
+        $offlineCashVariance = 0;
+        $offlineVarianceOrdersCount = 0;
         $cashMovements = collect();
         $handovers = collect();
         $pendingHandover = null;
@@ -250,6 +252,8 @@ class ShiftManager extends Component
             $summary = app(ShiftService::class)->getCashSummary($this->activeShift);
             $cashSales = $summary['cash_sales'];
             $expectedCash = $summary['expected_cash'];
+            $offlineCashVariance = $summary['offline_cash_variance'];
+            $offlineVarianceOrdersCount = $summary['offline_variance_orders_count'];
             $cashMovements = $this->activeShift->cashDrawerMovements()->with(['createdBy', 'approvedBy'])->latest()->get();
             $handovers = ShiftHandover::where('shift_id', $this->activeShift->id)->with(['fromUser', 'toUser'])->latest()->get();
             $pendingHandover = ShiftHandover::where('shift_id', $this->activeShift->id)->where('status', 'pending')->first();
@@ -286,6 +290,8 @@ class ShiftManager extends Component
         return view('livewire.shift-manager', [
             'cashSales' => $cashSales,
             'expectedCash' => $expectedCash,
+            'offlineCashVariance' => $offlineCashVariance,
+            'offlineVarianceOrdersCount' => $offlineVarianceOrdersCount,
             'cashMovements' => $cashMovements,
             'handovers' => $handovers,
             'pendingHandover' => $pendingHandover,

@@ -17,7 +17,7 @@ permissions:
 env:
   PHP_VERSION: '8.3' # Disesuaikan dengan spesifikasi TALL Stack kita
   NODE_VERSION: '22'
-  COVERAGE_MIN: '0'
+  COVERAGE_MIN: '30'
 
 jobs:
   security:
@@ -168,7 +168,7 @@ jobs:
         run: php artisan test --parallel --exclude-group=chaos --coverage --min=${{ env.COVERAGE_MIN }}
 
       - name: Chaos / concurrency suite (serial)
-        run: php artisan test --group=chaos || true # Toleran jika file chaos test berstatus .disabled
+        run: php artisan test --group=chaos --fail-on-risky
 
   e2e-playwright:
     name: E2E & Accessibility (Playwright)
@@ -266,6 +266,13 @@ jobs:
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
+
+      - name: Verify Midtrans server key for webhook security E2E
+        run: |
+          if [ -z "$MIDTRANS_SERVER_KEY" ]; then
+            echo "ERROR: MIDTRANS_SERVER_KEY must be configured before Playwright E2E"
+            exit 1
+          fi
 
       - name: Run Playwright E2E & Accessibility matrix
         run: npx playwright test --workers=1

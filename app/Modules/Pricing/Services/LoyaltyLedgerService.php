@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Pricing\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Pricing\Models\LoyaltyLedger;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -34,7 +35,7 @@ class LoyaltyLedgerService
         ?int $createdBy = null,
         ?int $storeId = null
     ): LoyaltyLedger {
-        return DB::transaction(function () use (
+        return app(TenantContext::class)->runAs($tenantId, $storeId, function () use (
             $tenantId,
             $customerId,
             $points,
@@ -44,38 +45,50 @@ class LoyaltyLedgerService
             $createdBy,
             $storeId
         ) {
-            // Ambil saldo terakhir dari baris ledger paling mutakhir untuk customer ini
-            $lastEntry = LoyaltyLedger::withoutGlobalScopes()
-                ->where('customer_id', $customerId)
-                ->orderBy('id', 'desc')
-                ->lockForUpdate()
-                ->first();
+            return DB::transaction(function () use (
+                $tenantId,
+                $customerId,
+                $points,
+                $type,
+                $orderId,
+                $reference,
+                $createdBy,
+                $storeId
+            ) {
+                // Ambil saldo terakhir dari baris ledger paling mutakhir untuk customer ini
+                $lastEntry = LoyaltyLedger::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('customer_id', $customerId)
+                    ->orderBy('id', 'desc')
+                    ->lockForUpdate()
+                    ->first();
 
-            $currentBalance = $lastEntry ? (int) $lastEntry->balance_after : 0;
-            $newBalance = $currentBalance + $points;
+                $currentBalance = $lastEntry ? (int) $lastEntry->balance_after : 0;
+                $newBalance = $currentBalance + $points;
 
-            if ($newBalance < 0) {
-                throw new InvalidArgumentException(
-                    "Loyalty points balance ({$currentBalance}) is insufficient to redeem ".abs($points).' points.'
-                );
-            }
+                if ($newBalance < 0) {
+                    throw new InvalidArgumentException(
+                        "Loyalty points balance ({$currentBalance}) is insufficient to redeem ".abs($points).' points.'
+                    );
+                }
 
-            // Sisipkan baris baru (trigger database trg_loyalty_ledger_hash_chain
-            // akan otomatis mengisi prev_hash dan entry_hash dengan SHA-256)
-            /** @var LoyaltyLedger $entry */
-            $entry = LoyaltyLedger::withoutGlobalScopes()->create([
-                'tenant_id' => $tenantId,
-                'store_id' => $storeId,
-                'customer_id' => $customerId,
-                'order_id' => $orderId,
-                'type' => $type,
-                'points' => $points,
-                'balance_after' => $newBalance,
-                'reference' => $reference,
-                'created_by' => $createdBy,
-            ]);
+                // Sisipkan baris baru (trigger database trg_loyalty_ledger_hash_chain
+                // akan otomatis mengisi prev_hash dan entry_hash dengan SHA-256)
+                /** @var LoyaltyLedger $entry */
+                $entry = LoyaltyLedger::query()->create([
+                    'tenant_id' => $tenantId,
+                    'store_id' => $storeId,
+                    'customer_id' => $customerId,
+                    'order_id' => $orderId,
+                    'type' => $type,
+                    'points' => $points,
+                    'balance_after' => $newBalance,
+                    'reference' => $reference,
+                    'created_by' => $createdBy,
+                ]);
 
-            return $entry;
+                return $entry;
+            });
         });
     }
 
@@ -92,6 +105,7 @@ class LoyaltyLedgerService
      */
     public function assertHashChainValid(int $customerId): bool
     {
+        // @tenant-bypass: cross_tenant_reconciliation
         $entries = LoyaltyLedger::withoutGlobalScopes()
             ->where('customer_id', $customerId)
             ->orderBy('id', 'asc')
@@ -138,7 +152,10 @@ class LoyaltyLedgerService
      */
     public function getCurrentBalance(int $customerId): int
     {
-        $lastEntry = LoyaltyLedger::withoutGlobalScopes()
+        $tenantId = app(TenantContext::class)->requireTenantId();
+
+        $lastEntry = LoyaltyLedger::query()
+            ->where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
             ->orderBy('id', 'desc')
             ->first();

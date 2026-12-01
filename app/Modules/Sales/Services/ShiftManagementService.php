@@ -9,6 +9,7 @@ use App\Modules\Finance\Services\FinancialOutboxDispatcherService;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\CashierPinService;
+use App\Modules\Sales\Domain\Services\OrderPaymentTenderService;
 use App\Modules\Sales\Exceptions\ShiftClosedException;
 use App\Modules\Sales\Models\CashDrawerMovement;
 use App\Modules\Sales\Models\Payment;
@@ -296,6 +297,8 @@ class ShiftManagementService
                 throw new ShiftClosedException('Register shift is already closed or not in open status.');
             }
 
+            app(OrderPaymentTenderService::class)->assertShiftHasNoUnresolvedTimeouts($shift);
+
             // Hitung ringkasan kas sistem (Expected Cash)
             $summary = $this->getCashSummary($shift);
             $expectedCash = (float) $summary['expected_cash'];
@@ -378,6 +381,8 @@ class ShiftManagementService
                     'expected_cash' => $expectedCash,
                     'cash_difference' => $discrepancy,
                     'is_within_tolerance' => $isWithinTolerance,
+                    'offline_cash_variance' => $summary['offline_cash_variance'],
+                    'offline_variance_orders_count' => $summary['offline_variance_orders_count'],
                 ]
             );
 
@@ -387,6 +392,8 @@ class ShiftManagementService
                 'counted_cash' => $counted,
                 'cash_difference' => $discrepancy,
                 'is_within_tolerance' => $isWithinTolerance,
+                'offline_cash_variance' => $summary['offline_cash_variance'],
+                'offline_variance_orders_count' => $summary['offline_variance_orders_count'],
             ];
         }));
     }
@@ -428,7 +435,7 @@ class ShiftManagementService
     /**
      * Menghitung total ringkasan kas laci secara akurat.
      *
-     * @return array{opening_balance: int, cash_sales: int, cash_in: int, cash_out: int, expected_cash: int}
+     * @return array{opening_balance: int, cash_sales: int, cash_in: int, cash_out: int, expected_cash: int, offline_cash_variance: int, offline_variance_orders_count: int}
      */
     public function getCashSummary(Shift $shift): array
     {
@@ -452,6 +459,7 @@ class ShiftManagementService
             ->sum('amount');
 
         $expectedCash = $openingBalance + $cashSales + $cashIn - $cashOut;
+        $offlineVariance = app(OrderPaymentTenderService::class)->summarizeShiftOfflineCashVariance($shift);
 
         return [
             'opening_balance' => $openingBalance,
@@ -459,6 +467,8 @@ class ShiftManagementService
             'cash_in' => $cashIn,
             'cash_out' => $cashOut,
             'expected_cash' => max(0, $expectedCash),
+            'offline_cash_variance' => $offlineVariance['offline_cash_variance'],
+            'offline_variance_orders_count' => $offlineVariance['offline_variance_orders_count'],
         ];
     }
 }

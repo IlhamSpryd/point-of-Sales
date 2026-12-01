@@ -219,7 +219,7 @@ class ProvisioningRealConcurrencyTest extends TestCase
         $this->assertSame(1, Tenant::where('name', $payload['tenant_name'])->count());
 
         // Tepat 1 user owner tercipta
-        $this->assertSame(1, User::where('email', $email)->count());
+        $this->assertSame(1, User::withoutGlobalScopes()->where('email', $email)->count());
 
         // Tepat 1 baris ledger berstatus completed
         $ledger = ProvisioningRequest::where('idempotency_key', $key)->first();

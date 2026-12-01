@@ -258,6 +258,16 @@ trait ManagesPosPaymentAndSplitBill
                 (int) $this->totalAmount(),
                 $this->paymentMethod
             );
+
+            $legSeed = $idempotencyKey ?: $this->idempotencyKey ?: (string) Str::uuid();
+            foreach ($normalizedLegs as $index => $leg) {
+                // F-09: Ignore any client-supplied idempotency_key and derive a server-side deterministic key per leg.
+                $normalizedLegs[$index]['idempotency_key'] = 'pos-leg-'.substr(
+                    hash('sha256', $legSeed.'|'.$index.'|'.$leg['method'].'|'.$leg['amount']),
+                    0,
+                    32
+                );
+            }
             $isMidtransGatewayOrder = $useMidtransGateway || collect($legs)->contains(fn ($l) => ! empty($l['use_midtrans_gateway']));
 
             $isOfd = in_array($this->orderType, ['grabfood', 'gofood'], true);

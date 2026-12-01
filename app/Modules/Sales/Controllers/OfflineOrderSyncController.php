@@ -43,6 +43,7 @@ class OfflineOrderSyncController extends Controller
             'orders.*.customer_id' => 'nullable|integer',
             'orders.*.table_id' => 'nullable|integer',
             'orders.*.discount_id' => 'nullable|integer',
+            'orders.*.offline_variance_approval_id' => 'nullable|integer',
             'orders.*.device_id' => 'nullable|integer',
             'orders.*.source_reference' => 'nullable|string|max:255',
             'orders.*.items' => 'required|array|min:1',

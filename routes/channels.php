@@ -68,15 +68,7 @@ Broadcast::channel('tenant.{tenantId}.store.{storeId}.kds', function (User $user
         return false;
     }
 
-    if ($role->name === 'Owner' || (bool) $role->is_admin) {
-        return true;
-    }
-
-    if ($user->stores()->exists()) {
-        return $user->stores()->where('stores.id', (int) $storeId)->exists();
-    }
-
-    return true;
+    return $user->canAccessStore((int) $storeId);
 });
 
 Broadcast::channel('tenant.{tenantId}.kds', function (User $user, int|string $tenantId): bool {

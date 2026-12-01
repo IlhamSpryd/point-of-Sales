@@ -73,7 +73,7 @@ test.describe('Journey 05 — Shift Lifecycle, Cash Reconciliation Variance & EO
             await c2Page.goto('/shifts');
             await c2Page.waitForLoadState('networkidle');
 
-            // Attach UnknownTimeout attempt on today's shift to test EOD blocker later
+            // Attach UnknownTimeout attempt on today's shift to verify F-06 blocks shift close before resolution
             timeoutAttemptId = attachUnknownTimeoutAttemptToShift(shiftId, false);
 
             const closeForm = c2Page.locator('#close-shift-form');
@@ -86,7 +86,17 @@ test.describe('Journey 05 — Shift Lifecycle, Cash Reconciliation Variance & EO
             await closeForm.locator('textarea[wire\\:model="notes"]').fill('Selisih receh -10k saat tutup shift');
             await c2Page.getByRole('button', { name: 'Confirm Close Shift' }).click();
 
+            // Must remain on close-shift modal while UnknownTimeout attempt exists on this shift
+            await expect(c2Page.getByText(/UnknownTimeout/i)).toBeVisible({ timeout: 10000 });
+
+            // Resolve shift timeout, confirm close shift succeeds, then attach a fresh UnknownTimeout on today's store to verify EOD blocker
+            resolvePaymentAttemptStatus(timeoutAttemptId, 'failed');
+            timeoutAttemptId = 0;
+
+            await c2Page.getByRole('button', { name: 'Confirm Close Shift' }).click();
             await expect(c2Page.getByRole('heading', { name: 'Open Cashier Shift' })).toBeVisible({ timeout: 15000 });
+
+            timeoutAttemptId = attachUnknownTimeoutAttemptToShift(shiftId, false);
 
             const closedShift = getLatestShiftForUser(snapshot.kasir2Id);
             expect(closedShift.status).toBe('closed');

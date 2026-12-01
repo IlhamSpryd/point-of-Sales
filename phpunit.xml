@@ -58,6 +58,7 @@
         <env name="DB_HOST" value="127.0.0.1" force="true"/>
         <env name="DB_PORT" value="3306" force="true"/>
         <env name="DB_DATABASE" value="yovel_pos_test" force="true"/>
+        <env name="TIER1_SEEDER_ALLOW_TEST_DB" value="true"/>
         <env name="DB_USERNAME" value="laravel_pos" force="true"/>
         <env name="DB_PASSWORD" value="${DB_PASSWORD}"/>
         <env name="DB_URL" value=""/>

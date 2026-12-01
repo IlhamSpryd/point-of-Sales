@@ -21,6 +21,7 @@ use App\Modules\Sales\Models\PaymentAttempt;
 use App\Modules\Sales\Models\PaymentRefund;
 use App\Modules\Sales\Models\Shift;
 use App\Platform\Audit\AuditLoggerInterface;
+use App\Platform\Money\OfflineCashVarianceSummary;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -196,7 +197,7 @@ class ReportService
         // 1. Verifikasi PIN Manager/Owner
         app(CashierPinService::class)->verifySupervisorPin($managerUserId, $pin, $tenantId);
 
-        return DB::transaction(function () use ($tenantId, $storeId, $businessDate, $managerUserId, $notes) {
+        return app(TenantContext::class)->runAs($tenantId, $storeId, fn (): EodSettlement => DB::transaction(function () use ($tenantId, $storeId, $businessDate, $managerUserId, $notes) {
             // 2. Cek apakah sudah pernah ditutup untuk tanggal ini
             $alreadyClosed = EodSettlement::where('tenant_id', $tenantId)
                 ->where('store_id', $storeId)
@@ -237,63 +238,67 @@ class ReportService
                 ]);
             }
 
-            // 5. Agregasi Order & Penjualan
-            $paidOrders = Order::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('store_id', $storeId)
-                ->whereDate('order_date', $businessDate)
-                ->where('order_status', OrderStatus::Paid->value)
-                ->get();
+            // 5. Agregasi SQL Order & Penjualan + Varians Sinkronisasi Luring (P2-01, F-04)
+            $orderStats = $this->aggregateOrderStats($tenantId, function ($q) use ($storeId, $businessDate): void {
+                $q->where('store_id', $storeId)->whereDate('order_date', $businessDate);
+            });
+            $grossSales = $orderStats['gross_sales'];
+            $totalDiscounts = $orderStats['total_discounts'];
+            $totalTax = $orderStats['total_tax'];
+            $totalServiceCharge = $orderStats['total_service_charge'];
+            $totalVoids = $orderStats['total_voids'];
 
-            $grossSales = (float) $paidOrders->sum('subtotal_amount');
-            $totalDiscounts = (float) $paidOrders->sum('discount_amount');
-            $totalTax = (float) $paidOrders->sum('tax_amount');
-            $totalServiceCharge = (float) $paidOrders->sum('service_charge_amount');
-
-            $voidedOrders = Order::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('store_id', $storeId)
-                ->whereDate('order_date', $businessDate)
-                ->where('order_status', OrderStatus::Void->value)
-                ->get();
-            $totalVoids = (float) $voidedOrders->sum('order_amount');
-
-            // Agregasi Refund & Retur
-            $completedRefunds = PaymentRefund::where('tenant_id', $tenantId)
+            // Agregasi SQL Refund & Retur
+            $totalReturnsRefunds = (float) PaymentRefund::where('tenant_id', $tenantId)
                 ->where('store_id', $storeId)
                 ->whereDate('created_at', $businessDate)
                 ->where('request_status', 'completed')
-                ->get();
-            $totalReturnsRefunds = (float) $completedRefunds->sum('amount');
+                ->sum('amount');
 
             // Net sales = Gross Sales - Total Discounts - Total Returns/Refunds
             $netSales = max(0.00, $grossSales - $totalDiscounts - $totalReturnsRefunds);
 
-            // Agregasi Shift & Kas Laci
-            $closedShifts = Shift::where('tenant_id', $tenantId)
+            // Agregasi SQL Shift & Kas Laci
+            $shiftAgg = Shift::where('tenant_id', $tenantId)
                 ->where('store_id', $storeId)
                 ->whereDate('opened_at', $businessDate)
                 ->where('status', 'closed')
-                ->get();
+                ->toBase()
+                ->selectRaw(
+                    'COUNT(*) as total_shifts_count, '.
+                    'COALESCE(SUM(expected_cash), 0) as expected_cash_total, '.
+                    'COALESCE(SUM(closing_balance), 0) as counted_cash_total, '.
+                    'COALESCE(SUM(cash_difference), 0) as cash_discrepancy_total'
+                )
+                ->first();
 
-            $totalShiftsCount = $closedShifts->count();
-            $expectedCashTotal = (float) $closedShifts->sum('expected_cash');
-            $countedCashTotal = (float) $closedShifts->sum('closing_balance');
-            $cashDiscrepancyTotal = (float) $closedShifts->sum('cash_difference');
+            $totalShiftsCount = (int) ($shiftAgg->total_shifts_count ?? 0);
+            $expectedCashTotal = (float) ($shiftAgg->expected_cash_total ?? 0);
+            $countedCashTotal = (float) ($shiftAgg->counted_cash_total ?? 0);
+            $cashDiscrepancyTotal = (float) ($shiftAgg->cash_discrepancy_total ?? 0);
 
-            // Payment Breakdown Snapshot
-            $payments = Payment::where('tenant_id', $tenantId)
+            // Payment Breakdown Snapshot via SQL GROUP BY
+            $paymentRows = Payment::where('tenant_id', $tenantId)
                 ->where('store_id', $storeId)
                 ->whereDate('created_at', $businessDate)
                 ->whereIn('status', [PaymentStatusEnum::Captured, 'settled'])
+                ->toBase()
+                ->selectRaw('payment_method, COUNT(*) as tx_count, COALESCE(SUM(amount), 0) as tx_total')
+                ->groupBy('payment_method')
                 ->get();
 
             $paymentBreakdown = [];
-            foreach ($payments->groupBy('payment_method') as $method => $group) {
-                $methodStr = (string) $method;
-                $paymentBreakdown[$methodStr] = [
-                    'count' => $group->count(),
-                    'total' => (float) $group->sum('amount'),
+            foreach ($paymentRows as $row) {
+                $paymentBreakdown[(string) $row->payment_method] = [
+                    'count' => (int) $row->tx_count,
+                    'total' => (float) $row->tx_total,
+                ];
+            }
+
+            if ($orderStats['offline_variance_orders_count'] > 0 || $orderStats['offline_cash_variance'] !== 0) {
+                $paymentBreakdown['offline_cash_variance'] = [
+                    'count' => $orderStats['offline_variance_orders_count'],
+                    'total' => (float) $orderStats['offline_cash_variance'],
                 ];
             }
 
@@ -333,11 +338,13 @@ class ReportService
                     'net_sales' => $netSales,
                     'total_shifts' => $totalShiftsCount,
                     'cash_discrepancy' => $cashDiscrepancyTotal,
+                    'offline_cash_variance' => $orderStats['offline_cash_variance'],
+                    'offline_variance_orders_count' => $orderStats['offline_variance_orders_count'],
                 ]
             );
 
             return $eod;
-        });
+        }));
     }
 
     /**
@@ -349,22 +356,12 @@ class ReportService
     {
         $tenantId = app(TenantContext::class)->requireTenantId();
 
-        $orderQuery = Order::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereBetween('order_date', [$start, $end]);
-
-        if ($storeId !== null) {
-            $orderQuery->where('store_id', $storeId);
-        }
-
-        $paidOrders = (clone $orderQuery)->where('order_status', OrderStatus::Paid->value)->get();
-        $voidedOrders = (clone $orderQuery)->where('order_status', OrderStatus::Void->value)->get();
-
-        $grossSales = (float) $paidOrders->sum('subtotal_amount');
-        $totalDiscounts = (float) $paidOrders->sum('discount_amount');
-        $totalTax = (float) $paidOrders->sum('tax_amount');
-        $totalServiceCharge = (float) $paidOrders->sum('service_charge_amount');
-        $totalVoids = (float) $voidedOrders->sum('order_amount');
+        $orderStats = $this->aggregateOrderStats($tenantId, function ($q) use ($start, $end, $storeId): void {
+            $q->whereBetween('order_date', [$start, $end]);
+            if ($storeId !== null) {
+                $q->where('store_id', $storeId);
+            }
+        });
 
         $refundQuery = PaymentRefund::where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$start->copy()->startOfDay(), $end->copy()->endOfDay()])
@@ -375,18 +372,80 @@ class ReportService
         }
 
         $totalReturnsRefunds = (float) $refundQuery->sum('amount');
-        $netSales = max(0.00, $grossSales - $totalDiscounts - $totalReturnsRefunds);
+        $netSales = max(0.00, $orderStats['gross_sales'] - $orderStats['total_discounts'] - $totalReturnsRefunds);
 
         return [
-            'gross_sales' => $grossSales,
-            'total_discounts' => $totalDiscounts,
-            'total_voids' => $totalVoids,
+            'gross_sales' => $orderStats['gross_sales'],
+            'total_discounts' => $orderStats['total_discounts'],
+            'total_voids' => $orderStats['total_voids'],
             'total_returns_refunds' => $totalReturnsRefunds,
             'net_sales' => $netSales,
-            'total_tax' => $totalTax,
-            'total_service_charge' => $totalServiceCharge,
-            'paid_orders_count' => $paidOrders->count(),
-            'voided_orders_count' => $voidedOrders->count(),
+            'total_tax' => $orderStats['total_tax'],
+            'total_service_charge' => $orderStats['total_service_charge'],
+            'paid_orders_count' => $orderStats['paid_orders_count'],
+            'voided_orders_count' => $orderStats['voided_orders_count'],
+            'offline_cash_variance' => $orderStats['offline_cash_variance'],
+            'offline_variance_orders_count' => $orderStats['offline_variance_orders_count'],
+        ];
+    }
+
+    /**
+     * Aggregates paid/voided orders and offline cash sync variances strictly via SQL (P2-01, F-04).
+     *
+     * @param  callable(\Illuminate\Database\Eloquent\Builder<\App\Modules\Sales\Models\Order>): void  $scope
+     * @return array{
+     *     gross_sales: float,
+     *     total_discounts: float,
+     *     total_tax: float,
+     *     total_service_charge: float,
+     *     total_voids: float,
+     *     paid_orders_count: int,
+     *     voided_orders_count: int,
+     *     offline_cash_variance: int,
+     *     offline_variance_orders_count: int
+     * }
+     */
+    private function aggregateOrderStats(int $tenantId, callable $scope): array
+    {
+        $baseQuery = Order::query()->where('tenant_id', $tenantId);
+        $scope($baseQuery);
+
+        $rows = (clone $baseQuery)
+            ->toBase()
+            ->whereIn('order_status', [OrderStatus::Paid->value, OrderStatus::Void->value])
+            ->selectRaw(
+                'order_status, COUNT(*) as orders_count, '.
+                'COALESCE(SUM(subtotal_amount), 0) as gross_sales, '.
+                'COALESCE(SUM(discount_amount), 0) as total_discounts, '.
+                'COALESCE(SUM(tax_amount), 0) as total_tax, '.
+                'COALESCE(SUM(service_charge_amount), 0) as total_service_charge, '.
+                'COALESCE(SUM(order_amount), 0) as total_order_amount'
+            )
+            ->groupBy('order_status')
+            ->get()
+            ->keyBy('order_status');
+
+        $paid = $rows->get(OrderStatus::Paid->value);
+        $void = $rows->get(OrderStatus::Void->value);
+
+        $varianceRefs = (clone $baseQuery)
+            ->where('order_status', OrderStatus::Paid->value)
+            ->where('is_offline_sync', true)
+            ->where('source_reference', 'like', '%[OFFLINE CATALOG VARIANCE:%')
+            ->pluck('source_reference');
+
+        $offlineSummary = OfflineCashVarianceSummary::fromReferences($varianceRefs);
+
+        return [
+            'gross_sales' => (float) ($paid->gross_sales ?? 0),
+            'total_discounts' => (float) ($paid->total_discounts ?? 0),
+            'total_tax' => (float) ($paid->total_tax ?? 0),
+            'total_service_charge' => (float) ($paid->total_service_charge ?? 0),
+            'total_voids' => (float) ($void->total_order_amount ?? 0),
+            'paid_orders_count' => (int) ($paid->orders_count ?? 0),
+            'voided_orders_count' => (int) ($void->orders_count ?? 0),
+            'offline_cash_variance' => $offlineSummary['offline_cash_variance'],
+            'offline_variance_orders_count' => $offlineSummary['offline_variance_orders_count'],
         ];
     }
 }

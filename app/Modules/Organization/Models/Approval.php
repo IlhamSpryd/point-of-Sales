@@ -44,6 +44,8 @@ class Approval extends Model
 
     public const ACTION_VOID_ORDER = 'VOID_ORDER';
 
+    public const ACTION_OFFLINE_VARIANCE = 'OFFLINE_VARIANCE';
+
     protected $fillable = [
         'tenant_id',
         'store_id',

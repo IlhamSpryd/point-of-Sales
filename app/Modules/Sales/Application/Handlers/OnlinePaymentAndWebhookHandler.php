@@ -54,19 +54,7 @@ class OnlinePaymentAndWebhookHandler
             }
 
             $expectedAmount = (int) $order->order_amount;
-            $isAmountValid = false;
-
-            if ($grossAmount !== null) {
-                if ($grossAmount === $expectedAmount) {
-                    $isAmountValid = true;
-                } elseif ($originalAmount !== null && $originalAmount === $expectedAmount) {
-                    $isAmountValid = true;
-                } elseif ($grossAmount > $expectedAmount && ($grossAmount - $expectedAmount) <= max(10000, (int) round($expectedAmount * 0.15))) {
-                    $isAmountValid = true;
-                }
-            }
-
-            if (! $isAmountValid) {
+            if (! $this->isValidGatewayAmount($grossAmount, $expectedAmount, $originalAmount)) {
                 Log::critical('Payment gateway notification GROSS AMOUNT MISMATCH -- status TIDAK diubah demi keamanan.', [
                     'order_code' => $orderCode,
                     'order_amount_di_database' => (int) $order->order_amount,
@@ -428,19 +416,7 @@ class OnlinePaymentAndWebhookHandler
                 }
 
                 $expectedAmount = $attempt ? (int) $attempt->amount : (int) $lockedOrder->order_amount;
-                $isAmountValid = false;
-
-                if ($grossAmount !== null) {
-                    if ($grossAmount === $expectedAmount) {
-                        $isAmountValid = true;
-                    } elseif ($originalAmount !== null && $originalAmount === $expectedAmount) {
-                        $isAmountValid = true;
-                    } elseif ($grossAmount > $expectedAmount && ($grossAmount - $expectedAmount) <= max(10000, (int) round($expectedAmount * 0.15))) {
-                        $isAmountValid = true;
-                    }
-                }
-
-                if (! $isAmountValid) {
+                if (! $this->isValidGatewayAmount($grossAmount, $expectedAmount, $originalAmount)) {
                     Log::critical('handleMidtransWebhook: GROSS AMOUNT MISMATCH', [
                         'order_id' => $lockedOrder->id,
                         'expected' => $expectedAmount,
@@ -635,5 +611,21 @@ class OnlinePaymentAndWebhookHandler
         } else {
             DB::afterCommit($upgradeCallback);
         }
+    }
+
+    /**
+     * Strict gateway gross_amount check allowing at most Rp 1 rounding tolerance (F-05).
+     */
+    private function isValidGatewayAmount(?int $grossAmount, int $expectedAmount, ?int $originalAmount): bool
+    {
+        if ($grossAmount === null) {
+            return false;
+        }
+
+        if (abs($grossAmount - $expectedAmount) <= 1) {
+            return true;
+        }
+
+        return $originalAmount !== null && abs($originalAmount - $expectedAmount) <= 1;
     }
 }

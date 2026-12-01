@@ -183,6 +183,11 @@
                     <span class="text-[11px] font-bold uppercase tracking-wider text-positive block mb-1.5">Cash Sales Revenue</span>
                     <p class="text-xl font-black text-positive font-sans tabular-nums">+ Rp {{ number_format($cashSales, 0, ',', '.') }}</p>
                     <span class="text-xs text-muted-foreground mt-1 block">Total cash transactions during this shift</span>
+                    @if(($offlineVarianceOrdersCount ?? 0) > 0 || ($offlineCashVariance ?? 0) !== 0)
+                        <div class="mt-2 pt-2 border-t border-border text-[11px] font-semibold text-destructive">
+                            Offline Sync Variance: {{ $offlineCashVariance >= 0 ? '+Rp ' : '-Rp ' }}{{ number_format(abs((int) ($offlineCashVariance ?? 0)), 0, ',', '.') }} ({{ (int) ($offlineVarianceOrdersCount ?? 0) }} orders)
+                        </div>
+                    @endif
                 </div>
 
                 @php
@@ -464,6 +469,12 @@
                         <span>Cash Discrepancy:</span>
                         <span class="font-sans" :class="discrepancy === 0 ? 'text-success' : 'text-destructive'" x-text="(discrepancy >= 0 ? '+Rp ' : '-Rp ') + Math.abs(discrepancy).toLocaleString('id-ID')"></span>
                     </div>
+                    @if(($offlineVarianceOrdersCount ?? 0) > 0 || ($offlineCashVariance ?? 0) !== 0)
+                        <div class="flex justify-between pt-1.5 border-t border-border font-semibold text-destructive">
+                            <span>Offline Catalog Variance ({{ (int) ($offlineVarianceOrdersCount ?? 0) }} orders):</span>
+                            <span class="font-sans">{{ ($offlineCashVariance ?? 0) >= 0 ? '+Rp ' : '-Rp ' }}{{ number_format(abs((int) ($offlineCashVariance ?? 0)), 0, ',', '.') }}</span>
+                        </div>
+                    @endif
                 </div>
 
                 {{-- Total Physical Cash --}}

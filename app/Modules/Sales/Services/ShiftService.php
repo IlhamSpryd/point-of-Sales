@@ -10,6 +10,7 @@ use App\Modules\Finance\Services\FinancialOutboxDispatcherService;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\CashierPinService;
+use App\Modules\Sales\Domain\Services\OrderPaymentTenderService;
 use App\Modules\Sales\Models\CashDrawerMovement;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Payment;
@@ -552,7 +553,7 @@ class ShiftService
     /**
      * Hitung ringkasan kas (penjualan tunai, cash-in, cash-out, dan kas yang diharapkan).
      *
-     * @return array{cash_sales: int, cash_in: int, cash_out: int, expected_cash: int}
+     * @return array{cash_sales: int, cash_in: int, cash_out: int, expected_cash: int, offline_cash_variance: int, offline_variance_orders_count: int}
      */
     public function getCashSummary(Shift $shift): array
     {
@@ -574,12 +575,15 @@ class ShiftService
             ->sum('amount');
 
         $expectedCash = (int) $shift->opening_balance + $cashSales + $cashIn - $cashOut;
+        $offlineVariance = app(OrderPaymentTenderService::class)->summarizeShiftOfflineCashVariance($shift);
 
         return [
             'cash_sales' => $cashSales,
             'cash_in' => $cashIn,
             'cash_out' => $cashOut,
             'expected_cash' => $expectedCash,
+            'offline_cash_variance' => $offlineVariance['offline_cash_variance'],
+            'offline_variance_orders_count' => $offlineVariance['offline_variance_orders_count'],
         ];
     }
 
@@ -615,6 +619,8 @@ class ShiftService
                 if (! $shift) {
                     return null;
                 }
+
+                app(OrderPaymentTenderService::class)->assertShiftHasNoUnresolvedTimeouts($shift);
 
                 $summary = $this->getCashSummary($shift);
 
@@ -707,6 +713,8 @@ class ShiftService
                 throw new DomainException('Cannot close register shift while payments are currently processing.');
             }
 
+            app(OrderPaymentTenderService::class)->assertShiftHasNoUnresolvedTimeouts($shift);
+
             $summary = $this->getCashSummary($shift);
             $expectedCash = $summary['expected_cash'];
             $cashDifference = $countedCash - $expectedCash;
@@ -743,6 +751,8 @@ class ShiftService
                     'closing_balance' => $countedCash,
                     'discrepancy' => $cashDifference,
                     'close_type' => $closeType,
+                    'offline_cash_variance' => $summary['offline_cash_variance'],
+                    'offline_variance_orders_count' => $summary['offline_variance_orders_count'],
                 ]
             );
 

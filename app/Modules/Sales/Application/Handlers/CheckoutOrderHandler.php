@@ -326,6 +326,12 @@ class CheckoutOrderHandler
                 $isDeferredCash = $resolvedPayments['is_deferred_cash'];
                 $initialStatus = $resolvedPayments['initial_status'];
                 $data['source_reference'] = $resolvedPayments['source_reference'];
+                $offlineCashVariance = $resolvedPayments['offline_cash_variance'];
+                $offlineVarianceApprovalId = $resolvedPayments['offline_variance_approval_id'];
+                if ($offlineCashVariance !== 0) {
+                    $roundingAdjustment = (float) ($roundingAdjustment + $offlineCashVariance);
+                    $totalAmount = $resolvedPayments['effective_order_amount'];
+                }
 
                 $orderCode = app(DocumentSequenceService::class)->nextOrderCode(
                     (int) $tenantId,
@@ -387,6 +393,28 @@ class CheckoutOrderHandler
 
                 if (! empty($data['approval_id'])) {
                     app(\App\Modules\Pricing\Services\DiscountApprovalService::class)->consumeApproval((int) $data['approval_id'], (int) $order->id);
+                }
+
+                if ($offlineVarianceApprovalId !== null && (int) $offlineVarianceApprovalId !== (int) ($data['approval_id'] ?? 0)) {
+                    app(\App\Modules\Pricing\Services\DiscountApprovalService::class)->consumeApproval((int) $offlineVarianceApprovalId, (int) $order->id);
+                }
+
+                if ($offlineCashVariance !== 0) {
+                    app(\App\Platform\Audit\AuditLoggerInterface::class)->log(
+                        tenantId: (int) $order->tenant_id,
+                        action: 'pos.offline_cash_variance',
+                        userId: $userId,
+                        storeId: $order->store_id !== null ? (int) $order->store_id : null,
+                        subjectType: Order::class,
+                        subjectId: (int) $order->id,
+                        description: "Offline cash sync variance of Rp {$offlineCashVariance} recorded on order {$order->order_code}.",
+                        metadata: [
+                            'offline_paid' => (int) $order->order_amount,
+                            'catalog_total' => (int) $order->order_amount - $offlineCashVariance,
+                            'variance' => $offlineCashVariance,
+                            'approval_id' => $offlineVarianceApprovalId,
+                        ]
+                    );
                 }
 
                 if (! empty($data['cart_uuid'])) {

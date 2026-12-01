@@ -11,6 +11,7 @@ use App\Modules\Inventory\Models\ProductStockBalance;
 use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\Role;
+use App\Modules\Organization\Models\Setting;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
@@ -89,6 +90,9 @@ class Wave10BOfflineSyncHardeningTest extends TestCase
         ]);
 
         $context->setStoreId($this->storeA->id);
+
+        Setting::set('tax_rate', '0', 'float');
+        Setting::set('service_charge_rate', '0', 'float');
 
         $role = Role::create([
             'tenant_id' => $this->tenantA->id,
@@ -212,14 +216,14 @@ class Wave10BOfflineSyncHardeningTest extends TestCase
 
     public function test_offline_sync_handles_minor_stock_and_catalog_variance_but_rejects_extreme_underpayment(): void
     {
-        // Kosongkan stok server sebelum kasir luring kembali online + naikkan harga minor 10%.
+        // Kosongkan stok server sebelum kasir luring kembali online + selisih pembulatan harga minor <= Rp 1.000 (Rp 900).
         DB::table('product_stock_balances')
             ->where('tenant_id', $this->tenantA->id)
             ->where('store_id', $this->storeA->id)
             ->where('product_id', $this->productA->id)
             ->update(['quantity' => 0]);
 
-        $this->productA->update(['product_price' => 27000]);
+        $this->productA->update(['product_price' => 25900]);
 
         $validVarianceUuid = 'OFFLINE-VAR-'.(string) Str::uuid();
         $resOk = $this->actingAs($this->cashierA)

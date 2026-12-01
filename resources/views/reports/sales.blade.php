@@ -153,6 +153,11 @@
                     <span class="text-xs font-semibold text-muted-foreground uppercase block mb-1">Transaction Volume</span>
                     <h4 class="text-xl font-extrabold tabular-nums text-foreground">{{ $detailedSummary['paid_orders_count'] }} Transactions</h4>
                     <span class="text-[11px] text-muted-foreground mt-1 block">Within selected range</span>
+                    @if (($detailedSummary['offline_variance_orders_count'] ?? 0) > 0 || (int) ($detailedSummary['offline_cash_variance'] ?? 0) !== 0)
+                        <span class="text-[11px] font-semibold text-destructive mt-1 block">
+                            Offline Variance: {{ ($detailedSummary['offline_cash_variance'] ?? 0) >= 0 ? '+Rp ' : '-Rp ' }}{{ number_format(abs((int) ($detailedSummary['offline_cash_variance'] ?? 0)), 0, ',', '.') }} ({{ (int) ($detailedSummary['offline_variance_orders_count'] ?? 0) }} orders)
+                        </span>
+                    @endif
                 </div>
             </div>
         </div>
