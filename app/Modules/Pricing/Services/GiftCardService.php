@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Pricing\Services;
 
 use App\Core\Context\TenantContext;
-use App\Modules\Organization\Models\User;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Pricing\Enums\GiftCardLedgerTypeEnum;
 use App\Modules\Pricing\Enums\GiftCardStatusEnum;
 use App\Modules\Pricing\Models\GiftCard;
@@ -28,7 +28,7 @@ class GiftCardService
      *
      * @param  array<string, mixed>  $data
      */
-    public function issueGiftCard(array $data, User $actor, ?string $idempotencyKey = null): GiftCard
+    public function issueGiftCard(array $data, TenantActorInterface $actor, ?string $idempotencyKey = null): GiftCard
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
         $storeId = (int) ($data['store_id'] ?? $this->tenantContext->getStoreId() ?? 0);
@@ -88,7 +88,7 @@ class GiftCardService
                 'reference_type' => 'GIFT_CARD_ISSUE',
                 'reference_id' => $giftCard->id,
                 'idempotency_key' => $idempotencyKey ?: 'gc_issue:'.$giftCard->id.':'.(string) Str::uuid(),
-                'actor_user_id' => $actor->id,
+                'actor_user_id' => $actor->getId(),
                 'created_at' => Carbon::now(),
             ]);
 
@@ -108,7 +108,7 @@ class GiftCardService
         ?string $pin = null,
         ?string $referenceType = null,
         ?int $referenceId = null,
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): array {
         $tenantId = (int) $this->tenantContext->requireTenantId();
@@ -168,7 +168,7 @@ class GiftCardService
                 'reference_type' => $referenceType ?: 'ORDER_PAYMENT',
                 'reference_id' => $referenceId,
                 'idempotency_key' => $idempotencyKey ?: 'gc_redeem:'.$lockedCard->id.':'.(string) Str::uuid(),
-                'actor_user_id' => $actor?->id,
+                'actor_user_id' => $actor?->getId(),
                 'created_at' => Carbon::now(),
             ]);
 
@@ -192,7 +192,7 @@ class GiftCardService
         int $storeId,
         ?string $referenceType = null,
         ?int $referenceId = null,
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): array {
         $tenantId = (int) $this->tenantContext->requireTenantId();
@@ -243,7 +243,7 @@ class GiftCardService
                 'reference_type' => $referenceType ?: 'ORDER_RETURN',
                 'reference_id' => $referenceId,
                 'idempotency_key' => $idempotencyKey ?: 'gc_refund:'.$lockedCard->id.':'.(string) Str::uuid(),
-                'actor_user_id' => $actor?->id,
+                'actor_user_id' => $actor?->getId(),
                 'created_at' => Carbon::now(),
             ]);
 
@@ -259,7 +259,7 @@ class GiftCardService
     /**
      * Bekukan / blokir Gift Card.
      */
-    public function freezeGiftCard(int $cardId, User $actor): GiftCard
+    public function freezeGiftCard(int $cardId, TenantActorInterface $actor): GiftCard
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
 
@@ -277,7 +277,7 @@ class GiftCardService
     /**
      * Buka kembali pembekuan / unblock Gift Card.
      */
-    public function unfreezeGiftCard(int $cardId, User $actor): GiftCard
+    public function unfreezeGiftCard(int $cardId, TenantActorInterface $actor): GiftCard
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
 

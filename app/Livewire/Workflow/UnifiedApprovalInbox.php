@@ -87,7 +87,7 @@ class UnifiedApprovalInbox extends Component
 
             $userStoreIds = $this->resolveUserStoreIds($user);
             $reqStoreId = $request->rule?->store_id;
-            if ($reqStoreId === null && $request->submittedByUser !== null) {
+            if ($reqStoreId === null && $request->submittedByUser instanceof User) {
                 $submitterStoreIds = $this->resolveUserStoreIds($request->submittedByUser);
                 $hasCommonStore = array_intersect($userStoreIds, $submitterStoreIds) !== [];
                 if (! empty($userStoreIds) && ! $hasCommonStore) {
@@ -190,7 +190,7 @@ class UnifiedApprovalInbox extends Component
 
             $userStoreIds = $this->resolveUserStoreIds($user);
             $reqStoreId = $request->rule?->store_id;
-            if ($reqStoreId === null && $request->submittedByUser !== null) {
+            if ($reqStoreId === null && $request->submittedByUser instanceof User) {
                 $submitterStoreIds = $this->resolveUserStoreIds($request->submittedByUser);
                 $hasCommonStore = array_intersect($userStoreIds, $submitterStoreIds) !== [];
                 if (! empty($userStoreIds) && ! $hasCommonStore) {

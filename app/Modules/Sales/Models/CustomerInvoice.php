@@ -7,10 +7,10 @@ namespace App\Modules\Sales\Models;
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\BelongsToCompany;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Contracts\InvoiceReaderInterface;
 use App\Modules\Sales\Enums\CustomerInvoiceStatusEnum;
 use Carbon\Carbon;
@@ -51,6 +51,7 @@ class CustomerInvoice extends Model implements InvoiceReaderInterface
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
     use SoftDeletes;
@@ -136,20 +137,14 @@ class CustomerInvoice extends Model implements InvoiceReaderInterface
         return $this->belongsTo(Order::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function postedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'posted_by_user_id');
+        return $this->belongsToUser('posted_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function voidedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'voided_by_user_id');
+        return $this->belongsToUser('voided_by_user_id');
     }
 
     /**

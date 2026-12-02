@@ -6,10 +6,10 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Enums\CreditNoteStatusEnum;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -34,6 +34,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class SalesCreditNote extends Model
 {
     use AssignsStore, AssignsTenant;
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
     use SoftDeletes;
@@ -108,12 +109,9 @@ class SalesCreditNote extends Model
         return $this->belongsTo(Order::class, 'origin_order_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function issuedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'issued_by_user_id')->withTrashed();
+        return $this->belongsToUser('issued_by_user_id')->withTrashed();
     }
 
     /**

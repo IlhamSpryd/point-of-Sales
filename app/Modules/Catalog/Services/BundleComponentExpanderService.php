@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductBundleItem;
 use App\Modules\Catalog\Models\ProductVariant;
@@ -60,6 +61,7 @@ class BundleComponentExpanderService
         $visited[$currentProductId] = true;
 
         // Ambil komponen turunan jika produk ini juga merupakan bundel
+        // @tenant-bypass: maintenance
         $subComponents = ProductBundleItem::withoutGlobalScopes()
             ->where('bundle_product_id', $currentProductId)
             ->pluck('component_product_id')
@@ -88,12 +90,15 @@ class BundleComponentExpanderService
     {
         $expanded = collect();
 
-        $bundleItems = ProductBundleItem::withoutGlobalScopes()
-            ->where('tenant_id', $bundleProduct->tenant_id)
-            ->where('bundle_product_id', $bundleProduct->id)
-            ->with(['componentProduct', 'componentVariant'])
-            ->orderBy('sort_order', 'asc')
-            ->get();
+        $bundleItems = app(TenantContext::class)->runAs(
+            (int) $bundleProduct->tenant_id,
+            app(TenantContext::class)->getStoreId(),
+            fn () => ProductBundleItem::where('tenant_id', $bundleProduct->tenant_id)
+                ->where('bundle_product_id', $bundleProduct->id)
+                ->with(['componentProduct', 'componentVariant'])
+                ->orderBy('sort_order', 'asc')
+                ->get()
+        );
 
         foreach ($bundleItems as $item) {
             $compProduct = $item->componentProduct;

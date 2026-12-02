@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\FinancialEventDto;
 use App\Modules\Finance\Enums\CashBankTransactionStatusEnum;
 use App\Modules\Finance\Enums\CashBankTransactionTypeEnum;
@@ -14,7 +16,6 @@ use App\Modules\Finance\Models\CashBankAccount;
 use App\Modules\Finance\Models\CashBankTransaction;
 use App\Modules\Finance\Models\FixedAsset;
 use App\Modules\Finance\Models\FixedAssetDisposal;
-use App\Modules\Organization\Models\User;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -36,7 +37,7 @@ class FixedAssetDisposalService
      *
      * @param  array<string, mixed>  $data
      */
-    public function disposeAsset(FixedAsset $asset, array $data, User $actor): FixedAssetDisposal
+    public function disposeAsset(FixedAsset $asset, array $data, TenantActorInterface $actor): FixedAssetDisposal
     {
         if (! in_array($asset->status, [FixedAssetStatusEnum::ACTIVE, FixedAssetStatusEnum::FULLY_DEPRECIATED], true)) {
             throw new DomainException("Hanya aset berstatus ACTIVE atau FULLY_DEPRECIATED yang dapat dilepas. Status saat ini: {$asset->status->value}.");
@@ -44,7 +45,7 @@ class FixedAssetDisposalService
 
         $tenantId = $asset->tenant_id;
 
-        return DB::transaction(function () use ($tenantId, $asset, $data, $actor) {
+        return app(TenantContext::class)->runAs((int) $tenantId, app(TenantContext::class)->getStoreId(), fn () => DB::transaction(function () use ($tenantId, $asset, $data, $actor) {
             $disposalDate = $data['disposal_date'] ?? now()->toDateString();
             $dateStr = $disposalDate instanceof CarbonInterface ? $disposalDate->toDateString() : Carbon::parse($disposalDate)->toDateString();
 
@@ -70,8 +71,7 @@ class FixedAssetDisposalService
 
             // Jika ada penerimaan penjualan (proceeds), tambahkan ke saldo kas/bank
             if (bccomp($proceeds, '0.00', 2) > 0 && $cbaId) {
-                $lockedAccount = CashBankAccount::withoutTenantScope()
-                    ->where('tenant_id', $tenantId)
+                $lockedAccount = CashBankAccount::where('tenant_id', $tenantId)
                     ->lockForUpdate()
                     ->findOrFail($cbaId);
 
@@ -79,7 +79,7 @@ class FixedAssetDisposalService
                 $lockedAccount->current_balance = $newBalance;
                 $lockedAccount->save();
 
-                CashBankTransaction::withoutTenantScope()->create([
+                CashBankTransaction::create([
                     'tenant_id' => $tenantId,
                     'store_id' => $asset->store_id ?? $lockedAccount->store_id,
                     'cash_bank_account_id' => $lockedAccount->id,
@@ -118,7 +118,7 @@ class FixedAssetDisposalService
                     'cash_bank_account_id' => $cbaId,
                     'destination_cash_bank_id' => $cbaId,
                 ],
-                userId: $actor->id
+                userId: $actor->getId()
             );
 
             $journal = $this->postingEngineService->postEvent($eventDto);
@@ -131,7 +131,7 @@ class FixedAssetDisposalService
             $asset->save();
 
             // Simpan catatan pelepasan aset
-            return FixedAssetDisposal::withoutTenantScope()->create([
+            return FixedAssetDisposal::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $asset->store_id,
                 'fixed_asset_id' => $asset->id,
@@ -143,8 +143,8 @@ class FixedAssetDisposalService
                 'journal_entry_id' => $journal->id,
                 'cash_bank_account_id' => $cbaId,
                 'reason' => $data['reason'] ?? null,
-                'approved_by_user_id' => $actor->id,
+                'approved_by_user_id' => $actor->getId(),
             ]);
-        });
+        }));
     }
 }

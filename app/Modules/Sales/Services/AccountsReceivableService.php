@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Services;
 
 use App\Core\Context\TenantContext;
-use App\Modules\Catalog\Models\Product;
-use App\Modules\Customers\Models\Customer;
+use App\Core\Contracts\TenantActorInterface;
+use App\Modules\Catalog\Contracts\CatalogLookupInterface;
+use App\Modules\Customers\Contracts\CustomerLookupInterface;
 use App\Modules\Customers\Models\CustomerCreditAccount;
 use App\Modules\Customers\Services\CustomerCreditService;
 use App\Modules\Finance\Models\ArReceipt;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Enums\ArLedgerEntryTypeEnum;
 use App\Modules\Sales\Enums\CustomerInvoiceStatusEnum;
 use App\Modules\Sales\Enums\SalesOrderInvoicingStatusEnum;
@@ -37,6 +37,8 @@ class AccountsReceivableService
         protected DocumentSequenceService $sequenceService,
         protected AuditLoggerInterface $auditTrailService,
         protected CustomerCreditService $creditService,
+        protected CustomerLookupInterface $customerLookup,
+        protected CatalogLookupInterface $catalogLookup,
     ) {}
 
     /**
@@ -48,14 +50,14 @@ class AccountsReceivableService
     public function createInvoice(
         SalesOrder|array $source,
         array $options,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey = null
     ): CustomerInvoice {
-        return DB::transaction(function () use ($source, $options, $actor, $idempotencyKey) {
-            $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
 
+        return $this->tenantContext->runAs($tenantId, null, fn () => DB::transaction(function () use ($tenantId, $source, $options, $actor, $idempotencyKey) {
             if ($idempotencyKey !== null) {
-                $existing = CustomerInvoice::withoutGlobalScopes()
+                $existing = CustomerInvoice::allStores()
                     ->where('tenant_id', $tenantId)
                     ->where('idempotency_key', $idempotencyKey)
                     ->first();
@@ -69,7 +71,7 @@ class AccountsReceivableService
             }
 
             return $this->createDirectInvoice($source, $options, $actor, $idempotencyKey);
-        });
+        }));
     }
 
     /**
@@ -79,13 +81,13 @@ class AccountsReceivableService
      * - Menulis ArLedgerEntry (INVOICE_DEBIT)
      * - Menulis AccountingReceivableOutbox (INVOICE_POSTED)
      */
-    public function postInvoice(CustomerInvoice $invoice, User $actor): CustomerInvoice
+    public function postInvoice(CustomerInvoice $invoice, TenantActorInterface $actor): CustomerInvoice
     {
-        return DB::transaction(function () use ($invoice, $actor) {
-            $tenantId = (int) $invoice->tenant_id;
+        $tenantId = (int) $invoice->tenant_id;
 
+        return $this->tenantContext->runAs($tenantId, $invoice->store_id, fn () => DB::transaction(function () use ($invoice, $actor, $tenantId) {
             // 1. Kunci invoice
-            $lockedInvoice = CustomerInvoice::withoutGlobalScopes()
+            $lockedInvoice = CustomerInvoice::allStores()
                 ->where('tenant_id', $tenantId)
                 ->where('id', $invoice->id)
                 ->lockForUpdate()
@@ -96,16 +98,15 @@ class AccountsReceivableService
             }
 
             // 2. Kunci Customer Credit Account (Lock Order Step 2 A0/A8)
-            $creditAccount = CustomerCreditAccount::withoutGlobalScopes()
+            $creditAccount = CustomerCreditAccount::query()
                 ->where('tenant_id', $tenantId)
                 ->where('customer_id', $lockedInvoice->customer_id)
                 ->lockForUpdate()
                 ->first();
 
             if (! $creditAccount) {
-                $customer = Customer::withoutGlobalScopes()->findOrFail($lockedInvoice->customer_id);
-                $creditAccount = $this->creditService->getOrCreateCreditAccount($customer);
-                $creditAccount = CustomerCreditAccount::withoutGlobalScopes()
+                $creditAccount = $this->creditService->getOrCreateCreditAccount((int) $lockedInvoice->customer_id, $tenantId);
+                $creditAccount = CustomerCreditAccount::query()
                     ->where('id', $creditAccount->id)
                     ->lockForUpdate()
                     ->firstOrFail();
@@ -129,13 +130,13 @@ class AccountsReceivableService
             // 4. Update Status Invoice
             $lockedInvoice->status = CustomerInvoiceStatusEnum::POSTED;
             $lockedInvoice->balance_due = $invoiceTotal;
-            $lockedInvoice->posted_by_user_id = $actor->id;
+            $lockedInvoice->posted_by_user_id = $actor->getId();
             $lockedInvoice->posted_at = Carbon::now();
             $lockedInvoice->save();
 
             // 5. Update Status Invoicing pada Sales Order jika terkait
             if ($lockedInvoice->sales_order_id) {
-                $so = SalesOrder::withoutGlobalScopes()
+                $so = SalesOrder::allStores()
                     ->where('tenant_id', $tenantId)
                     ->where('id', $lockedInvoice->sales_order_id)
                     ->lockForUpdate()
@@ -162,7 +163,7 @@ class AccountsReceivableService
                 'credit_amount' => '0.00',
                 'running_balance_snapshot' => $runningBalance,
                 'idempotency_key' => "ar-entry:inv:{$lockedInvoice->id}:debit",
-                'actor_user_id' => $actor->id,
+                'actor_user_id' => $actor->getId(),
                 'notes' => "Posting faktur penjualan {$lockedInvoice->invoice_number}",
             ]);
 
@@ -188,7 +189,7 @@ class AccountsReceivableService
                     'tax_amount' => $lockedInvoice->tax_amount,
                     'discount_amount' => $lockedInvoice->discount_amount,
                     'total_amount' => $lockedInvoice->total_amount,
-                    'posted_by' => $actor->id,
+                    'posted_by' => $actor->getId(),
                     'posted_at' => $lockedInvoice->posted_at->toIso8601String(),
                 ],
             ]);
@@ -197,7 +198,7 @@ class AccountsReceivableService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'ar.invoice_posted',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $lockedInvoice->store_id,
                 subjectType: CustomerInvoice::class,
                 subjectId: $lockedInvoice->id,
@@ -205,7 +206,7 @@ class AccountsReceivableService
             );
 
             return $lockedInvoice->fresh(['lines', 'customer']) ?? $lockedInvoice;
-        });
+        }));
     }
 
     /**
@@ -219,18 +220,17 @@ class AccountsReceivableService
         int $customerId,
         array $paymentData,
         array $invoiceAllocations,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey = null
     ): array {
-        return DB::transaction(function () use ($customerId, $paymentData, $invoiceAllocations, $actor, $idempotencyKey) {
-            $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
+        $storeId = (int) ($paymentData['store_id'] ?? $this->tenantContext->getStoreId() ?? 1);
 
+        return $this->tenantContext->runAs($tenantId, $storeId, fn () => DB::transaction(function () use ($customerId, $paymentData, $invoiceAllocations, $actor, $idempotencyKey, $tenantId, $storeId) {
             $totalPayment = bcadd(bc_num($paymentData['amount'] ?? '0.00'), '0', 2);
             if (bccomp($totalPayment, '0.00', 2) <= 0) {
                 throw new DomainException('Payment received amount must be greater than 0.');
             }
-
-            $storeId = (int) ($paymentData['store_id'] ?? $this->tenantContext->getStoreId() ?? 1);
             $paymentRef = trim((string) ($paymentData['payment_reference'] ?? ''));
             $cashBankAccountId = ! empty($paymentData['cash_bank_account_id']) ? (int) $paymentData['cash_bank_account_id'] : null;
             $paymentMethod = (string) ($paymentData['payment_method'] ?? 'bank_transfer');
@@ -256,12 +256,12 @@ class AccountsReceivableService
                 'status' => 'POSTED',
                 'idempotency_key' => $idempotencyKey ? "ar-receipt:{$idempotencyKey}" : 'ar-receipt:'.Str::uuid(),
                 'notes' => $paymentData['notes'] ?? null,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
 
             // 1. Kunci Customer Credit Account (Lock Order Step 2 A0/A8)
-            $creditAccount = CustomerCreditAccount::withoutGlobalScopes()
+            $creditAccount = CustomerCreditAccount::query()
                 ->where('tenant_id', $tenantId)
                 ->where('customer_id', $customerId)
                 ->lockForUpdate()
@@ -272,7 +272,7 @@ class AccountsReceivableService
             sort($invoiceIds);
 
             /** @var Collection<int, CustomerInvoice> $invoices */
-            $invoices = CustomerInvoice::withoutGlobalScopes()
+            $invoices = CustomerInvoice::allStores()
                 ->where('tenant_id', $tenantId)
                 ->where('customer_id', $customerId)
                 ->whereIn('id', $invoiceIds)
@@ -337,7 +337,7 @@ class AccountsReceivableService
                     'payment_reference' => $paymentRef ?: null,
                     'allocated_amount' => $allocAmount,
                     'allocated_at' => Carbon::now(),
-                    'allocated_by_user_id' => $actor->id,
+                    'allocated_by_user_id' => $actor->getId(),
                     'is_reversed' => false,
                     'idempotency_key' => $allocKey,
                 ]);
@@ -358,7 +358,7 @@ class AccountsReceivableService
                     'credit_amount' => $allocAmount,
                     'running_balance_snapshot' => $runningBalance,
                     'idempotency_key' => "ar-entry:alloc:{$allocationRecord->id}:credit",
-                    'actor_user_id' => $actor->id,
+                    'actor_user_id' => $actor->getId(),
                     'notes' => "Pelunasan faktur {$invoice->invoice_number}".($paymentRef ? " via {$paymentRef}" : ''),
                 ]);
 
@@ -392,7 +392,7 @@ class AccountsReceivableService
                     'credit_amount' => $unappliedCredit,
                     'running_balance_snapshot' => $creditAccount->getTotalExposure(),
                     'idempotency_key' => 'ar-entry:unapplied:'.Str::uuid(),
-                    'actor_user_id' => $actor->id,
+                    'actor_user_id' => $actor->getId(),
                     'notes' => "Kelebihan bayar (unapplied credit) dari pembayaran {$paymentRef}",
                 ]);
             }
@@ -427,7 +427,7 @@ class AccountsReceivableService
                     'payment_reference' => $paymentRef,
                     'payment_method' => $paymentMethod,
                     'receipt_date' => $receiptDate,
-                    'allocated_by' => $actor->id,
+                    'allocated_by' => $actor->getId(),
                     'allocated_at' => now()->toIso8601String(),
                 ],
             ]);
@@ -436,7 +436,7 @@ class AccountsReceivableService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'ar.payment_allocated',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $storeId,
                 subjectType: CustomerCreditAccount::class,
                 subjectId: $creditAccount->id,
@@ -449,7 +449,7 @@ class AccountsReceivableService
                 'allocations' => $allocationsMade,
                 'receipt' => $receipt,
             ];
-        });
+        }));
     }
 
     /**
@@ -457,13 +457,13 @@ class AccountsReceivableService
      */
     public function reversePaymentAllocation(
         ArPaymentAllocation $allocation,
-        User $actor,
+        TenantActorInterface $actor,
         string $reason
     ): ArPaymentAllocation {
-        return DB::transaction(function () use ($allocation, $actor, $reason) {
-            $tenantId = (int) $allocation->tenant_id;
+        $tenantId = (int) $allocation->tenant_id;
 
-            $lockedAlloc = ArPaymentAllocation::withoutGlobalScopes()
+        return $this->tenantContext->runAs($tenantId, null, fn () => DB::transaction(function () use ($allocation, $actor, $reason, $tenantId) {
+            $lockedAlloc = ArPaymentAllocation::query()
                 ->where('tenant_id', $tenantId)
                 ->where('id', $allocation->id)
                 ->lockForUpdate()
@@ -474,14 +474,14 @@ class AccountsReceivableService
             }
 
             // 1. Kunci Customer Credit Account (Lock Order Step 2 A0/A8)
-            $creditAccount = CustomerCreditAccount::withoutGlobalScopes()
+            $creditAccount = CustomerCreditAccount::query()
                 ->where('tenant_id', $tenantId)
                 ->where('customer_id', $lockedAlloc->customer_id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
             // 2. Kunci Customer Invoice terkait
-            $invoice = CustomerInvoice::withoutGlobalScopes()
+            $invoice = CustomerInvoice::allStores()
                 ->where('tenant_id', $tenantId)
                 ->where('id', $lockedAlloc->customer_invoice_id)
                 ->lockForUpdate()
@@ -505,7 +505,7 @@ class AccountsReceivableService
             $reversedAt = Carbon::now();
             $lockedAlloc->is_reversed = true;
             $lockedAlloc->reversed_at = $reversedAt;
-            $lockedAlloc->reversed_by_user_id = $actor->id;
+            $lockedAlloc->reversed_by_user_id = $actor->getId();
             $lockedAlloc->reversal_reason = $reason;
             $lockedAlloc->save();
 
@@ -525,7 +525,7 @@ class AccountsReceivableService
                 'credit_amount' => '0.00',
                 'running_balance_snapshot' => $runningBalance,
                 'idempotency_key' => "ar-entry:rev:{$lockedAlloc->id}:debit",
-                'actor_user_id' => $actor->id,
+                'actor_user_id' => $actor->getId(),
                 'notes' => "Pembatalan alokasi pembayaran: {$reason}",
             ]);
 
@@ -545,7 +545,7 @@ class AccountsReceivableService
                     'invoice_id' => $invoice->id,
                     'amount' => $amount,
                     'reason' => $reason,
-                    'reversed_by' => $actor->id,
+                    'reversed_by' => $actor->getId(),
                     'reversed_at' => $reversedAt->toIso8601String(),
                 ],
             ]);
@@ -554,7 +554,7 @@ class AccountsReceivableService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'ar.allocation_reversed',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $invoice->store_id,
                 subjectType: ArPaymentAllocation::class,
                 subjectId: $lockedAlloc->id,
@@ -562,19 +562,19 @@ class AccountsReceivableService
             );
 
             return $lockedAlloc;
-        });
+        }));
     }
 
     /**
      * Batalkan Faktur Penjualan (VOID):
      * Hanya diizinkan jika faktur berstatus POSTED dan belum ada pembayaran atau credit note yang diaplikasikan.
      */
-    public function voidInvoice(CustomerInvoice $invoice, User $actor, string $reason): CustomerInvoice
+    public function voidInvoice(CustomerInvoice $invoice, TenantActorInterface $actor, string $reason): CustomerInvoice
     {
-        return DB::transaction(function () use ($invoice, $actor, $reason) {
-            $tenantId = (int) $invoice->tenant_id;
+        $tenantId = (int) $invoice->tenant_id;
 
-            $lockedInvoice = CustomerInvoice::withoutGlobalScopes()
+        return $this->tenantContext->runAs($tenantId, $invoice->store_id, fn () => DB::transaction(function () use ($invoice, $actor, $reason, $tenantId) {
+            $lockedInvoice = CustomerInvoice::allStores()
                 ->where('tenant_id', $tenantId)
                 ->where('id', $invoice->id)
                 ->lockForUpdate()
@@ -585,7 +585,7 @@ class AccountsReceivableService
             }
 
             // 1. Kunci Customer Credit Account (Lock Order Step 2 A0/A8)
-            $creditAccount = CustomerCreditAccount::withoutGlobalScopes()
+            $creditAccount = CustomerCreditAccount::query()
                 ->where('tenant_id', $tenantId)
                 ->where('customer_id', $lockedInvoice->customer_id)
                 ->lockForUpdate()
@@ -603,7 +603,7 @@ class AccountsReceivableService
             if ($lockedInvoice->sales_order_id) {
                 $creditAccount->reserved_exposure = bcadd((string) $creditAccount->reserved_exposure, $amount, 2);
 
-                $so = SalesOrder::withoutGlobalScopes()
+                $so = SalesOrder::allStores()
                     ->where('tenant_id', $tenantId)
                     ->where('id', $lockedInvoice->sales_order_id)
                     ->lockForUpdate()
@@ -620,7 +620,7 @@ class AccountsReceivableService
             $voidedAt = Carbon::now();
             $lockedInvoice->status = CustomerInvoiceStatusEnum::VOIDED;
             $lockedInvoice->balance_due = '0.00';
-            $lockedInvoice->voided_by_user_id = $actor->id;
+            $lockedInvoice->voided_by_user_id = $actor->getId();
             $lockedInvoice->voided_at = $voidedAt;
             $lockedInvoice->void_reason = $reason;
             $lockedInvoice->save();
@@ -641,7 +641,7 @@ class AccountsReceivableService
                 'credit_amount' => $amount,
                 'running_balance_snapshot' => $runningBalance,
                 'idempotency_key' => "ar-entry:void:{$lockedInvoice->id}:credit",
-                'actor_user_id' => $actor->id,
+                'actor_user_id' => $actor->getId(),
                 'notes' => "Pembatalan faktur (VOID): {$reason}",
             ]);
 
@@ -661,7 +661,7 @@ class AccountsReceivableService
                     'invoice_number' => $lockedInvoice->invoice_number,
                     'amount' => $amount,
                     'reason' => $reason,
-                    'voided_by' => $actor->id,
+                    'voided_by' => $actor->getId(),
                     'voided_at' => $voidedAt->toIso8601String(),
                 ],
             ]);
@@ -670,7 +670,7 @@ class AccountsReceivableService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'ar.invoice_voided',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $lockedInvoice->store_id,
                 subjectType: CustomerInvoice::class,
                 subjectId: $lockedInvoice->id,
@@ -678,7 +678,7 @@ class AccountsReceivableService
             );
 
             return $lockedInvoice;
-        });
+        }));
     }
 
     /**
@@ -689,21 +689,20 @@ class AccountsReceivableService
     public function getAgingReport(int $tenantId, ?int $storeId = null, ?int $customerId = null): array
     {
         $today = Carbon::today();
+        $invoices = $this->tenantContext->runAs($tenantId, $storeId, function () use ($tenantId, $storeId, $customerId) {
+            $query = CustomerInvoice::allStores()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('status', [CustomerInvoiceStatusEnum::POSTED, CustomerInvoiceStatusEnum::PARTIALLY_PAID])
+                ->where('balance_due', '>', 0);
+            if ($storeId !== null && $storeId > 0) {
+                $query->where('store_id', $storeId);
+            }
+            if ($customerId !== null && $customerId > 0) {
+                $query->where('customer_id', $customerId);
+            }
 
-        $query = CustomerInvoice::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereIn('status', [CustomerInvoiceStatusEnum::POSTED, CustomerInvoiceStatusEnum::PARTIALLY_PAID])
-            ->where('balance_due', '>', 0);
-
-        if ($storeId !== null && $storeId > 0) {
-            $query->where('store_id', $storeId);
-        }
-
-        if ($customerId !== null && $customerId > 0) {
-            $query->where('customer_id', $customerId);
-        }
-
-        $invoices = $query->get(['due_date', 'balance_due']);
+            return $query->get(['due_date', 'balance_due']);
+        });
 
         $buckets = [
             'current' => '0.00',
@@ -749,7 +748,7 @@ class AccountsReceivableService
         $tenantId = (int) $this->tenantContext->requireTenantId();
 
         // 1. Hitung Saldo Awal (Opening Balance): sum(debit - credit) sebelum startDate
-        $beforeEntries = ArLedgerEntry::withoutGlobalScopes()
+        $beforeEntries = ArLedgerEntry::allStores()
             ->where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
             ->where('entry_date', '<', $startDate->startOfDay())
@@ -762,7 +761,7 @@ class AccountsReceivableService
         }
 
         // 2. Ambil seluruh mutasi dalam rentang tanggal
-        $periodEntries = ArLedgerEntry::withoutGlobalScopes()
+        $periodEntries = ArLedgerEntry::allStores()
             ->where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
             ->whereBetween('entry_date', [$startDate->startOfDay(), $endDate->endOfDay()])
@@ -807,7 +806,7 @@ class AccountsReceivableService
     protected function createInvoiceFromSalesOrder(
         SalesOrder $salesOrder,
         array $options,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey
     ): CustomerInvoice {
         $tenantId = (int) $salesOrder->tenant_id;
@@ -898,16 +897,13 @@ class AccountsReceivableService
     protected function createDirectInvoice(
         array $source,
         array $options,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey
     ): CustomerInvoice {
-        $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
 
         $customerId = (int) ($source['customer_id'] ?? 0);
-        $customer = Customer::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $customerId)
-            ->first();
+        $customer = $this->customerLookup->findCustomerSummary($tenantId, $customerId);
 
         if (! $customer) {
             throw ValidationException::withMessages([
@@ -915,7 +911,7 @@ class AccountsReceivableService
             ]);
         }
 
-        $storeId = (int) ($source['store_id'] ?? $customer->default_store_id ?: $this->tenantContext->getStoreId() ?: 1);
+        $storeId = (int) ($source['store_id'] ?? $customer['default_store_id'] ?? $this->tenantContext->getStoreId() ?: 1);
         $invNumber = ! empty($source['invoice_number'])
             ? trim((string) $source['invoice_number'])
             : $this->sequenceService->nextNumber($tenantId, 'INV', $storeId);
@@ -924,8 +920,7 @@ class AccountsReceivableService
             ? Carbon::parse($source['invoice_date'])->toDateString()
             : Carbon::today()->toDateString();
 
-        $creditAccount = $customer->creditAccount;
-        $termsDays = (int) ($source['payment_terms_days'] ?? $creditAccount?->payment_terms_days ?? 0);
+        $termsDays = (int) ($source['payment_terms_days'] ?? $customer['payment_terms_days'] ?? 0);
         $dueDate = Carbon::parse($invoiceDate)->addDays($termsDays)->toDateString();
 
         $items = $source['items'] ?? $source['lines'] ?? [];
@@ -961,10 +956,10 @@ class AccountsReceivableService
             $taxAmount = bcadd($taxAmount, $tax, 2);
             $totalAmount = bcadd($totalAmount, $lineTotal, 2);
 
-            $prod = Product::withoutGlobalScopes()->find((int) $item['product_id']);
+            $prod = $this->catalogLookup->findProductSummary((int) $item['product_id'], $tenantId);
             $desc = ! empty($item['description'])
                 ? (string) $item['description']
-                : ($prod?->product_name ?: "Item #{$item['product_id']}");
+                : (($prod['product_name'] ?? null) ?: "Item #{$item['product_id']}");
 
             $preparedLines[] = [
                 'line_number' => $lineNum++,
@@ -985,13 +980,13 @@ class AccountsReceivableService
         $totalAmount = bcadd($totalAmount, $shippingAmount, 2);
 
         $snapshot = [
-            'customer_id' => $customer->id,
-            'customer_code' => $customer->customer_code,
-            'name' => $customer->name,
-            'company_name' => $customer->company_name,
-            'tax_id' => $customer->tax_id,
-            'phone' => $customer->phone,
-            'email' => $customer->email,
+            'customer_id' => $customer['id'],
+            'customer_code' => $customer['customer_code'],
+            'name' => $customer['name'],
+            'company_name' => $customer['company_name'],
+            'tax_id' => $customer['tax_id'],
+            'phone' => $customer['phone'],
+            'email' => $customer['email'],
         ];
 
         $invoice = CustomerInvoice::create([

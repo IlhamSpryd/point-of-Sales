@@ -106,7 +106,7 @@ class ProductImportService
             throw new DomainException('Jumlah baris impor melebihi batas maksimum ('.self::MAX_IMPORT_ROWS.' baris).');
         }
 
-        return Cache::lock("tenant:{$tenantId}:quota:products", 30)->block(10, function () use ($rows, $totalRows, $tenantId, $strictMode) {
+        return Cache::lock("tenant:{$tenantId}:quota:products", 30)->block(10, fn () => app(TenantContext::class)->runAs($tenantId, null, function () use ($rows, $totalRows, $tenantId, $strictMode) {
             $importedProducts = [];
             $errors = [];
 
@@ -157,42 +157,30 @@ class ProductImportService
             }
 
             // Preload relasi katalog tenant untuk efisiensi
-            // @tenant-bypass: maintenance
-            $categoriesByName = Category::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $categoriesByName = Category::where('tenant_id', $tenantId)
                 ->pluck('id', 'category_name')
                 ->mapWithKeys(fn ($id, $name) => [strtolower((string) $name) => $id]);
 
-            // @tenant-bypass: maintenance
-            $brandsByName = Brand::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $brandsByName = Brand::where('tenant_id', $tenantId)
                 ->pluck('id', 'name')
                 ->mapWithKeys(fn ($id, $name) => [strtolower((string) $name) => $id]);
 
-            // @tenant-bypass: maintenance
-            $uomsByCode = UnitOfMeasure::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $uomsByCode = UnitOfMeasure::where('tenant_id', $tenantId)
                 ->pluck('id', 'code')
                 ->mapWithKeys(fn ($id, $code) => [strtolower((string) $code) => $id]);
 
-            // @tenant-bypass: maintenance
-            $taxClassesByCode = TaxClass::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $taxClassesByCode = TaxClass::where('tenant_id', $tenantId)
                 ->pluck('id', 'code')
                 ->mapWithKeys(fn ($id, $code) => [strtolower((string) $code) => $id]);
 
-            // @tenant-bypass: maintenance
-            $existingSkus = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $existingSkus = Product::where('tenant_id', $tenantId)
                 ->whereNotNull('product_code')
                 ->pluck('product_code')
                 ->map(fn ($s) => strtolower((string) $s))
                 ->flip()
                 ->all();
 
-            // @tenant-bypass: maintenance
-            $existingBarcodes = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $existingBarcodes = Product::where('tenant_id', $tenantId)
                 ->whereNotNull('barcode')
                 ->pluck('barcode')
                 ->map(fn ($b) => strtolower((string) $b))
@@ -259,9 +247,7 @@ class ProductImportService
                     $hasExplicitCategory = false;
                     if (! empty($row['category_id']) && is_numeric($row['category_id'])) {
                         $hasExplicitCategory = true;
-                        // @tenant-bypass: maintenance
-                        $catExists = Category::withoutGlobalScopes()
-                            ->where('tenant_id', $tenantId)
+                        $catExists = Category::where('tenant_id', $tenantId)
                             ->where('id', (int) $row['category_id'])
                             ->exists();
                         if ($catExists) {
@@ -283,9 +269,7 @@ class ProductImportService
                     if (! $hasExplicitCategory && empty($rowErrors)) {
                         $defaultCatId = $categoriesByName->first();
                         if (! $defaultCatId) {
-                            // @tenant-bypass: maintenance
-                            $defaultCategory = Category::withoutGlobalScopes()
-                                ->where('tenant_id', $tenantId)
+                            $defaultCategory = Category::where('tenant_id', $tenantId)
                                 ->first();
 
                             if (! $defaultCategory) {
@@ -304,9 +288,7 @@ class ProductImportService
                     // Resolusi brand
                     $brandId = null;
                     if (! empty($row['brand_id']) && is_numeric($row['brand_id'])) {
-                        // @tenant-bypass: maintenance
-                        $brandExists = Brand::withoutGlobalScopes()
-                            ->where('tenant_id', $tenantId)
+                        $brandExists = Brand::where('tenant_id', $tenantId)
                             ->where('id', (int) $row['brand_id'])
                             ->exists();
                         if ($brandExists) {
@@ -326,9 +308,7 @@ class ProductImportService
                     // Resolusi base UoM
                     $baseUomId = null;
                     if (! empty($row['base_uom_id']) && is_numeric($row['base_uom_id'])) {
-                        // @tenant-bypass: maintenance
-                        $uomExists = UnitOfMeasure::withoutGlobalScopes()
-                            ->where('tenant_id', $tenantId)
+                        $uomExists = UnitOfMeasure::where('tenant_id', $tenantId)
                             ->where('id', (int) $row['base_uom_id'])
                             ->exists();
                         if ($uomExists) {
@@ -348,9 +328,7 @@ class ProductImportService
                     // Resolusi Tax Class
                     $taxClassId = null;
                     if (! empty($row['tax_class_id']) && is_numeric($row['tax_class_id'])) {
-                        // @tenant-bypass: maintenance
-                        $tcExists = TaxClass::withoutGlobalScopes()
-                            ->where('tenant_id', $tenantId)
+                        $tcExists = TaxClass::where('tenant_id', $tenantId)
                             ->where('id', (int) $row['tax_class_id'])
                             ->exists();
                         if ($tcExists) {
@@ -470,6 +448,6 @@ class ProductImportService
                 'errors' => $errors,
                 'products' => $importedProducts,
             ];
-        });
+        }));
     }
 }

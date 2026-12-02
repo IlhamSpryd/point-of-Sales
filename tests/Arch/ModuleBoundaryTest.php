@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  */
 class ModuleBoundaryTest extends TestCase
 {
-    public const MAX_CROSS_MODULE_IMPORTS = 560;
+    public const MAX_CROSS_MODULE_IMPORTS = 420;
 
     public function test_no_wrapper_classes_remain_in_app_models_and_app_services(): void
     {

@@ -456,9 +456,8 @@ class ProductService
      */
     public function setStoreAssortment(Product $product, int $storeId, array $data): StoreProductAssortment
     {
-        return DB::transaction(function () use ($product, $storeId, $data) {
-            $assortment = StoreProductAssortment::withoutGlobalScopes()
-                ->where('tenant_id', $product->tenant_id)
+        return app(TenantContext::class)->runAs((int) $product->tenant_id, $storeId, fn () => DB::transaction(function () use ($product, $storeId, $data) {
+            $assortment = StoreProductAssortment::where('tenant_id', $product->tenant_id)
                 ->where('store_id', $storeId)
                 ->where('product_id', $product->id)
                 ->first();
@@ -490,7 +489,7 @@ class ProductService
             $this->menuCache->flush($product->tenant_id, $storeId);
 
             return $assortment;
-        });
+        }));
     }
 
     /**
@@ -500,74 +499,74 @@ class ProductService
      */
     public function syncVariants(Product $product, array $variantsData, int $tenantId): void
     {
-        $existingVariantIds = [];
+        app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($product, $variantsData, $tenantId): void {
+            $existingVariantIds = [];
 
-        foreach ($variantsData as $index => $vData) {
-            $variantName = trim((string) ($vData['variant_name'] ?? ''));
-            if ($variantName === '') {
-                continue;
-            }
+            foreach ($variantsData as $index => $vData) {
+                $variantName = trim((string) ($vData['variant_name'] ?? ''));
+                if ($variantName === '') {
+                    continue;
+                }
 
-            $variantId = ! empty($vData['id']) ? (int) $vData['id'] : null;
-            $variant = null;
+                $variantId = ! empty($vData['id']) ? (int) $vData['id'] : null;
+                $variant = null;
 
-            if ($variantId) {
-                $variant = ProductVariant::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $product->id)
-                    ->where('id', $variantId)
-                    ->first();
-            }
+                if ($variantId) {
+                    $variant = ProductVariant::where('tenant_id', $tenantId)
+                        ->where('product_id', $product->id)
+                        ->where('id', $variantId)
+                        ->first();
+                }
 
-            $priceOverride = array_key_exists('price_override', $vData) && $vData['price_override'] !== null
-                ? max(0.00, (float) $vData['price_override'])
-                : null;
+                $priceOverride = array_key_exists('price_override', $vData) && $vData['price_override'] !== null
+                    ? max(0.00, (float) $vData['price_override'])
+                    : null;
 
-            $payload = [
-                'tenant_id' => $tenantId,
-                'product_id' => $product->id,
-                'variant_name' => $variantName,
-                'sku' => ! empty($vData['sku']) ? trim((string) $vData['sku']) : null,
-                'barcode' => ! empty($vData['barcode']) ? trim((string) $vData['barcode']) : null,
-                'price_override' => $priceOverride,
-                'costing_method' => $vData['costing_method'] ?? 'standard',
-                'standard_cost' => isset($vData['standard_cost']) ? max(0.00, (float) $vData['standard_cost']) : 0.00,
-                'is_active' => isset($vData['is_active']) ? (bool) $vData['is_active'] : true,
-                'sort_order' => (int) ($vData['sort_order'] ?? $index),
-            ];
+                $payload = [
+                    'tenant_id' => $tenantId,
+                    'product_id' => $product->id,
+                    'variant_name' => $variantName,
+                    'sku' => ! empty($vData['sku']) ? trim((string) $vData['sku']) : null,
+                    'barcode' => ! empty($vData['barcode']) ? trim((string) $vData['barcode']) : null,
+                    'price_override' => $priceOverride,
+                    'costing_method' => $vData['costing_method'] ?? 'standard',
+                    'standard_cost' => isset($vData['standard_cost']) ? max(0.00, (float) $vData['standard_cost']) : 0.00,
+                    'is_active' => isset($vData['is_active']) ? (bool) $vData['is_active'] : true,
+                    'sort_order' => (int) ($vData['sort_order'] ?? $index),
+                ];
 
-            if ($variant) {
-                $variant->update($payload);
-            } else {
-                $variant = ProductVariant::create($payload);
-            }
+                if ($variant) {
+                    $variant->update($payload);
+                } else {
+                    $variant = ProductVariant::create($payload);
+                }
 
-            $existingVariantIds[] = $variant->id;
+                $existingVariantIds[] = $variant->id;
 
-            // Hubungkan atribut dan nilai atribut jika disertakan
-            if (! empty($vData['attributes']) && is_array($vData['attributes'])) {
-                $variant->variantAttributeValues()->delete();
-                foreach ($vData['attributes'] as $attr) {
-                    if (! empty($attr['attribute_id']) && ! empty($attr['attribute_value_id'])) {
-                        ProductVariantAttributeValue::create([
-                            'tenant_id' => $tenantId,
-                            'variant_id' => $variant->id,
-                            'attribute_id' => (int) $attr['attribute_id'],
-                            'attribute_value_id' => (int) $attr['attribute_value_id'],
-                        ]);
+                // Hubungkan atribut dan nilai atribut jika disertakan
+                if (! empty($vData['attributes']) && is_array($vData['attributes'])) {
+                    $variant->variantAttributeValues()->delete();
+                    foreach ($vData['attributes'] as $attr) {
+                        if (! empty($attr['attribute_id']) && ! empty($attr['attribute_value_id'])) {
+                            ProductVariantAttributeValue::create([
+                                'tenant_id' => $tenantId,
+                                'variant_id' => $variant->id,
+                                'attribute_id' => (int) $attr['attribute_id'],
+                                'attribute_value_id' => (int) $attr['attribute_value_id'],
+                            ]);
+                        }
                     }
                 }
             }
-        }
 
-        // Hapus varian yang tidak disertakan jika update
-        if (! empty($existingVariantIds)) {
-            ProductVariant::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('product_id', $product->id)
-                ->whereNotIn('id', $existingVariantIds)
-                ->delete();
-        }
+            // Hapus varian yang tidak disertakan jika update
+            if (! empty($existingVariantIds)) {
+                ProductVariant::where('tenant_id', $tenantId)
+                    ->where('product_id', $product->id)
+                    ->whereNotIn('id', $existingVariantIds)
+                    ->delete();
+            }
+        });
     }
 
     /**
@@ -579,43 +578,44 @@ class ProductService
      */
     public function syncBundleItems(Product $product, array $bundleItemsData, int $tenantId): void
     {
-        // 1. Ekstrak component_product_ids untuk validasi DAG anti-siklik
-        $componentProductIds = [];
-        foreach ($bundleItemsData as $bItem) {
-            if (! empty($bItem['component_product_id'])) {
-                $componentProductIds[] = (int) $bItem['component_product_id'];
-            }
-        }
-
-        // Jalankan validasi DAG anti-siklik
-        $this->bundleExpander?->validateDag($product->id, $componentProductIds);
-
-        // 2. Hapus komponen lama dan pasang komponen baru
-        ProductBundleItem::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('bundle_product_id', $product->id)
-            ->delete();
-
-        foreach ($bundleItemsData as $index => $bItem) {
-            if (empty($bItem['component_product_id'])) {
-                continue;
+        app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($product, $bundleItemsData, $tenantId): void {
+            // 1. Ekstrak component_product_ids untuk validasi DAG anti-siklik
+            $componentProductIds = [];
+            foreach ($bundleItemsData as $bItem) {
+                if (! empty($bItem['component_product_id'])) {
+                    $componentProductIds[] = (int) $bItem['component_product_id'];
+                }
             }
 
-            $qty = isset($bItem['quantity']) ? (float) $bItem['quantity'] : 1.0;
-            if ($qty <= 0) {
-                continue;
-            }
+            // Jalankan validasi DAG anti-siklik
+            $this->bundleExpander?->validateDag($product->id, $componentProductIds);
 
-            ProductBundleItem::create([
-                'tenant_id' => $tenantId,
-                'bundle_product_id' => $product->id,
-                'component_product_id' => (int) $bItem['component_product_id'],
-                'component_variant_id' => ! empty($bItem['component_variant_id']) ? (int) $bItem['component_variant_id'] : null,
-                'quantity' => $qty,
-                'uom_id' => ! empty($bItem['uom_id']) ? (int) $bItem['uom_id'] : null,
-                'cost_allocation_ratio' => isset($bItem['cost_allocation_ratio']) ? (float) $bItem['cost_allocation_ratio'] : null,
-                'sort_order' => (int) ($bItem['sort_order'] ?? $index),
-            ]);
-        }
+            // 2. Hapus komponen lama dan pasang komponen baru
+            ProductBundleItem::where('tenant_id', $tenantId)
+                ->where('bundle_product_id', $product->id)
+                ->delete();
+
+            foreach ($bundleItemsData as $index => $bItem) {
+                if (empty($bItem['component_product_id'])) {
+                    continue;
+                }
+
+                $qty = isset($bItem['quantity']) ? (float) $bItem['quantity'] : 1.0;
+                if ($qty <= 0) {
+                    continue;
+                }
+
+                ProductBundleItem::create([
+                    'tenant_id' => $tenantId,
+                    'bundle_product_id' => $product->id,
+                    'component_product_id' => (int) $bItem['component_product_id'],
+                    'component_variant_id' => ! empty($bItem['component_variant_id']) ? (int) $bItem['component_variant_id'] : null,
+                    'quantity' => $qty,
+                    'uom_id' => ! empty($bItem['uom_id']) ? (int) $bItem['uom_id'] : null,
+                    'cost_allocation_ratio' => isset($bItem['cost_allocation_ratio']) ? (float) $bItem['cost_allocation_ratio'] : null,
+                    'sort_order' => (int) ($bItem['sort_order'] ?? $index),
+                ]);
+            }
+        });
     }
 }

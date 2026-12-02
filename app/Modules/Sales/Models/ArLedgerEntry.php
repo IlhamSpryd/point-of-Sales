@@ -6,10 +6,10 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Enums\ArLedgerEntryTypeEnum;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -37,6 +37,7 @@ class ArLedgerEntry extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -87,12 +88,9 @@ class ArLedgerEntry extends Model
         return $this->belongsTo(CustomerInvoice::class, 'customer_invoice_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function actor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'actor_user_id');
+        return $this->belongsToUser('actor_user_id');
     }
 
     /**

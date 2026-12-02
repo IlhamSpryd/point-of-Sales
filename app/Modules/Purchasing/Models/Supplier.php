@@ -7,9 +7,9 @@ namespace App\Modules\Purchasing\Models;
 use App\Core\Context\TenantContext;
 use App\Core\Support\EmailNormalizer;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\SupplierStatusEnum;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -40,6 +40,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Supplier extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
     use SoftDeletes;
 
@@ -86,20 +87,14 @@ class Supplier extends Model
         });
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function updatedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'updated_by_user_id');
+        return $this->belongsToUser('updated_by_user_id');
     }
 
     /**

@@ -6,10 +6,10 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -35,6 +35,7 @@ class ShiftHandover extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore, ScopedToTenant;
 
     protected $fillable = [
@@ -81,27 +82,18 @@ class ShiftHandover extends Model
         return $this->belongsTo(Device::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function fromUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'from_user_id');
+        return $this->belongsToUser('from_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function toUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'to_user_id');
+        return $this->belongsToUser('to_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 }

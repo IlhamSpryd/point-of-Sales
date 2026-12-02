@@ -6,10 +6,10 @@ namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Finance\Enums\CashBankTransactionStatusEnum;
 use App\Modules\Finance\Enums\CashBankTransactionTypeEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -44,6 +44,7 @@ class CashBankTransaction extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'cash_bank_transactions';
@@ -110,27 +111,18 @@ class CashBankTransaction extends Model
         return $this->belongsTo(JournalEntry::class, 'journal_entry_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function postedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'posted_by_user_id');
+        return $this->belongsToUser('posted_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function reversedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'reversed_by_user_id');
+        return $this->belongsToUser('reversed_by_user_id');
     }
 }

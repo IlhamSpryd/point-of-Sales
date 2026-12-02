@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Purchasing\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,11 +25,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property numeric-string $total_amount_after
  * @property CarbonInterface $created_at
  * @property-read PurchaseOrder $purchaseOrder
- * @property-read User $amendedByUser
+ * @property-read TenantActorInterface $amendedByUser
  */
 class PurchaseOrderRevision extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     public $timestamps = false;
@@ -67,11 +69,8 @@ class PurchaseOrderRevision extends Model
         return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function amendedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'amended_by_user_id');
+        return $this->belongsToUser('amended_by_user_id');
     }
 }

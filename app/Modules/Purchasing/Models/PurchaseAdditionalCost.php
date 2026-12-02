@@ -6,11 +6,11 @@ namespace App\Modules\Purchasing\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\CostAllocationMethodEnum;
 use App\Enums\PurchaseCostCategoryEnum;
 use App\Enums\PurchaseCostStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -48,6 +48,7 @@ class PurchaseAdditionalCost extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'purchase_additional_costs';
@@ -99,20 +100,14 @@ class PurchaseAdditionalCost extends Model
         return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function allocator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'allocated_by');
+        return $this->belongsToUser('allocated_by');
     }
 
     /**

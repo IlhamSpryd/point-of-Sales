@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Inventory\Services;
 
+use App\Core\Context\TenantContext;
 use App\Enums\IngredientStockMovementTypeEnum;
 use App\Enums\StockMovementType;
 use App\Enums\StockOpnameDriftResolutionEnum;
@@ -58,100 +59,93 @@ class StockOpnameService
      */
     public function createDraft(int $tenantId, int $storeId, array $data, int $userId): StockOpname
     {
-        // @tenant-bypass: maintenance
-        $store = Store::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $storeId)
-            ->first();
+        return app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $storeId, $data, $userId) {
+            $store = Store::where('tenant_id', $tenantId)
+                ->where('id', $storeId)
+                ->first();
 
-        if (! $store) {
-            throw new InvalidArgumentException("Branch #{$storeId} not found for tenant #{$tenantId}.");
-        }
+            if (! $store) {
+                throw new InvalidArgumentException("Branch #{$storeId} not found for tenant #{$tenantId}.");
+            }
 
-        $idempotencyKey = $data['idempotency_key'] ?? (string) Str::uuid();
+            $idempotencyKey = $data['idempotency_key'] ?? (string) Str::uuid();
 
-        // Idempotency check
-        // @tenant-bypass: maintenance
-        $existing = StockOpname::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('idempotency_key', $idempotencyKey)
-            ->first();
+            // Idempotency check
+            $existing = StockOpname::where('tenant_id', $tenantId)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
 
-        if ($existing) {
-            return $existing->load('items');
-        }
+            if ($existing) {
+                return $existing->load('items');
+            }
 
-        return DB::transaction(function () use ($tenantId, $storeId, $data, $userId, $idempotencyKey) {
-            $opnameNumber = $data['opname_number'] ?? $this->generateOpnameNumber($tenantId, $storeId);
+            return DB::transaction(function () use ($tenantId, $storeId, $data, $userId, $idempotencyKey) {
+                $opnameNumber = $data['opname_number'] ?? $this->generateOpnameNumber($tenantId, $storeId);
 
-            $opname = StockOpname::create([
-                'tenant_id' => $tenantId,
-                'store_id' => $storeId,
-                'opname_number' => $opnameNumber,
-                'idempotency_key' => $idempotencyKey,
-                'status' => StockOpnameStatusEnum::Draft,
-                'created_by' => $userId,
-                'notes' => $data['notes'] ?? null,
-            ]);
+                $opname = StockOpname::create([
+                    'tenant_id' => $tenantId,
+                    'store_id' => $storeId,
+                    'opname_number' => $opnameNumber,
+                    'idempotency_key' => $idempotencyKey,
+                    'status' => StockOpnameStatusEnum::Draft,
+                    'created_by' => $userId,
+                    'notes' => $data['notes'] ?? null,
+                ]);
 
-            $itemsToCreate = [];
+                $itemsToCreate = [];
 
-            if (! empty($data['all_items'])) {
-                // Populate all products and ingredients
-                // @tenant-bypass: maintenance
-                $products = Product::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->get(['id']);
+                if (! empty($data['all_items'])) {
+                    $products = Product::where('tenant_id', $tenantId)
+                        ->get(['id']);
 
-                foreach ($products as $prod) {
-                    $itemsToCreate[] = [
-                        'item_type' => 'product',
-                        'product_id' => (int) $prod->id,
-                        'ingredient_id' => null,
-                        'notes' => null,
-                    ];
+                    foreach ($products as $prod) {
+                        $itemsToCreate[] = [
+                            'item_type' => 'product',
+                            'product_id' => (int) $prod->id,
+                            'ingredient_id' => null,
+                            'notes' => null,
+                        ];
+                    }
+
+                    $ingredients = Ingredient::where('tenant_id', $tenantId)
+                        ->get(['id']);
+
+                    foreach ($ingredients as $ing) {
+                        $itemsToCreate[] = [
+                            'item_type' => 'ingredient',
+                            'product_id' => null,
+                            'ingredient_id' => (int) $ing->id,
+                            'notes' => null,
+                        ];
+                    }
+                } elseif (! empty($data['items'])) {
+                    $itemsToCreate = $data['items'];
                 }
 
-                // @tenant-bypass: maintenance
-                $ingredients = Ingredient::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->get(['id']);
-
-                foreach ($ingredients as $ing) {
-                    $itemsToCreate[] = [
-                        'item_type' => 'ingredient',
-                        'product_id' => null,
-                        'ingredient_id' => (int) $ing->id,
-                        'notes' => null,
-                    ];
+                if (empty($itemsToCreate)) {
+                    throw new InvalidArgumentException('Stock count session must contain at least 1 item to count.');
                 }
-            } elseif (! empty($data['items'])) {
-                $itemsToCreate = $data['items'];
-            }
 
-            if (empty($itemsToCreate)) {
-                throw new InvalidArgumentException('Stock count session must contain at least 1 item to count.');
-            }
+                foreach ($itemsToCreate as $itemData) {
+                    $this->validateAndCreateItem($opname, $itemData);
+                }
 
-            foreach ($itemsToCreate as $itemData) {
-                $this->validateAndCreateItem($opname, $itemData);
-            }
+                $this->auditTrailService->log(
+                    tenantId: $tenantId,
+                    action: 'inventory.stock_opname.created',
+                    userId: $userId,
+                    storeId: $storeId,
+                    subjectType: StockOpname::class,
+                    subjectId: (int) $opname->id,
+                    description: "Stock count draft #{$opname->opname_number} created with ".count($itemsToCreate).' item(s).',
+                    metadata: [
+                        'opname_number' => $opname->opname_number,
+                        'items_count' => count($itemsToCreate),
+                    ]
+                );
 
-            $this->auditTrailService->log(
-                tenantId: $tenantId,
-                action: 'inventory.stock_opname.created',
-                userId: $userId,
-                storeId: $storeId,
-                subjectType: StockOpname::class,
-                subjectId: (int) $opname->id,
-                description: "Stock count draft #{$opname->opname_number} created with ".count($itemsToCreate).' item(s).',
-                metadata: [
-                    'opname_number' => $opname->opname_number,
-                    'items_count' => count($itemsToCreate),
-                ]
-            );
-
-            return $opname->load('items');
+                return $opname->load('items');
+            });
         });
     }
 
@@ -160,11 +154,9 @@ class StockOpnameService
      */
     public function startCounting(StockOpname $opname, int $userId): StockOpname
     {
-        return DB::transaction(function () use ($opname, $userId) {
+        return app(TenantContext::class)->runAs((int) $opname->tenant_id, (int) $opname->store_id, fn () => DB::transaction(function () use ($opname, $userId) {
             /** @var StockOpname $lockedOpname */
-            // @tenant-bypass: maintenance
-            $lockedOpname = StockOpname::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $lockedOpname = StockOpname::where('tenant_id', $opname->tenant_id)
                 ->where('id', $opname->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -216,7 +208,7 @@ class StockOpnameService
             );
 
             return $lockedOpname->fresh(['items']) ?? $lockedOpname;
-        });
+        }));
     }
 
     /**
@@ -226,11 +218,9 @@ class StockOpnameService
      */
     public function recordCounts(StockOpname $opname, array $counts, int $userId): StockOpname
     {
-        return DB::transaction(function () use ($opname, $counts) {
+        return app(TenantContext::class)->runAs((int) $opname->tenant_id, (int) $opname->store_id, fn () => DB::transaction(function () use ($opname, $counts) {
             /** @var StockOpname $lockedOpname */
-            // @tenant-bypass: maintenance
-            $lockedOpname = StockOpname::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $lockedOpname = StockOpname::where('tenant_id', $opname->tenant_id)
                 ->where('id', $opname->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -285,7 +275,7 @@ class StockOpnameService
             }
 
             return $lockedOpname->fresh(['items']) ?? $lockedOpname;
-        });
+        }));
     }
 
     /**
@@ -293,11 +283,9 @@ class StockOpnameService
      */
     public function submitForApproval(StockOpname $opname, int $userId): StockOpname
     {
-        return DB::transaction(function () use ($opname, $userId) {
+        return app(TenantContext::class)->runAs((int) $opname->tenant_id, (int) $opname->store_id, fn () => DB::transaction(function () use ($opname, $userId) {
             /** @var StockOpname $lockedOpname */
-            // @tenant-bypass: maintenance
-            $lockedOpname = StockOpname::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $lockedOpname = StockOpname::where('tenant_id', $opname->tenant_id)
                 ->where('id', $opname->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -344,7 +332,7 @@ class StockOpnameService
             );
 
             return $lockedOpname->fresh(['items']) ?? $lockedOpname;
-        });
+        }));
     }
 
     /**
@@ -360,11 +348,9 @@ class StockOpnameService
             ? $mode
             : StockOpnameDriftResolutionEnum::from((string) $mode);
 
-        return DB::transaction(function () use ($opname, $itemId, $resolutionEnum, $userId) {
+        return app(TenantContext::class)->runAs((int) $opname->tenant_id, (int) $opname->store_id, fn () => DB::transaction(function () use ($opname, $itemId, $resolutionEnum, $userId) {
             /** @var StockOpname $lockedOpname */
-            // @tenant-bypass: maintenance
-            $lockedOpname = StockOpname::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $lockedOpname = StockOpname::where('tenant_id', $opname->tenant_id)
                 ->where('id', $opname->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -434,7 +420,7 @@ class StockOpnameService
             }
 
             return $item->fresh() ?? $item;
-        });
+        }));
     }
 
     /**
@@ -446,11 +432,9 @@ class StockOpnameService
      */
     public function approveOpname(StockOpname $opname, int $userId, array $driftResolutions = []): StockOpname
     {
-        return DB::transaction(function () use ($opname, $userId, $driftResolutions) {
+        return app(TenantContext::class)->runAs((int) $opname->tenant_id, (int) $opname->store_id, fn () => DB::transaction(function () use ($opname, $userId, $driftResolutions) {
             /** @var StockOpname $lockedOpname */
-            // @tenant-bypass: maintenance
-            $lockedOpname = StockOpname::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $lockedOpname = StockOpname::where('tenant_id', $opname->tenant_id)
                 ->where('id', $opname->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -625,7 +609,7 @@ class StockOpnameService
             app(InventoryAccountingService::class)->recordStockOpnameApproved($lockedOpname);
 
             return $lockedOpname->fresh(['items.product', 'items.ingredient']) ?? $lockedOpname;
-        });
+        }));
     }
 
     /**
@@ -633,11 +617,9 @@ class StockOpnameService
      */
     public function cancelSession(StockOpname $opname, int $userId, ?string $reason = null): StockOpname
     {
-        return DB::transaction(function () use ($opname, $userId, $reason) {
+        return app(TenantContext::class)->runAs((int) $opname->tenant_id, (int) $opname->store_id, fn () => DB::transaction(function () use ($opname, $userId, $reason) {
             /** @var StockOpname $lockedOpname */
-            // @tenant-bypass: maintenance
-            $lockedOpname = StockOpname::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $lockedOpname = StockOpname::where('tenant_id', $opname->tenant_id)
                 ->where('id', $opname->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -666,7 +648,7 @@ class StockOpnameService
             );
 
             return $lockedOpname->fresh() ?? $lockedOpname;
-        });
+        }));
     }
 
     // =========================================================================
@@ -693,9 +675,7 @@ class StockOpnameService
                 throw new InvalidArgumentException('Items of type product must include product_id and leave ingredient_id empty.');
             }
 
-            // @tenant-bypass: maintenance
-            $product = Product::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $product = Product::where('tenant_id', $opname->tenant_id)
                 ->where('id', $productId)
                 ->first();
 
@@ -707,9 +687,7 @@ class StockOpnameService
                 throw new InvalidArgumentException('Items of type ingredient must include ingredient_id and leave product_id empty.');
             }
 
-            // @tenant-bypass: maintenance
-            $ingredient = Ingredient::withoutGlobalScopes()
-                ->where('tenant_id', $opname->tenant_id)
+            $ingredient = Ingredient::where('tenant_id', $opname->tenant_id)
                 ->where('id', $ingredientId)
                 ->first();
 
@@ -801,9 +779,7 @@ class StockOpnameService
         $datePrefix = date('Ymd');
         $prefix = "OPN-{$storeId}-{$datePrefix}-";
 
-        // @tenant-bypass: maintenance
-        $latest = StockOpname::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        $latest = StockOpname::where('tenant_id', $tenantId)
             ->where('store_id', $storeId)
             ->where('opname_number', 'LIKE', "{$prefix}%")
             ->orderByDesc('opname_number')

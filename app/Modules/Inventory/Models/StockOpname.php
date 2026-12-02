@@ -6,10 +6,10 @@ namespace App\Modules\Inventory\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\StockOpnameStatusEnum;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -44,6 +44,7 @@ class StockOpname extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -83,32 +84,26 @@ class StockOpname extends Model
 
     /**
      * Pengguna pembuat dokumen sesi opname.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
     /**
      * Petugas penghitung yang mensubmit hasil hitung opname.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function submitter(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'submitted_by');
+        return $this->belongsToUser('submitted_by');
     }
 
     /**
      * Manajer / Pengesah yang menyetujui hasil rekonsiliasi opname.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function approver(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by');
+        return $this->belongsToUser('approved_by');
     }
 
     public function isDraft(): bool

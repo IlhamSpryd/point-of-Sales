@@ -7,12 +7,12 @@ namespace App\Modules\Purchasing\Models;
 use App\Core\Context\TenantContext;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\PoInvoicingStatusEnum;
 use App\Enums\PoReceivingStatusEnum;
 use App\Enums\PurchaseOrderSourceTypeEnum;
 use App\Enums\PurchaseOrderStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -59,6 +59,7 @@ class PurchaseOrder extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
     use SoftDeletes;
 
@@ -127,28 +128,19 @@ class PurchaseOrder extends Model
         return $this->belongsTo(Supplier::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function releasedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'released_by_user_id');
+        return $this->belongsToUser('released_by_user_id');
     }
 
     /**

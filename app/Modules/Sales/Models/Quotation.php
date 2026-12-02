@@ -6,11 +6,11 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Customers\Models\CustomerAddress;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Enums\QuotationStatusEnum;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -46,6 +46,7 @@ class Quotation extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
     use SoftDeletes;
@@ -116,28 +117,19 @@ class Quotation extends Model
         return $this->belongsTo(CustomerAddress::class, 'customer_address_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function salesRep(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'sales_rep_user_id');
+        return $this->belongsToUser('sales_rep_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
     /**

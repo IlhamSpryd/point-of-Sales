@@ -61,11 +61,10 @@ class RetailExchangeService
             throw new InvalidArgumentException('Varian pengganti tidak boleh sama dengan varian yang ditukar.');
         }
 
-        return DB::transaction(function () use (
+        return $this->tenantContext->runAs($tenantId, $storeId, fn () => DB::transaction(function () use (
             $tenantId, $storeId, $orderId, $oldVariantId, $newVariantId, $quantity, $userId, $reason, $paymentMethod, $amountTendered, $shiftId
         ) {
-            $order = Order::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $order = Order::where('tenant_id', $tenantId)
                 ->where('store_id', $storeId)
                 ->where('id', $orderId)
                 ->lockForUpdate()
@@ -81,8 +80,7 @@ class RetailExchangeService
             }
 
             // 1. Verifikasi item pesanan asal memuat varian lama
-            $orderItem = OrderItem::withoutGlobalScopes()
-                ->where('order_id', $order->id)
+            $orderItem = OrderItem::where('order_id', $order->id)
                 ->where('product_variant_id', $oldVariantId)
                 ->first();
 
@@ -94,14 +92,12 @@ class RetailExchangeService
                 throw new DomainException("Jumlah tukar ({$quantity}) melebihi kuantitas pembelian ({$orderItem->qty}).");
             }
 
-            $oldVariant = ProductVariant::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $oldVariant = ProductVariant::where('tenant_id', $tenantId)
                 ->where('id', $oldVariantId)
                 ->with('product')
                 ->first();
 
-            $newVariant = ProductVariant::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $newVariant = ProductVariant::where('tenant_id', $tenantId)
                 ->where('id', $newVariantId)
                 ->with('product')
                 ->first();
@@ -314,7 +310,7 @@ class RetailExchangeService
                 'payment_id' => $paymentId,
                 'status' => 'COMPLETED',
             ];
-        });
+        }));
     }
 
     /**
@@ -336,10 +332,9 @@ class RetailExchangeService
         $storeId = (int) $this->tenantContext->getStoreId();
         $userId = (int) (auth()->id() ?? 1);
 
-        $orderItem = OrderItem::withoutGlobalScopes()
-            ->where('order_id', $orderId)
+        $orderItem = $this->tenantContext->runAs($tenantId, $storeId, fn () => OrderItem::where('order_id', $orderId)
             ->where('id', $orderItemId)
-            ->firstOrFail();
+            ->firstOrFail());
 
         $oldVariantId = (int) ($orderItem->product_variant_id ?? 0);
 

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -30,6 +30,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class PostingRule extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'posting_rules';
@@ -56,12 +57,9 @@ class PostingRule extends Model
         ];
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
     /**

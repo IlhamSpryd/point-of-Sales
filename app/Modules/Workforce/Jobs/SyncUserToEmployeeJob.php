@@ -24,6 +24,7 @@ class SyncUserToEmployeeJob implements ShouldQueue
 
     public function handle(): void
     {
+        // @tenant-bypass: background_job
         $user = User::withoutGlobalScopes()->find($this->userId);
         if (! $user || ! $user->tenant_id) {
             return;

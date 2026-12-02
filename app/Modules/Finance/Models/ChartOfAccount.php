@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Finance\Enums\AccountSubtypeEnum;
 use App\Modules\Finance\Enums\AccountTypeEnum;
 use App\Modules\Finance\Enums\NormalBalanceEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -39,6 +39,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class ChartOfAccount extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'chart_of_accounts';
@@ -111,20 +112,14 @@ class ChartOfAccount extends Model
         return $this->hasMany(AccountPeriodBalance::class, 'account_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function updatedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'updated_by');
+        return $this->belongsToUser('updated_by');
     }
 
     public function hasTransactions(): bool

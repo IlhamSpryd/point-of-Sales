@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class SalesCreditNoteApplication extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'sales_credit_note_applications';
@@ -59,11 +60,8 @@ class SalesCreditNoteApplication extends Model
         return $this->belongsTo(CustomerInvoice::class, 'customer_invoice_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function appliedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'applied_by_user_id')->withTrashed();
+        return $this->belongsToUser('applied_by_user_id')->withTrashed();
     }
 }

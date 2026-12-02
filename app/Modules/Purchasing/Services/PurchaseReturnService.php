@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Purchasing\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\DebitNoteStatusEnum;
 use App\Enums\GrnStatusEnum;
 use App\Enums\IngredientStockMovementTypeEnum;
@@ -13,7 +14,6 @@ use App\Enums\PurchaseReturnStatusEnum;
 use App\Enums\StockMovementType;
 use App\Enums\SupplierInvoiceStatusEnum;
 use App\Modules\Inventory\Services\InventoryLedgerService;
-use App\Modules\Organization\Models\User;
 use App\Modules\Purchasing\Models\AccountingPayableOutbox;
 use App\Modules\Purchasing\Models\GoodsReceivedNote;
 use App\Modules\Purchasing\Models\GoodsReceivedNoteLine;
@@ -55,7 +55,7 @@ class PurchaseReturnService
      *
      * @throws ValidationException
      */
-    public function createPurchaseReturn(array $header, array $lines, User $actor): PurchaseReturn
+    public function createPurchaseReturn(array $header, array $lines, TenantActorInterface $actor): PurchaseReturn
     {
         if (! $actor->can('create', PurchaseReturn::class)) {
             throw new DomainException('User does not have permission to create purchase returns (purchasing.return.create).');
@@ -109,7 +109,7 @@ class PurchaseReturnService
             $purchaseReturn->status = PurchaseReturnStatusEnum::Draft;
             $purchaseReturn->reason = $header['reason'];
             $purchaseReturn->notes = $header['notes'] ?? null;
-            $purchaseReturn->created_by = $actor->id;
+            $purchaseReturn->created_by = $actor->getId();
             $purchaseReturn->idempotency_key = $header['idempotency_key'] ?? null;
             $purchaseReturn->subtotal_amount = '0.00';
             $purchaseReturn->tax_amount = '0.00';
@@ -204,7 +204,7 @@ class PurchaseReturnService
      *
      * @throws ValidationException
      */
-    public function postPurchaseReturn(int $returnId, User $actor, ?string $idempotencyKey = null): array
+    public function postPurchaseReturn(int $returnId, TenantActorInterface $actor, ?string $idempotencyKey = null): array
     {
         $tenantId = app(TenantContext::class)->getTenantId();
         if ($tenantId === null) {
@@ -305,7 +305,7 @@ class PurchaseReturnService
                     'unit_cost' => (string) $rLine->unit_cost,
                     'reason' => "Retur Pembelian #{$lockedReturn->return_number}: {$lockedReturn->reason}",
                     'idempotency_key' => "pret:post:{$tenantId}:{$lockedReturn->id}:{$rLine->id}",
-                    'user_id' => $actor->id,
+                    'user_id' => $actor->getId(),
                 ];
             }
 
@@ -343,7 +343,7 @@ class PurchaseReturnService
             // 3. Perbarui status PurchaseReturn menjadi posted
             $lockedReturn->status = PurchaseReturnStatusEnum::Posted;
             $lockedReturn->posted_at = now();
-            $lockedReturn->posted_by = $actor->id;
+            $lockedReturn->posted_by = $actor->getId();
             $lockedReturn->returned_at = now();
             if ($idempotencyKey !== null) {
                 $lockedReturn->idempotency_key = $idempotencyKey;
@@ -372,7 +372,7 @@ class PurchaseReturnService
             $debitNote->remaining_amount = $lockedReturn->total_amount;
             $debitNote->status = DebitNoteStatusEnum::Issued;
             $debitNote->reason = "Diterbitkan otomatis dari Retur Pembelian #{$lockedReturn->return_number}";
-            $debitNote->created_by = $actor->id;
+            $debitNote->created_by = $actor->getId();
             $debitNote->issued_at = now();
             $debitNote->idempotency_key = "dn:pret:{$tenantId}:{$lockedReturn->id}";
             $debitNote->save();
@@ -394,7 +394,7 @@ class PurchaseReturnService
         int $debitNoteId,
         int $supplierInvoiceId,
         string $appliedAmount,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $notes = null
     ): PurchaseDebitNoteApplication {
         if (! $actor->can('manageDebitNote', PurchaseReturn::class)) {
@@ -468,7 +468,7 @@ class PurchaseReturnService
             $application->supplier_invoice_id = $lockedInvoice->id;
             $application->applied_amount = bc_num($appliedAmount);
             $application->applied_at = now();
-            $application->applied_by = $actor->id;
+            $application->applied_by = $actor->getId();
             $application->notes = $notes;
             $application->save();
 
@@ -534,7 +534,7 @@ class PurchaseReturnService
     /**
      * Mencatat nomor nota kredit resmi dari pemasok sebagai persetujuan atas nota debit.
      */
-    public function acknowledgeSupplierCreditNote(int $debitNoteId, string $creditNoteNumber, User $actor): PurchaseDebitNote
+    public function acknowledgeSupplierCreditNote(int $debitNoteId, string $creditNoteNumber, TenantActorInterface $actor): PurchaseDebitNote
     {
         if (! $actor->can('manageDebitNote', PurchaseReturn::class)) {
             throw new DomainException('User is unauthorized to manage debit notes (purchasing.debit_note.manage).');

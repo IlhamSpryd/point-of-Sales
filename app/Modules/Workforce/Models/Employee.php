@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Workforce\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\BelongsToCompany;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use App\Modules\Workforce\Enums\AssignmentTypeEnum;
 use App\Modules\Workforce\Enums\EmploymentStatusEnum;
 use App\Modules\Workforce\Enums\EmploymentTypeEnum;
@@ -55,7 +56,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  * @property CarbonInterface|null $deleted_at
- * @property-read User|null $user
+ * @property-read TenantActorInterface|null $user
  * @property-read Department $department
  * @property-read JobTitle $jobTitle
  * @property-read Employee|null $manager
@@ -71,6 +72,7 @@ class Employee extends Model
 {
     use AssignsTenant;
     use BelongsToCompany;
+    use HasUserRelation;
     use ScopedToTenant;
     use SoftDeletes;
 
@@ -112,6 +114,7 @@ class Employee extends Model
     {
         static::deleting(function (Employee $employee): void {
             if ($employee->isForceDeleting()) {
+                // @tenant-bypass: maintenance
                 static::withoutGlobalScopes()
                     ->where('tenant_id', $employee->tenant_id)
                     ->where('manager_id', $employee->id)
@@ -142,12 +145,9 @@ class Employee extends Model
         ];
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsToUser();
     }
 
     /**

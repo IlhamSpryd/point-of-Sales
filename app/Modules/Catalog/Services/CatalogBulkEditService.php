@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\StoreProductAssortment;
@@ -36,11 +37,9 @@ class CatalogBulkEditService
             return 0;
         }
 
-        return DB::transaction(function () use ($productIds, $newStatus, $tenantId) {
+        return app(TenantContext::class)->runAs($tenantId, null, fn () => DB::transaction(function () use ($productIds, $newStatus, $tenantId) {
             // Urutan deterministik ID ASC untuk mencegah deadlock
-            // @tenant-bypass: maintenance
-            $products = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $products = Product::where('tenant_id', $tenantId)
                 ->whereIn('id', $productIds)
                 ->orderBy('id', 'asc')
                 ->lockForUpdate()
@@ -70,7 +69,7 @@ class CatalogBulkEditService
             );
 
             return $updatedCount;
-        });
+        }));
     }
 
     /**
@@ -84,47 +83,45 @@ class CatalogBulkEditService
             return 0;
         }
 
-        if ($categoryId !== null) {
-            // @tenant-bypass: maintenance
-            $catExists = Category::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('id', $categoryId)
-                ->exists();
+        return app(TenantContext::class)->runAs($tenantId, null, function () use ($productIds, $categoryId, $tenantId): int {
+            if ($categoryId !== null) {
+                $catExists = Category::where('tenant_id', $tenantId)
+                    ->where('id', $categoryId)
+                    ->exists();
 
-            if (! $catExists) {
-                throw ValidationException::withMessages(['category_id' => 'Kategori tidak valid atau milik tenant lain.']);
-            }
-        }
-
-        return DB::transaction(function () use ($productIds, $categoryId, $tenantId) {
-            // @tenant-bypass: maintenance
-            $products = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereIn('id', $productIds)
-                ->orderBy('id', 'asc')
-                ->lockForUpdate()
-                ->get();
-
-            $updatedCount = 0;
-            foreach ($products as $product) {
-                $product->category_id = $categoryId;
-                $product->save();
-                $updatedCount++;
+                if (! $catExists) {
+                    throw ValidationException::withMessages(['category_id' => 'Kategori tidak valid atau milik tenant lain.']);
+                }
             }
 
-            $this->menuCache->flush($tenantId);
+            return DB::transaction(function () use ($productIds, $categoryId, $tenantId) {
+                $products = Product::where('tenant_id', $tenantId)
+                    ->whereIn('id', $productIds)
+                    ->orderBy('id', 'asc')
+                    ->lockForUpdate()
+                    ->get();
 
-            $this->auditTrail?->log(
-                tenantId: $tenantId,
-                action: 'catalog.bulk_update_category',
-                description: "Memperbarui kategori untuk {$updatedCount} produk.",
-                metadata: [
-                    'product_ids' => $products->pluck('id')->all(),
-                    'category_id' => $categoryId,
-                ]
-            );
+                $updatedCount = 0;
+                foreach ($products as $product) {
+                    $product->category_id = $categoryId;
+                    $product->save();
+                    $updatedCount++;
+                }
 
-            return $updatedCount;
+                $this->menuCache->flush($tenantId);
+
+                $this->auditTrail?->log(
+                    tenantId: $tenantId,
+                    action: 'catalog.bulk_update_category',
+                    description: "Memperbarui kategori untuk {$updatedCount} produk.",
+                    metadata: [
+                        'product_ids' => $products->pluck('id')->all(),
+                        'category_id' => $categoryId,
+                    ]
+                );
+
+                return $updatedCount;
+            });
         });
     }
 
@@ -149,10 +146,8 @@ class CatalogBulkEditService
             throw ValidationException::withMessages(['value' => 'Harga tidak boleh negatif.']);
         }
 
-        return DB::transaction(function () use ($productIds, $value, $mode, $tenantId) {
-            // @tenant-bypass: maintenance
-            $products = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+        return app(TenantContext::class)->runAs($tenantId, null, fn () => DB::transaction(function () use ($productIds, $value, $mode, $tenantId) {
+            $products = Product::where('tenant_id', $tenantId)
                 ->whereIn('id', $productIds)
                 ->orderBy('id', 'asc')
                 ->lockForUpdate()
@@ -186,7 +181,7 @@ class CatalogBulkEditService
             );
 
             return $updatedCount;
-        });
+        }));
     }
 
     /**
@@ -201,72 +196,68 @@ class CatalogBulkEditService
             return 0;
         }
 
-        // @tenant-bypass: maintenance
-        $storeExists = Store::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $storeId)
-            ->exists();
+        return app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($productIds, $storeId, $data, $tenantId) {
+            $storeExists = Store::where('tenant_id', $tenantId)
+                ->where('id', $storeId)
+                ->exists();
 
-        if (! $storeExists) {
-            throw ValidationException::withMessages(['store_id' => 'Cabang tidak valid atau milik tenant lain.']);
-        }
-
-        return DB::transaction(function () use ($productIds, $storeId, $data, $tenantId) {
-            // @tenant-bypass: maintenance
-            $products = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereIn('id', $productIds)
-                ->orderBy('id', 'asc')
-                ->lockForUpdate()
-                ->get();
-
-            $updatedCount = 0;
-            foreach ($products as $product) {
-                // @tenant-bypass: maintenance
-                $assortment = StoreProductAssortment::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('store_id', $storeId)
-                    ->where('product_id', $product->id)
-                    ->first();
-
-                $updateData = [];
-                if (array_key_exists('is_available', $data)) {
-                    $updateData['is_available'] = (bool) $data['is_available'];
-                }
-                if (array_key_exists('store_price_override', $data)) {
-                    $updateData['store_price_override'] = $data['store_price_override'] !== null
-                        ? max(0.00, (float) $data['store_price_override'])
-                        : null;
-                }
-
-                if ($assortment) {
-                    $assortment->update($updateData);
-                } else {
-                    StoreProductAssortment::create(array_merge([
-                        'tenant_id' => $tenantId,
-                        'store_id' => $storeId,
-                        'product_id' => $product->id,
-                        'is_available' => true,
-                    ], $updateData));
-                }
-
-                $updatedCount++;
+            if (! $storeExists) {
+                throw ValidationException::withMessages(['store_id' => 'Cabang tidak valid atau milik tenant lain.']);
             }
 
-            $this->menuCache->flush($tenantId, $storeId);
+            return DB::transaction(function () use ($productIds, $storeId, $data, $tenantId) {
+                $products = Product::where('tenant_id', $tenantId)
+                    ->whereIn('id', $productIds)
+                    ->orderBy('id', 'asc')
+                    ->lockForUpdate()
+                    ->get();
 
-            $this->auditTrail?->log(
-                tenantId: $tenantId,
-                action: 'catalog.bulk_update_assortment',
-                description: "Memperbarui asortimen cabang {$storeId} untuk {$updatedCount} produk.",
-                metadata: [
-                    'store_id' => $storeId,
-                    'product_ids' => $products->pluck('id')->all(),
-                    'data' => $data,
-                ]
-            );
+                $updatedCount = 0;
+                foreach ($products as $product) {
+                    $assortment = StoreProductAssortment::where('tenant_id', $tenantId)
+                        ->where('store_id', $storeId)
+                        ->where('product_id', $product->id)
+                        ->first();
 
-            return $updatedCount;
+                    $updateData = [];
+                    if (array_key_exists('is_available', $data)) {
+                        $updateData['is_available'] = (bool) $data['is_available'];
+                    }
+                    if (array_key_exists('store_price_override', $data)) {
+                        $updateData['store_price_override'] = $data['store_price_override'] !== null
+                            ? max(0.00, (float) $data['store_price_override'])
+                            : null;
+                    }
+
+                    if ($assortment) {
+                        $assortment->update($updateData);
+                    } else {
+                        StoreProductAssortment::create(array_merge([
+                            'tenant_id' => $tenantId,
+                            'store_id' => $storeId,
+                            'product_id' => $product->id,
+                            'is_available' => true,
+                        ], $updateData));
+                    }
+
+                    $updatedCount++;
+                }
+
+                $this->menuCache->flush($tenantId, $storeId);
+
+                $this->auditTrail?->log(
+                    tenantId: $tenantId,
+                    action: 'catalog.bulk_update_assortment',
+                    description: "Memperbarui asortimen cabang {$storeId} untuk {$updatedCount} produk.",
+                    metadata: [
+                        'store_id' => $storeId,
+                        'product_ids' => $products->pluck('id')->all(),
+                        'data' => $data,
+                    ]
+                );
+
+                return $updatedCount;
+            });
         });
     }
 }

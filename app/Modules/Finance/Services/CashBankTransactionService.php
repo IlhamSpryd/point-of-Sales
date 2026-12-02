@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\JournalLineDto;
 use App\Modules\Finance\Enums\CashBankAccountTypeEnum;
 use App\Modules\Finance\Enums\CashBankTransactionStatusEnum;
@@ -12,7 +13,6 @@ use App\Modules\Finance\Enums\CashBankTransactionTypeEnum;
 use App\Modules\Finance\Models\CashBankAccount;
 use App\Modules\Finance\Models\CashBankTransaction;
 use App\Modules\Finance\Models\JournalEntry;
-use App\Modules\Organization\Models\User;
 use App\Platform\Documents\DocumentSequenceService;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -33,7 +33,7 @@ class CashBankTransactionService
      *
      * @param  array<string, mixed>  $data
      */
-    public function recordReceipt(CashBankAccount $account, array $data, User $actor): CashBankTransaction
+    public function recordReceipt(CashBankAccount $account, array $data, TenantActorInterface $actor): CashBankTransaction
     {
         $tenantId = $account->tenant_id;
         $amount = bcadd(bc_num($data['amount'] ?? '0.00'), '0', 2);
@@ -109,8 +109,8 @@ class CashBankTransactionService
                 'reference_number' => $referenceNumber,
                 'idempotency_key' => $idempotencyKey,
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
         }));
     }
@@ -120,7 +120,7 @@ class CashBankTransactionService
      *
      * @param  array<string, mixed>  $data
      */
-    public function recordDisbursement(CashBankAccount $account, array $data, User $actor): CashBankTransaction
+    public function recordDisbursement(CashBankAccount $account, array $data, TenantActorInterface $actor): CashBankTransaction
     {
         $tenantId = $account->tenant_id;
         $amount = bcadd(bc_num($data['amount'] ?? '0.00'), '0', 2);
@@ -200,8 +200,8 @@ class CashBankTransactionService
                 'reference_number' => $referenceNumber,
                 'idempotency_key' => $idempotencyKey,
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
         }));
     }
@@ -218,7 +218,7 @@ class CashBankTransactionService
         CarbonInterface|string $date,
         string $description,
         ?string $referenceNumber,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey = null
     ): array {
         if ($sourceAccount->id === $destinationAccount->id) {
@@ -315,8 +315,8 @@ class CashBankTransactionService
                 'reference_number' => $transferRef,
                 'idempotency_key' => "cbt:transfer:out:{$tenantId}:{$idempotencyBase}",
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
 
             // Transaksi Masuk pada Akun Tujuan
@@ -335,8 +335,8 @@ class CashBankTransactionService
                 'reference_number' => $transferRef,
                 'idempotency_key' => "cbt:transfer:in:{$tenantId}:{$idempotencyBase}",
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
 
             return [
@@ -358,7 +358,7 @@ class CashBankTransactionService
         string $amount,
         CarbonInterface|string $date,
         ?string $referenceNumber,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey = null,
         ?int $shiftId = null
     ): array {
@@ -451,8 +451,8 @@ class CashBankTransactionService
                 'reference_number' => $depositRef,
                 'idempotency_key' => "cbt:pos_shift_dep:drawer:{$tenantId}:{$idempotencyBase}",
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
 
             $depositTxn = CashBankTransaction::query()->create([
@@ -470,8 +470,8 @@ class CashBankTransactionService
                 'reference_number' => $depositRef,
                 'idempotency_key' => "cbt:pos_shift_dep:safe:{$tenantId}:{$idempotencyBase}",
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
 
             return [
@@ -495,7 +495,7 @@ class CashBankTransactionService
         string $netAmount,
         CarbonInterface|string $date,
         ?string $referenceNumber,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey = null
     ): array {
         if ($pgClearingAccount->account_type !== CashBankAccountTypeEnum::PAYMENT_GATEWAY_CLEARING) {
@@ -611,8 +611,8 @@ class CashBankTransactionService
                 'reference_number' => $settlementRef,
                 'idempotency_key' => "cbt:pg_settle:pg:{$tenantId}:{$idempotencyBase}",
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
 
             $bankTxn = CashBankTransaction::query()->create([
@@ -630,8 +630,8 @@ class CashBankTransactionService
                 'reference_number' => $settlementRef,
                 'idempotency_key' => "cbt:pg_settle:bank:{$tenantId}:{$idempotencyBase}",
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
 
             return [
@@ -652,7 +652,7 @@ class CashBankTransactionService
         CarbonInterface|string $date,
         string $description,
         ?string $referenceNumber,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey = null
     ): CashBankTransaction {
         $typeEnum = $type instanceof CashBankTransactionTypeEnum ? $type : CashBankTransactionTypeEnum::from((string) $type);
@@ -751,8 +751,8 @@ class CashBankTransactionService
                 'reference_number' => $referenceNumber,
                 'idempotency_key' => "cbt:bank_adj:{$tenantId}:{$idempotencyBase}",
                 'status' => CashBankTransactionStatusEnum::POSTED,
-                'created_by_user_id' => $actor->id,
-                'posted_by_user_id' => $actor->id,
+                'created_by_user_id' => $actor->getId(),
+                'posted_by_user_id' => $actor->getId(),
             ]);
         }));
     }
@@ -760,7 +760,7 @@ class CashBankTransactionService
     /**
      * Membatalkan transaksi kas/bank dan membalik jurnal GL serta saldo rekening terkait.
      */
-    public function voidTransaction(CashBankTransaction $transaction, User $actor, string $reason): CashBankTransaction
+    public function voidTransaction(CashBankTransaction $transaction, TenantActorInterface $actor, string $reason): CashBankTransaction
     {
         // Invariant FIN-M7-12: Reconciled transactions cannot be voided
         if ($transaction->is_reconciled) {
@@ -803,7 +803,7 @@ class CashBankTransactionService
             $account->save();
 
             $lockedTxn->status = CashBankTransactionStatusEnum::REVERSED;
-            $lockedTxn->reversed_by_user_id = $actor->id;
+            $lockedTxn->reversed_by_user_id = $actor->getId();
             $lockedTxn->reversed_at = now();
             $lockedTxn->reversal_reason = $reason;
             $lockedTxn->save();
@@ -839,7 +839,7 @@ class CashBankTransactionService
                     $counterpartAccount->save();
 
                     $counterpartTxn->status = CashBankTransactionStatusEnum::REVERSED;
-                    $counterpartTxn->reversed_by_user_id = $actor->id;
+                    $counterpartTxn->reversed_by_user_id = $actor->getId();
                     $counterpartTxn->reversed_at = now();
                     $counterpartTxn->reversal_reason = "Pembalik berpasangan transaksi #{$lockedTxn->transaction_number}: {$reason}";
                     $counterpartTxn->save();

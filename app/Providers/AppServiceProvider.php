@@ -101,6 +101,18 @@ class AppServiceProvider extends ServiceProvider
             \App\Platform\Audit\AuditLoggerInterface::class,
             \App\Modules\Organization\Services\AuditTrailService::class
         );
+        $this->app->bind(
+            \App\Modules\Organization\Contracts\OrganizationLookupInterface::class,
+            \App\Modules\Organization\Services\OrganizationLookupService::class
+        );
+        $this->app->bind(
+            \App\Modules\Customers\Contracts\CustomerLookupInterface::class,
+            \App\Modules\Customers\Services\CustomerLookupService::class
+        );
+        $this->app->bind(
+            \App\Modules\Catalog\Contracts\CatalogLookupInterface::class,
+            \App\Modules\Catalog\Services\CatalogLookupService::class
+        );
 
         // Navigation (ADR-NAV-001). The registry is a pure-data singleton; the
         // resolver is request-scoped so its per-user visibility memoisation never

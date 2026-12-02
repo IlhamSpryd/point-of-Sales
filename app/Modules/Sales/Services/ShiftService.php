@@ -60,6 +60,7 @@ class ShiftService
             $storeId = $this->tenantContext->getStoreId();
         }
 
+        // @tenant-bypass: auth_lookup
         $user = User::withoutGlobalScopes()->find($cashierUserId);
         if (! $user) {
             throw new DomainException('Cashier user not found.');
@@ -100,7 +101,7 @@ class ShiftService
 
         // Validasi Device jika diberikan (INV-01, INV-03, AC-1.2)
         if ($deviceId !== null) {
-            $device = Device::withoutGlobalScopes()->where('id', $deviceId)->first();
+            $device = $this->tenantContext->runAs((int) $tenantId, (int) $storeId, fn () => Device::where('id', $deviceId)->first());
             if (! $device || (int) $device->tenant_id !== (int) $tenantId || (int) $device->store_id !== (int) $storeId) {
                 throw new DomainException('Device is not registered to the current branch or tenant.');
             }
@@ -218,12 +219,12 @@ class ShiftService
                 throw new DomainException('Recipient cashier cannot be the same as the transferring cashier.');
             }
 
-            $fromUser = User::withoutGlobalScopes()->find($fromUserId);
+            $fromUser = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($fromUserId));
             if (! $fromUser || ! $this->cashierPinService->verifyPin($fromUser, $fromPin, $shift)) {
                 throw ValidationException::withMessages(['pin' => 'Invalid transferring cashier PIN.']);
             }
 
-            $toUser = User::withoutGlobalScopes()->find($toUserId);
+            $toUser = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($toUserId));
             if (! $toUser || (int) $toUser->tenant_id !== (int) $shift->tenant_id) {
                 throw new DomainException('Recipient cashier not found or belongs to a different tenant.');
             }
@@ -310,7 +311,7 @@ class ShiftService
                 throw new DomainException('Register shift status is not valid for handover acceptance.');
             }
 
-            $toUser = User::withoutGlobalScopes()->find($toUserId);
+            $toUser = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($toUserId));
             if (! $toUser || ! $this->cashierPinService->verifyPin($toUser, $toPin, $shift)) {
                 throw ValidationException::withMessages(['pin' => 'Invalid recipient cashier PIN.']);
             }
@@ -322,7 +323,7 @@ class ShiftService
                     throw new DomainException('Handover has a cash discrepancy requiring supervisor approval and PIN.');
                 }
 
-                $supervisor = User::withoutGlobalScopes()->find($supervisorUserId);
+                $supervisor = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($supervisorUserId));
                 if (! $supervisor || (int) $supervisor->tenant_id !== (int) $shift->tenant_id) {
                     throw new DomainException('Supervisor is not valid for this tenant.');
                 }
@@ -386,7 +387,7 @@ class ShiftService
                 throw new DomainException('Register shift not found.');
             }
 
-            $actor = User::withoutGlobalScopes()->find($actorUserId);
+            $actor = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($actorUserId));
             $isSupervisor = $actor && $this->canAuthorizeSupervisor($actor, (int) $shift->store_id);
             if ((int) $handover->from_user_id !== (int) $actorUserId && ! $isSupervisor) {
                 throw new DomainException('Only the transferring cashier or a supervisor can cancel the handover.');
@@ -469,7 +470,7 @@ class ShiftService
             }
 
             $activeCashierId = $shift->active_cashier_id ?? $shift->user_id;
-            $user = User::withoutGlobalScopes()->find($userId);
+            $user = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($userId));
             if (! $user) {
                 return null;
             }
@@ -486,12 +487,11 @@ class ShiftService
                     $isSupervisorApproved = true;
                     $approvedByUserId = (int) $user->id;
                 } else {
-                    $tenantSupervisors = User::withoutGlobalScopes()
-                        ->where('tenant_id', $shift->tenant_id)
+                    $tenantSupervisors = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::where('tenant_id', $shift->tenant_id)
                         ->whereHas('role', function ($q) {
                             $q->whereIn('name', ['Supervisor', 'Manager', 'Admin', 'Owner', 'Store Manager']);
                         })
-                        ->get();
+                        ->get());
 
                     foreach ($tenantSupervisors as $sup) {
                         if ($this->cashierPinService->verifyPin($sup, $approverPin, $shift)) {
@@ -667,16 +667,15 @@ class ShiftService
             // selalu selesai (commit/rollback) SEBELUM rekap kas dihitung,
             // sehingga expected_cash tidak pernah melewatkan transaksi yang
             // baru saja di-finalisasi oleh terminal lain saat shift ditutup.
-            Order::withoutGlobalScopes()
-                ->where('tenant_id', $shift->tenant_id)
+            $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => Order::where('tenant_id', $shift->tenant_id)
                 ->where('store_id', $shift->store_id)
                 ->where('shift_id', $shift->id)
                 ->whereIn('order_status', [OrderStatus::Pending->value])
                 ->orderBy('id')
                 ->lockForUpdate()
-                ->get();
+                ->get());
 
-            $actor = User::withoutGlobalScopes()->find($actorUserId);
+            $actor = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($actorUserId));
             if (! $actor) {
                 throw new DomainException('User not found.');
             }

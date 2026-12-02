@@ -108,13 +108,16 @@ class TableManagementService
             }
 
             // Ambil semua order aktif yang belum lunas di meja sumber
-            $activeOrders = Order::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('store_id', $storeId)
-                ->where('table_id', $sourceTable->id)
-                ->whereNotIn('order_status', ['paid', 'completed', 'void', 'cancelled'])
-                ->lockForUpdate()
-                ->get();
+            $activeOrders = $this->tenantContext->runAs(
+                $tenantId,
+                $storeId,
+                fn () => Order::where('tenant_id', $tenantId)
+                    ->where('store_id', $storeId)
+                    ->where('table_id', $sourceTable->id)
+                    ->whereNotIn('order_status', ['paid', 'completed', 'void', 'cancelled'])
+                    ->lockForUpdate()
+                    ->get()
+            );
 
             if ($activeOrders->isEmpty()) {
                 throw new DomainException("No active orders found on source table ({$sourceTable->table_name}).");
@@ -193,13 +196,16 @@ class TableManagementService
                     continue;
                 }
 
-                $orders = Order::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('store_id', $storeId)
-                    ->where('table_id', $secTable->id)
-                    ->whereNotIn('order_status', ['paid', 'completed', 'void', 'cancelled'])
-                    ->lockForUpdate()
-                    ->get();
+                $orders = $this->tenantContext->runAs(
+                    $tenantId,
+                    $storeId,
+                    fn () => Order::where('tenant_id', $tenantId)
+                        ->where('store_id', $storeId)
+                        ->where('table_id', $secTable->id)
+                        ->whereNotIn('order_status', ['paid', 'completed', 'void', 'cancelled'])
+                        ->lockForUpdate()
+                        ->get()
+                );
 
                 foreach ($orders as $order) {
                     $order->update([

@@ -6,9 +6,9 @@ namespace App\Modules\Manufacturing\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Inventory\Models\Ingredient;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -26,6 +26,7 @@ class KitchenWasteLog extends Model
 {
     use AssignsTenant, ScopedToTenant;
     use HasStoreRelation;
+    use HasUserRelation;
 
     protected $table = 'kitchen_waste_logs';
 
@@ -59,11 +60,8 @@ class KitchenWasteLog extends Model
         return $this->belongsTo(Ingredient::class, 'ingredient_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function loggedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'logged_by_user_id');
+        return $this->belongsToUser('logged_by_user_id');
     }
 }

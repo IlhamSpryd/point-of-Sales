@@ -207,61 +207,64 @@ class DeterministicAuthorizationEngine
         $assignments = collect();
 
         // 1. Check normalized user_store_roles table
-        $hasStoreRoles = UserStoreRole::withoutGlobalScopes()
-            ->where('tenant_id', $user->tenant_id)
-            ->where('user_id', $user->id)
-            ->exists();
-
-        if ($hasStoreRoles) {
-            $records = UserStoreRole::withoutGlobalScopes()
-                ->where('tenant_id', $user->tenant_id)
+        return app(TenantContext::class)->runAs((int) $user->tenant_id, $storeId, function () use ($user, $storeId, $assignments): ?Collection {
+            $hasStoreRoles = UserStoreRole::where('tenant_id', $user->tenant_id)
                 ->where('user_id', $user->id)
-                ->when($storeId !== null, fn ($q) => $q->where('store_id', $storeId))
-                ->with('role')
-                ->get();
+                ->exists();
 
-            foreach ($records as $record) {
-                if ($record->role) {
+            if ($hasStoreRoles) {
+                $records = UserStoreRole::where('tenant_id', $user->tenant_id)
+                    ->where('user_id', $user->id)
+                    ->when($storeId !== null, fn ($q) => $q->where('store_id', $storeId))
+                    ->with('role')
+                    ->get();
+
+                foreach ($records as $record) {
+                    if ($record->role) {
+                        $assignments->push([
+                            'role' => $record->role,
+                            'store_id' => (int) $record->store_id,
+                            'valid_from' => $record->valid_from ? Carbon::parse($record->valid_from)->toDateString() : null,
+                            'valid_to' => $record->valid_to ? Carbon::parse($record->valid_to)->toDateString() : null,
+                            'is_active' => (bool) $record->is_active,
+                        ]);
+                    }
+                }
+
+                return $assignments;
+            }
+
+            return null;
+        }) ?? (function () use ($user, $storeId, $assignments): Collection {
+
+            // 2. Include primary user role for backward compatibility ONLY IF user belongs to the store
+            if ($user->role) {
+                $isAssigned = false;
+                if ($storeId === null || $this->isOwnerOrAdmin($user)) {
+                    $isAssigned = true;
+                } elseif ((int) $user->store_id === (int) $storeId) {
+                    $isAssigned = true;
+                } else {
+                    $isAssigned = DB::table('user_stores')
+                        ->where('tenant_id', $user->tenant_id)
+                        ->where('user_id', $user->id)
+                        ->where('store_id', $storeId)
+                        ->exists();
+                }
+
+                if ($isAssigned) {
                     $assignments->push([
-                        'role' => $record->role,
-                        'store_id' => (int) $record->store_id,
-                        'valid_from' => $record->valid_from ? Carbon::parse($record->valid_from)->toDateString() : null,
-                        'valid_to' => $record->valid_to ? Carbon::parse($record->valid_to)->toDateString() : null,
-                        'is_active' => (bool) $record->is_active,
+                        'role' => $user->role,
+                        'store_id' => $storeId,
+                        'valid_from' => null,
+                        'valid_to' => null,
+                        'is_active' => true,
                     ]);
                 }
             }
 
             return $assignments;
-        }
-
-        // 2. Include primary user role for backward compatibility ONLY IF user belongs to the store
-        if ($user->role) {
-            $isAssigned = false;
-            if ($storeId === null || $this->isOwnerOrAdmin($user)) {
-                $isAssigned = true;
-            } elseif ((int) $user->store_id === (int) $storeId) {
-                $isAssigned = true;
-            } else {
-                $isAssigned = DB::table('user_stores')
-                    ->where('tenant_id', $user->tenant_id)
-                    ->where('user_id', $user->id)
-                    ->where('store_id', $storeId)
-                    ->exists();
-            }
-
-            if ($isAssigned) {
-                $assignments->push([
-                    'role' => $user->role,
-                    'store_id' => $storeId,
-                    'valid_from' => null,
-                    'valid_to' => null,
-                    'is_active' => true,
-                ]);
-            }
-        }
-
-        return $assignments;
+        })();
     }
 
     protected function isOwnerOrAdmin(User $user): bool

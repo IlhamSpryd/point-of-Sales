@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\Enums\TaxCalculationTypeEnum;
 use App\Modules\Finance\Enums\TaxTypeEnum;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\TaxAccountMapping;
 use App\Modules\Finance\Models\TaxCode;
 use App\Modules\Finance\Models\TaxRate;
-use App\Modules\Organization\Models\User;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -23,9 +24,9 @@ class TaxConfigurationService
      *
      * @param  array<string, mixed>  $data
      */
-    public function createTaxCode(array $data, ?User $actor = null): TaxCode
+    public function createTaxCode(array $data, ?TenantActorInterface $actor = null): TaxCode
     {
-        $tenantId = (int) ($data['tenant_id'] ?? ($actor ? $actor->tenant_id : 0));
+        $tenantId = (int) ($data['tenant_id'] ?? ($actor ? $actor->getTenantId() : 0));
         if ($tenantId <= 0) {
             throw new DomainException('Tenant ID wajib ditentukan.');
         }
@@ -45,8 +46,8 @@ class TaxConfigurationService
             $calcType = TaxCalculationTypeEnum::from((string) $calcType);
         }
 
-        return DB::transaction(function () use ($tenantId, $codeStr, $data, $taxType, $calcType, $actor) {
-            $taxCode = TaxCode::withoutTenantScope()->create([
+        return app(TenantContext::class)->runAs($tenantId, null, fn () => DB::transaction(function () use ($tenantId, $codeStr, $data, $taxType, $calcType, $actor) {
+            $taxCode = TaxCode::create([
                 'tenant_id' => $tenantId,
                 'code' => $codeStr,
                 'name' => (string) ($data['name'] ?? $codeStr),
@@ -77,7 +78,7 @@ class TaxConfigurationService
             }
 
             return $taxCode->load(['rates', 'accountMapping']);
-        });
+        }));
     }
 
     /**
@@ -89,7 +90,7 @@ class TaxConfigurationService
         string $ratePercent,
         CarbonInterface|string $effectiveFrom,
         CarbonInterface|string|null $effectiveTo = null,
-        ?User $actor = null
+        ?TenantActorInterface $actor = null
     ): TaxRate {
         $fromStr = $effectiveFrom instanceof CarbonInterface ? $effectiveFrom->toDateString() : Carbon::parse($effectiveFrom)->toDateString();
         $toStr = $effectiveTo ? ($effectiveTo instanceof CarbonInterface ? $effectiveTo->toDateString() : Carbon::parse($effectiveTo)->toDateString()) : null;
@@ -99,10 +100,9 @@ class TaxConfigurationService
             throw new DomainException('FIN-M7-03: Tarif persentase pajak tidak boleh bernilai negatif.');
         }
 
-        return DB::transaction(function () use ($code, $normRate, $fromStr, $toStr) {
+        return app(TenantContext::class)->runAs((int) $code->tenant_id, null, fn () => DB::transaction(function () use ($code, $normRate, $fromStr, $toStr) {
             // Tutup tarif sebelumnya yang tidak memiliki tanggal akhir jika tanggal efektif barunya lebih baru
-            $previousOpenRate = TaxRate::withoutTenantScope()
-                ->where('tenant_id', $code->tenant_id)
+            $previousOpenRate = TaxRate::where('tenant_id', $code->tenant_id)
                 ->where('tax_code_id', $code->id)
                 ->whereNull('effective_to')
                 ->where('effective_from', '<', $fromStr)
@@ -114,7 +114,7 @@ class TaxConfigurationService
                 $previousOpenRate->save();
             }
 
-            return TaxRate::withoutTenantScope()->create([
+            return TaxRate::create([
                 'tenant_id' => $code->tenant_id,
                 'tax_code_id' => $code->id,
                 'rate_percent' => $normRate,
@@ -122,7 +122,7 @@ class TaxConfigurationService
                 'effective_to' => $toStr,
                 'is_active' => true,
             ]);
-        });
+        }));
     }
 
     /**
@@ -133,30 +133,32 @@ class TaxConfigurationService
         int $salesTaxAccountId,
         ?int $purchaseTaxAccountId = null
     ): TaxAccountMapping {
-        $tenantId = $code->tenant_id;
+        $tenantId = (int) $code->tenant_id;
 
-        $salesAccount = ChartOfAccount::withoutTenantScope()->where('tenant_id', $tenantId)->findOrFail($salesTaxAccountId);
-        if (! $salesAccount->is_postable || ! $salesAccount->is_active) {
-            throw new DomainException("Akun GL Pajak Penjualan '{$salesAccount->account_code}' tidak aktif atau bukan akun postable.");
-        }
-
-        if ($purchaseTaxAccountId) {
-            $purchaseAccount = ChartOfAccount::withoutTenantScope()->where('tenant_id', $tenantId)->findOrFail($purchaseTaxAccountId);
-            if (! $purchaseAccount->is_postable || ! $purchaseAccount->is_active) {
-                throw new DomainException("Akun GL Pajak Pembelian '{$purchaseAccount->account_code}' tidak aktif atau bukan akun postable.");
+        return app(TenantContext::class)->runAs($tenantId, null, function () use ($tenantId, $code, $salesTaxAccountId, $purchaseTaxAccountId) {
+            $salesAccount = ChartOfAccount::where('tenant_id', $tenantId)->findOrFail($salesTaxAccountId);
+            if (! $salesAccount->is_postable || ! $salesAccount->is_active) {
+                throw new DomainException("Akun GL Pajak Penjualan '{$salesAccount->account_code}' tidak aktif atau bukan akun postable.");
             }
-        }
 
-        return TaxAccountMapping::withoutTenantScope()->updateOrCreate(
-            [
-                'tenant_id' => $tenantId,
-                'tax_code_id' => $code->id,
-            ],
-            [
-                'sales_tax_account_id' => $salesTaxAccountId,
-                'purchase_tax_account_id' => $purchaseTaxAccountId,
-            ]
-        );
+            if ($purchaseTaxAccountId) {
+                $purchaseAccount = ChartOfAccount::where('tenant_id', $tenantId)->findOrFail($purchaseTaxAccountId);
+                if (! $purchaseAccount->is_postable || ! $purchaseAccount->is_active) {
+                    throw new DomainException("Akun GL Pajak Pembelian '{$purchaseAccount->account_code}' tidak aktif atau bukan akun postable.");
+                }
+            }
+
+            return TaxAccountMapping::updateOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'tax_code_id' => $code->id,
+                ],
+                [
+                    'sales_tax_account_id' => $salesTaxAccountId,
+                    'purchase_tax_account_id' => $purchaseTaxAccountId,
+                ]
+            );
+        });
     }
 
     /**
@@ -166,8 +168,7 @@ class TaxConfigurationService
     {
         $dateStr = $date instanceof CarbonInterface ? $date->toDateString() : Carbon::parse($date)->toDateString();
 
-        return TaxRate::withoutTenantScope()
-            ->where('tenant_id', $code->tenant_id)
+        return app(TenantContext::class)->runAs((int) $code->tenant_id, null, fn () => TaxRate::where('tenant_id', $code->tenant_id)
             ->where('tax_code_id', $code->id)
             ->where('is_active', true)
             ->where('effective_from', '<=', $dateStr)
@@ -176,7 +177,7 @@ class TaxConfigurationService
                     ->orWhere('effective_to', '>=', $dateStr);
             })
             ->orderByDesc('effective_from')
-            ->first();
+            ->first());
     }
 
     /**
@@ -249,40 +250,42 @@ class TaxConfigurationService
             ->where('tenant_id', $tenantId)
             ->get();
 
-        $count = 0;
-        foreach ($taxClasses as $tc) {
-            $codeStr = strtoupper(trim((string) ($tc->code ?? 'TAX-'.$tc->id)));
-            $ratePercent = bcadd(bc_num($tc->rate ?? $tc->percentage ?? '11.0000'), '0', 4);
+        return app(TenantContext::class)->runAs($tenantId, null, function () use ($taxClasses, $tenantId) {
+            $count = 0;
+            foreach ($taxClasses as $tc) {
+                $codeStr = strtoupper(trim((string) ($tc->code ?? 'TAX-'.$tc->id)));
+                $ratePercent = bcadd(bc_num($tc->rate ?? $tc->percentage ?? '11.0000'), '0', 4);
 
-            $taxCode = TaxCode::withoutTenantScope()->firstOrCreate(
-                [
-                    'tenant_id' => $tenantId,
-                    'code' => $codeStr,
-                ],
-                [
-                    'name' => (string) ($tc->name ?? $codeStr),
-                    'tax_type' => TaxTypeEnum::VAT_PPN,
-                    'calculation_type' => TaxCalculationTypeEnum::EXCLUSIVE,
-                    'is_active' => true,
-                ]
-            );
+                $taxCode = TaxCode::firstOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'code' => $codeStr,
+                    ],
+                    [
+                        'name' => (string) ($tc->name ?? $codeStr),
+                        'tax_type' => TaxTypeEnum::VAT_PPN,
+                        'calculation_type' => TaxCalculationTypeEnum::EXCLUSIVE,
+                        'is_active' => true,
+                    ]
+                );
 
-            TaxRate::withoutTenantScope()->firstOrCreate(
-                [
-                    'tenant_id' => $tenantId,
-                    'tax_code_id' => $taxCode->id,
-                    'effective_from' => '2026-01-01',
-                ],
-                [
-                    'rate_percent' => $ratePercent,
-                    'is_active' => true,
-                ]
-            );
+                TaxRate::firstOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'tax_code_id' => $taxCode->id,
+                        'effective_from' => '2026-01-01',
+                    ],
+                    [
+                        'rate_percent' => $ratePercent,
+                        'is_active' => true,
+                    ]
+                );
 
-            $count++;
-        }
+                $count++;
+            }
 
-        return $count;
+            return $count;
+        });
     }
 
     /**

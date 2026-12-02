@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Support\EmailNormalizer;
 use App\Modules\Customers\Contracts\CustomerSegmentReaderInterface;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Customers\Models\CustomerAddress;
 use App\Modules\Customers\Models\CustomerContact;
 use App\Modules\Customers\Models\CustomerMergeLog;
-use App\Modules\Organization\Models\User;
 use App\Platform\Audit\AuditLoggerInterface;
 use App\Platform\Documents\DocumentSequenceService;
 use DomainException;
@@ -61,9 +61,9 @@ class CustomerService implements CustomerSegmentReaderInterface
      *
      * @param  array<string, mixed>  $data
      */
-    public function createCustomer(array $data, ?User $actor = null): Customer
+    public function createCustomer(array $data, ?TenantActorInterface $actor = null): Customer
     {
-        $tenantId = (int) ($actor && $actor->tenant_id ? $actor->tenant_id : $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor && $actor->getTenantId() ? $actor->getTenantId() : $this->tenantContext->requireTenantId());
 
         return $this->tenantContext->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($data, $actor, $tenantId) {
             $code = ! empty($data['customer_code'])
@@ -175,7 +175,7 @@ class CustomerService implements CustomerSegmentReaderInterface
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'customer.create',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 storeId: $customer->default_store_id,
                 subjectType: Customer::class,
                 subjectId: $customer->id,
@@ -192,7 +192,7 @@ class CustomerService implements CustomerSegmentReaderInterface
      *
      * @param  array<string, mixed>  $data
      */
-    public function updateCustomer(Customer $customer, array $data, ?User $actor = null): Customer
+    public function updateCustomer(Customer $customer, array $data, ?TenantActorInterface $actor = null): Customer
     {
         $tenantId = (int) $customer->tenant_id;
 
@@ -315,7 +315,7 @@ class CustomerService implements CustomerSegmentReaderInterface
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'customer.update',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 storeId: $customer->default_store_id,
                 subjectType: Customer::class,
                 subjectId: $customer->id,
@@ -331,7 +331,7 @@ class CustomerService implements CustomerSegmentReaderInterface
     /**
      * Menghapus (soft delete) pelanggan.
      */
-    public function deleteCustomer(Customer $customer, ?User $actor = null, string $reason = ''): bool
+    public function deleteCustomer(Customer $customer, ?TenantActorInterface $actor = null, string $reason = ''): bool
     {
         $tenantId = (int) $customer->tenant_id;
 
@@ -344,7 +344,7 @@ class CustomerService implements CustomerSegmentReaderInterface
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'customer.delete',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 storeId: $customer->default_store_id,
                 subjectType: Customer::class,
                 subjectId: $customer->id,
@@ -360,7 +360,7 @@ class CustomerService implements CustomerSegmentReaderInterface
     /**
      * Menggabungkan dua pelanggan duplikat secara atomik dengan row locking kanonis (ORDER BY id ASC).
      */
-    public function mergeCustomers(Customer $source, Customer $target, User $actor, string $reason): CustomerMergeLog
+    public function mergeCustomers(Customer $source, Customer $target, TenantActorInterface $actor, string $reason): CustomerMergeLog
     {
         if ((int) $source->tenant_id !== (int) $target->tenant_id) {
             throw new DomainException('Cannot merge customers from different tenants.');
@@ -470,7 +470,7 @@ class CustomerService implements CustomerSegmentReaderInterface
                 'tenant_id' => $tenantId,
                 'source_customer_id' => $lockedSource->id,
                 'target_customer_id' => $lockedTarget->id,
-                'merged_by_user_id' => $actor->id,
+                'merged_by_user_id' => $actor->getId(),
                 'reason' => $reason,
                 'reassigned_records_json' => $reassigned,
             ]);
@@ -479,7 +479,7 @@ class CustomerService implements CustomerSegmentReaderInterface
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'customer.merge',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $lockedTarget->default_store_id,
                 subjectType: Customer::class,
                 subjectId: $lockedTarget->id,

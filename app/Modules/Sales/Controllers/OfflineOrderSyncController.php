@@ -79,10 +79,13 @@ class OfflineOrderSyncController extends Controller
         // Validate explicit store_id if provided in payload
         if ($request->has('store_id')) {
             $inputStoreId = (int) $request->input('store_id');
-            $storeBelongsToTenant = \App\Modules\Organization\Models\Store::withoutGlobalScopes()
-                ->where('id', $inputStoreId)
-                ->where('tenant_id', $tenantId)
-                ->exists();
+            $storeBelongsToTenant = app(TenantContext::class)->runAs(
+                $tenantId,
+                app(TenantContext::class)->getStoreId(),
+                fn (): bool => \App\Modules\Organization\Models\Store::where('id', $inputStoreId)
+                    ->where('tenant_id', $tenantId)
+                    ->exists()
+            );
 
             if (! $storeBelongsToTenant) {
                 return response()->json([
@@ -102,10 +105,13 @@ class OfflineOrderSyncController extends Controller
         }
 
         // Validate that resolved store belongs to authoritative tenant
-        $storeValid = \App\Modules\Organization\Models\Store::withoutGlobalScopes()
-            ->where('id', $storeId)
-            ->where('tenant_id', $tenantId)
-            ->exists();
+        $storeValid = app(TenantContext::class)->runAs(
+            $tenantId,
+            app(TenantContext::class)->getStoreId(),
+            fn (): bool => \App\Modules\Organization\Models\Store::where('id', $storeId)
+                ->where('tenant_id', $tenantId)
+                ->exists()
+        );
 
         if (! $storeValid) {
             return response()->json([

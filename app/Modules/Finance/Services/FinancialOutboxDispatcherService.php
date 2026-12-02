@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Finance\Jobs\ProcessFinancialOutboxJob;
 use App\Modules\Finance\Models\FinancialEventOutbox;
 use App\Modules\Inventory\Models\IngredientStockMovement;
@@ -78,121 +79,124 @@ class FinancialOutboxDispatcherService
      */
     public function dispatchPosOrderPaid(PosOrderReaderInterface $order): FinancialEventOutbox
     {
-        // 1. Ekstraksi COGS Retail (stock_movements sale_deduction)
-        $retailMovements = StockMovement::withoutGlobalScopes()
-            ->where('tenant_id', $order->getTenantId())
-            ->where('order_id', $order->getId())
-            ->where('type', 'sale_deduction')
-            ->get();
+        return app(TenantContext::class)->runAs($order->getTenantId(), $order->getStoreId(), function () use ($order): FinancialEventOutbox {
+            // 1. Ekstraksi COGS Retail (stock_movements sale_deduction)
+            $retailMovements = StockMovement::allStores()
+                ->where('tenant_id', $order->getTenantId())
+                ->where('order_id', $order->getId())
+                ->where('type', 'sale_deduction')
+                ->get();
 
-        $cogsRetail = '0.00';
-        foreach ($retailMovements as $mov) {
-            $qty = abs((float) $mov->quantity);
-            // Ambil standard_cost atau moving average cost dari product
-            $cost = (string) ($mov->product?->standard_cost ?? $mov->product?->cost_price ?? $mov->unit_cost ?? '0.00');
-            $lineCost = bcmul(bc_num($qty), bc_num($cost), 2);
-            $cogsRetail = bcadd($cogsRetail, $lineCost, 2);
-        }
+            $cogsRetail = '0.00';
+            foreach ($retailMovements as $mov) {
+                $qty = abs((float) $mov->quantity);
+                // Ambil standard_cost atau moving average cost dari product
+                $cost = (string) ($mov->product?->standard_cost ?? $mov->product?->cost_price ?? $mov->unit_cost ?? '0.00');
+                $lineCost = bcmul(bc_num($qty), bc_num($cost), 2);
+                $cogsRetail = bcadd($cogsRetail, $lineCost, 2);
+            }
 
-        // 2. Ekstraksi COGS F&B (ingredient_stock_movements)
-        $fnbMovements = IngredientStockMovement::withoutGlobalScopes()
-            ->where('order_id', $order->getId())
-            ->get();
+            // 2. Ekstraksi COGS F&B (ingredient_stock_movements)
+            $fnbMovements = IngredientStockMovement::allStores()
+                ->where('tenant_id', $order->getTenantId())
+                ->where('order_id', $order->getId())
+                ->get();
 
-        $cogsFood = '0.00';
-        foreach ($fnbMovements as $fnb) {
-            $qty = abs((float) $fnb->quantity);
-            $cost = (string) ($fnb->unit_cost ?? '0.00');
-            $lineCost = bcmul((string) $qty, $cost, 2);
-            $cogsFood = bcadd($cogsFood, $lineCost, 2);
-        }
+            $cogsFood = '0.00';
+            foreach ($fnbMovements as $fnb) {
+                $qty = abs((float) $fnb->quantity);
+                $cost = (string) ($fnb->unit_cost ?? '0.00');
+                $lineCost = bcmul((string) $qty, $cost, 2);
+                $cogsFood = bcadd($cogsFood, $lineCost, 2);
+            }
 
-        $totalCogs = bcadd($cogsRetail, $cogsFood, 2);
+            $totalCogs = bcadd($cogsRetail, $cogsFood, 2);
 
-        // 3. Ekstraksi Pembayaran
-        $payments = DB::table('payments')
-            ->where('order_id', $order->getId())
-            ->get();
+            // 3. Ekstraksi Pembayaran
+            $payments = DB::table('payments')
+                ->where('order_id', $order->getId())
+                ->get();
 
-        $paymentDetails = [];
-        $cashAmount = '0.00';
-        $pgClearingAmount = '0.00';
-        $storeCreditAmount = '0.00';
-        $loyaltyRedemptionAmount = '0.00';
+            $paymentDetails = [];
+            $cashAmount = '0.00';
+            $pgClearingAmount = '0.00';
+            $storeCreditAmount = '0.00';
+            $loyaltyRedemptionAmount = '0.00';
 
-        foreach ($payments as $p) {
-            $amt = bcadd((string) $p->amount, '0', 2);
-            $rawPm = $p->payment_method ?? null;
-            $method = (string) $rawPm;
-            $paymentDetails[] = [
-                'payment_id' => $p->id,
-                'method' => $method,
-                'amount' => $amt,
-                'reference' => $p->reference_number ?? null,
+            foreach ($payments as $p) {
+                $amt = bcadd((string) $p->amount, '0', 2);
+                $rawPm = $p->payment_method ?? null;
+                $method = (string) $rawPm;
+                $paymentDetails[] = [
+                    'payment_id' => $p->id,
+                    'method' => $method,
+                    'amount' => $amt,
+                    'reference' => $p->reference_number ?? null,
+                ];
+
+                if ($method === 'cash') {
+                    $cashAmount = bcadd($cashAmount, $amt, 2);
+                } elseif ($method === 'store_credit') {
+                    $storeCreditAmount = bcadd($storeCreditAmount, $amt, 2);
+                } elseif (in_array($method, ['gift_card', 'loyalty_point', 'loyalty_points', 'loyalty'], true)) {
+                    $loyaltyRedemptionAmount = bcadd($loyaltyRedemptionAmount, $amt, 2);
+                } else {
+                    $pgClearingAmount = bcadd($pgClearingAmount, $amt, 2);
+                }
+            }
+
+            $toBc = fn ($val) => (is_numeric($val) ? bcadd((string) $val, '0', 2) : '0.00');
+
+            $subtotal = $toBc($order->getSubtotal());
+            $tax = $toBc($order->getTaxAmount());
+            $total = $toBc($order->getTotalAmount());
+            $discount = $toBc($order->getDiscountAmount());
+            $serviceCharge = $toBc($order->getServiceChargeAmount());
+            $roundingRaw = $order->getRoundingAdjustment();
+            $roundingVal = is_numeric($roundingRaw) ? (float) $roundingRaw : 0.0;
+
+            $roundingGainAmount = '0.00';
+            $roundingLossAmount = '0.00';
+            if ($roundingVal > 0) {
+                $roundingGainAmount = bcadd((string) $roundingVal, '0', 2);
+            } elseif ($roundingVal < 0) {
+                $roundingLossAmount = bcadd((string) abs($roundingVal), '0', 2);
+            }
+
+            $payload = [
+                'order_id' => $order->getId(),
+                'order_number' => $order->getOrderNumber(),
+                'accounting_date' => Carbon::parse($order->getCreatedAt() ?? now())->toDateString(),
+                'subtotal' => $subtotal,
+                'tax_amount' => $tax,
+                'service_charge_amount' => $serviceCharge,
+                'discount_amount' => $discount,
+                'total_amount' => $total,
+                'cash_amount' => $cashAmount,
+                'pg_clearing_amount' => $pgClearingAmount,
+                'store_credit_amount' => $storeCreditAmount,
+                'loyalty_redemption_amount' => $loyaltyRedemptionAmount,
+                'rounding_gain_amount' => $roundingGainAmount,
+                'rounding_loss_amount' => $roundingLossAmount,
+                'cogs_retail' => $cogsRetail,
+                'cogs_food' => $cogsFood,
+                'total_cogs' => $totalCogs,
+                'payments' => $paymentDetails,
             ];
 
-            if ($method === 'cash') {
-                $cashAmount = bcadd($cashAmount, $amt, 2);
-            } elseif ($method === 'store_credit') {
-                $storeCreditAmount = bcadd($storeCreditAmount, $amt, 2);
-            } elseif (in_array($method, ['gift_card', 'loyalty_point', 'loyalty_points', 'loyalty'], true)) {
-                $loyaltyRedemptionAmount = bcadd($loyaltyRedemptionAmount, $amt, 2);
-            } else {
-                $pgClearingAmount = bcadd($pgClearingAmount, $amt, 2);
-            }
-        }
-
-        $toBc = fn ($val) => (is_numeric($val) ? bcadd((string) $val, '0', 2) : '0.00');
-
-        $subtotal = $toBc($order->getSubtotal());
-        $tax = $toBc($order->getTaxAmount());
-        $total = $toBc($order->getTotalAmount());
-        $discount = $toBc($order->getDiscountAmount());
-        $serviceCharge = $toBc($order->getServiceChargeAmount());
-        $roundingRaw = $order->getRoundingAdjustment();
-        $roundingVal = is_numeric($roundingRaw) ? (float) $roundingRaw : 0.0;
-
-        $roundingGainAmount = '0.00';
-        $roundingLossAmount = '0.00';
-        if ($roundingVal > 0) {
-            $roundingGainAmount = bcadd((string) $roundingVal, '0', 2);
-        } elseif ($roundingVal < 0) {
-            $roundingLossAmount = bcadd((string) abs($roundingVal), '0', 2);
-        }
-
-        $payload = [
-            'order_id' => $order->getId(),
-            'order_number' => $order->getOrderNumber(),
-            'accounting_date' => Carbon::parse($order->getCreatedAt() ?? now())->toDateString(),
-            'subtotal' => $subtotal,
-            'tax_amount' => $tax,
-            'service_charge_amount' => $serviceCharge,
-            'discount_amount' => $discount,
-            'total_amount' => $total,
-            'cash_amount' => $cashAmount,
-            'pg_clearing_amount' => $pgClearingAmount,
-            'store_credit_amount' => $storeCreditAmount,
-            'loyalty_redemption_amount' => $loyaltyRedemptionAmount,
-            'rounding_gain_amount' => $roundingGainAmount,
-            'rounding_loss_amount' => $roundingLossAmount,
-            'cogs_retail' => $cogsRetail,
-            'cogs_food' => $cogsFood,
-            'total_cogs' => $totalCogs,
-            'payments' => $paymentDetails,
-        ];
-
-        return $this->recordOutboxEvent(
-            tenantId: $order->getTenantId(),
-            storeId: $order->getStoreId(),
-            eventType: 'pos.order.paid',
-            sourceModule: 'POS',
-            sourceType: 'ORDER',
-            sourceId: $order->getId(),
-            sourceNumber: $order->getOrderNumber(),
-            idempotencyKey: "pos:order:paid:{$order->getId()}",
-            payload: $payload,
-            occurredAt: $order->getCreatedAt() ? Carbon::parse($order->getCreatedAt()) : now()
-        );
+            return $this->recordOutboxEvent(
+                tenantId: $order->getTenantId(),
+                storeId: $order->getStoreId(),
+                eventType: 'pos.order.paid',
+                sourceModule: 'POS',
+                sourceType: 'ORDER',
+                sourceId: $order->getId(),
+                sourceNumber: $order->getOrderNumber(),
+                idempotencyKey: "pos:order:paid:{$order->getId()}",
+                payload: $payload,
+                occurredAt: $order->getCreatedAt() ? Carbon::parse($order->getCreatedAt()) : now()
+            );
+        });
     }
 
     /**
@@ -283,11 +287,19 @@ class FinancialOutboxDispatcherService
         $orderNumber = $order->getOrderNumber();
 
         // 1. Ekstraksi COGS Retail & F&B
-        $retailMovements = StockMovement::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('order_id', $orderId)
-            ->where('type', 'sale_deduction')
-            ->get();
+        [$retailMovements, $fnbMovements] = app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $orderId): array {
+            return [
+                StockMovement::allStores()
+                    ->where('tenant_id', $tenantId)
+                    ->where('order_id', $orderId)
+                    ->where('type', 'sale_deduction')
+                    ->get(),
+                IngredientStockMovement::allStores()
+                    ->where('tenant_id', $tenantId)
+                    ->where('order_id', $orderId)
+                    ->get(),
+            ];
+        });
 
         $cogsRetail = '0.00';
         foreach ($retailMovements as $mov) {
@@ -296,10 +308,6 @@ class FinancialOutboxDispatcherService
             $lineCost = bcmul(bc_num($qty), bc_num($cost), 2);
             $cogsRetail = bcadd($cogsRetail, $lineCost, 2);
         }
-
-        $fnbMovements = IngredientStockMovement::withoutGlobalScopes()
-            ->where('order_id', $orderId)
-            ->get();
 
         $cogsFood = '0.00';
         foreach ($fnbMovements as $fnb) {

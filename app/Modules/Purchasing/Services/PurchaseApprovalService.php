@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Purchasing\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\ApprovalStatusEnum;
 use App\Enums\PurchaseOrderStatusEnum;
 use App\Enums\PurchaseRequestStatusEnum;
@@ -31,9 +32,9 @@ class PurchaseApprovalService
      *
      * @param  array<string, mixed>  $data
      */
-    public function createOrUpdateRule(array $data, ?User $actor = null): PurchaseApprovalRule
+    public function createOrUpdateRule(array $data, ?TenantActorInterface $actor = null): PurchaseApprovalRule
     {
-        $tenantId = (int) ($actor ? $actor->tenant_id : $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor ? $actor->getTenantId() : $this->tenantContext->requireTenantId());
 
         $minAmount = (string) ($data['min_amount'] ?? '0.00');
         if (bccomp(bc_num($minAmount), '0', 2) < 0) {
@@ -83,7 +84,7 @@ class PurchaseApprovalService
     /**
      * Memulai alur persetujuan bertingkat untuk dokumen tertentu.
      */
-    public function initiateApproval(Model $approvable, User $submitter): ?PurchaseApprovalRequest
+    public function initiateApproval(Model $approvable, TenantActorInterface $submitter): ?PurchaseApprovalRequest
     {
         $tenantId = (int) $approvable->getAttribute('tenant_id');
         $storeId = $approvable->getAttribute('store_id');
@@ -125,7 +126,7 @@ class PurchaseApprovalService
             'rule_id' => $firstRule->id,
             'step_order' => $firstRule->step_order,
             'status' => ApprovalStatusEnum::Pending,
-            'submitted_by_user_id' => $submitter->id,
+            'submitted_by_user_id' => $submitter->getId(),
         ]);
 
         // Catat log pengajuan awal (Append-Only)
@@ -135,8 +136,8 @@ class PurchaseApprovalService
             'approvable_type' => $approvable->getMorphClass(),
             'approvable_id' => $approvable->getKey(),
             'action' => 'submitted',
-            'actor_id' => $submitter->id,
-            'actor_role_id' => $submitter->role_id,
+            'actor_id' => $submitter->getId(),
+            'actor_role_id' => $submitter->getRoleId(),
             'step_order' => $firstRule->step_order,
             'reason' => 'Document submitted to approval step '.$firstRule->step_order,
             'payload_snapshot' => [

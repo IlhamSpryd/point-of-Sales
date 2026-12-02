@@ -5,16 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\OrderStatus;
 use App\Enums\StockMovementType;
+use App\Modules\Catalog\Contracts\CatalogLookupInterface;
 use App\Modules\Catalog\DataTransferObjects\PriceResolutionContextDto;
-use App\Modules\Catalog\Models\Product;
-use App\Modules\Customers\Models\Customer;
-use App\Modules\Customers\Models\CustomerAddress;
+use App\Modules\Customers\Contracts\CustomerLookupInterface;
 use App\Modules\Customers\Services\CustomerCreditService;
 use App\Modules\Inventory\Services\InventoryLedgerService;
-use App\Modules\Organization\Models\Store;
-use App\Modules\Organization\Models\User;
+use App\Modules\Organization\Contracts\OrganizationLookupInterface;
 use App\Modules\Pricing\Services\CatalogPriceResolverService;
 use App\Modules\Sales\Enums\SalesOrderFulfillmentStatusEnum;
 use App\Modules\Sales\Enums\SalesOrderInvoicingStatusEnum;
@@ -40,7 +39,10 @@ class SalesOrderService
         protected AuditLoggerInterface $auditTrailService,
         protected TenantContext $tenantContext,
         protected InventoryLedgerService $inventoryLedgerService,
-        protected CustomerCreditService $customerCreditService
+        protected CustomerCreditService $customerCreditService,
+        protected CustomerLookupInterface $customerLookup,
+        protected OrganizationLookupInterface $orgLookup,
+        protected CatalogLookupInterface $catalogLookup
     ) {}
 
     /**
@@ -48,9 +50,9 @@ class SalesOrderService
      *
      * @param  array<string, mixed>  $payload
      */
-    public function createOrder(array $payload, User $actor, ?string $idempotencyKey = null): SalesOrder
+    public function createOrder(array $payload, TenantActorInterface $actor, ?string $idempotencyKey = null): SalesOrder
     {
-        $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
 
         return $this->tenantContext->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($payload, $actor, $tenantId, $idempotencyKey) {
             if ($idempotencyKey !== null && $idempotencyKey !== '') {
@@ -70,10 +72,7 @@ class SalesOrderService
                 ]);
             }
 
-            $customer = Customer::query()
-                ->where('tenant_id', $tenantId)
-                ->where('id', $customerId)
-                ->first();
+            $customer = $this->customerLookup->findCustomerSummary($tenantId, $customerId);
 
             if ($customer === null) {
                 throw ValidationException::withMessages([
@@ -83,14 +82,11 @@ class SalesOrderService
 
             $storeId = (int) ($payload['store_id'] ?? 0);
             if ($storeId <= 0) {
-                $storeId = (int) ($customer->default_store_id ?: $this->tenantContext->getStoreId());
+                $storeId = (int) ($customer['default_store_id'] ?: $this->tenantContext->getStoreId());
             }
 
             if ($storeId <= 0) {
-                $firstStore = Store::query()
-                    ->where('tenant_id', $tenantId)
-                    ->first();
-                $storeId = $firstStore ? (int) $firstStore->id : 1;
+                $storeId = $this->orgLookup->getDefaultStoreIdForTenant($tenantId) ?: 1;
             }
 
             $items = $payload['items'] ?? $payload['lines'] ?? [];
@@ -115,20 +111,20 @@ class SalesOrderService
             $billingAddressId = ! empty($payload['billing_address_id']) ? (int) $payload['billing_address_id'] : null;
             $shippingAddressId = ! empty($payload['shipping_address_id']) ? (int) $payload['shipping_address_id'] : null;
 
-            $billingAddress = $billingAddressId ? CustomerAddress::query()->find($billingAddressId) : null;
-            $shippingAddress = $shippingAddressId ? CustomerAddress::query()->find($shippingAddressId) : null;
+            $billingAddress = $billingAddressId ? $this->customerLookup->findAddressSnapshot($billingAddressId, $tenantId) : null;
+            $shippingAddress = $shippingAddressId ? $this->customerLookup->findAddressSnapshot($shippingAddressId, $tenantId) : null;
 
             $customerSnapshot = [
-                'customer_id' => $customer->id,
-                'customer_code' => $customer->customer_code,
-                'customer_name' => $customer->name,
-                'customer_type' => $customer->customer_type,
-                'company_name' => $customer->company_name,
-                'tax_id' => $customer->tax_id,
-                'phone' => $customer->phone,
-                'email' => $customer->email,
-                'billing_address' => $billingAddress?->toArray(),
-                'shipping_address' => $shippingAddress?->toArray(),
+                'customer_id' => $customer['id'],
+                'customer_code' => $customer['customer_code'],
+                'customer_name' => $customer['name'],
+                'customer_type' => $customer['customer_type'],
+                'company_name' => $customer['company_name'],
+                'tax_id' => $customer['tax_id'],
+                'phone' => $customer['phone'],
+                'email' => $customer['email'],
+                'billing_address' => $billingAddress,
+                'shipping_address' => $shippingAddress,
             ];
 
             $orderSource = (string) ($payload['order_source'] ?? 'DIRECT_B2B');
@@ -144,7 +140,7 @@ class SalesOrderService
             $salesOrder->tenant_id = $tenantId;
             $salesOrder->store_id = $storeId;
             $salesOrder->so_number = $soNumber;
-            $salesOrder->customer_id = $customer->id;
+            $salesOrder->customer_id = $customer['id'];
             $salesOrder->quotation_id = isset($payload['quotation_id']) ? (int) $payload['quotation_id'] : null;
             $salesOrder->customer_po_number = ! empty($payload['customer_po_number']) ? trim((string) $payload['customer_po_number']) : null;
             $salesOrder->billing_address_id = $billingAddressId;
@@ -166,7 +162,7 @@ class SalesOrderService
             $salesOrder->reserved_credit_amount = '0.00';
             $salesOrder->customer_snapshot_json = $customerSnapshot;
             $salesOrder->idempotency_key = $idempotencyKey;
-            $salesOrder->created_by_user_id = $actor->id;
+            $salesOrder->created_by_user_id = $actor->getId();
             $salesOrder->notes = $payload['notes'] ?? null;
             $salesOrder->save();
 
@@ -178,10 +174,7 @@ class SalesOrderService
             $lineNumber = 1;
             foreach ($items as $itemData) {
                 $productId = (int) ($itemData['product_id'] ?? 0);
-                $product = Product::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('id', $productId)
-                    ->first();
+                $product = $this->catalogLookup->findProductSummary($productId, $tenantId);
 
                 if ($product === null) {
                     throw ValidationException::withMessages([
@@ -197,7 +190,7 @@ class SalesOrderService
                 $moq = isset($itemData['moq']) ? (string) $itemData['moq'] : (isset($itemData['min_order_qty']) ? (string) $itemData['min_order_qty'] : null);
                 if ($moq !== null && bccomp(bc_num($qty), bc_num($moq), 4) < 0) {
                     throw ValidationException::withMessages([
-                        'items' => ["Product quantity for '{$product->product_name}' ({$qty}) does not meet the Minimum Order Quantity (MOQ: {$moq})."],
+                        'items' => ["Product quantity for '{$product['product_name']}' ({$qty}) does not meet the Minimum Order Quantity (MOQ: {$moq})."],
                     ]);
                 }
 
@@ -221,8 +214,8 @@ class SalesOrderService
                         variantId: $variantId,
                         uomId: $uomId,
                         quantity: (float) $qty,
-                        customerId: $customer->id,
-                        customerGroupId: $customer->customer_group_id ? (int) $customer->customer_group_id : null,
+                        customerId: $customer['id'],
+                        customerGroupId: $customer['customer_group_id'],
                         transactionDate: Carbon::parse($orderDate)
                     );
 
@@ -256,7 +249,7 @@ class SalesOrderService
                 $line->product_id = $productId;
                 $line->variant_id = $variantId;
                 $line->uom_id = $uomId;
-                $line->description = $itemData['description'] ?? $product->product_name ?? $product->name ?? 'Item';
+                $line->description = $itemData['description'] ?? ($product['product_name'] !== '' ? $product['product_name'] : ($product['name'] ?? 'Item'));
                 $line->ordered_qty = $qty;
                 $line->reserved_qty = '0.0000';
                 $line->fulfilled_qty = '0.0000';
@@ -290,11 +283,11 @@ class SalesOrderService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'sales_order.create',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $storeId,
                 subjectType: SalesOrder::class,
                 subjectId: $salesOrder->id,
-                description: "Created new Sales Order: {$salesOrder->so_number} for {$customer->name}",
+                description: "Created new Sales Order: {$salesOrder->so_number} for {$customer['name']}",
                 newValues: $salesOrder->toArray()
             );
 
@@ -305,7 +298,7 @@ class SalesOrderService
     /**
      * Membuat Sales Order turunan dari Quotation yang berstatus ACCEPTED.
      */
-    public function createOrderFromQuotation(Quotation $quotation, User $actor, ?string $idempotencyKey = null): SalesOrder
+    public function createOrderFromQuotation(Quotation $quotation, TenantActorInterface $actor, ?string $idempotencyKey = null): SalesOrder
     {
         $tenantId = (int) $quotation->tenant_id;
 
@@ -345,7 +338,7 @@ class SalesOrderService
             $salesOrder->reserved_credit_amount = '0.00';
             $salesOrder->customer_snapshot_json = $quotation->customer_snapshot_json;
             $salesOrder->idempotency_key = $key;
-            $salesOrder->created_by_user_id = $actor->id;
+            $salesOrder->created_by_user_id = $actor->getId();
             $salesOrder->notes = $quotation->notes;
             $salesOrder->save();
 
@@ -379,7 +372,7 @@ class SalesOrderService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'sales_order.convert_from_quotation',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $salesOrder->store_id,
                 subjectType: SalesOrder::class,
                 subjectId: $salesOrder->id,
@@ -397,7 +390,7 @@ class SalesOrderService
      */
     public function confirmOrder(
         SalesOrder $salesOrder,
-        User $actor,
+        TenantActorInterface $actor,
         bool $allowOverride = false,
         ?string $overrideReason = null
     ): SalesOrder {
@@ -425,19 +418,19 @@ class SalesOrderService
             }
 
             $locked->status = SalesOrderStatusEnum::CONFIRMED;
-            $locked->confirmed_by_user_id = $actor->id;
+            $locked->confirmed_by_user_id = $actor->getId();
             $locked->confirmed_at = Carbon::now();
             $locked->save();
 
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'sales_order.confirm',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $locked->store_id,
                 subjectType: SalesOrder::class,
                 subjectId: $locked->id,
                 description: "Sales Order {$locked->so_number} confirmed and item stock reserved.",
-                newValues: ['status' => $locked->status->value, 'confirmed_by' => $actor->id]
+                newValues: ['status' => $locked->status->value, 'confirmed_by' => $actor->getId()]
             );
 
             return $locked->fresh(['lines', 'customer']) ?? $locked;
@@ -454,7 +447,7 @@ class SalesOrderService
      *
      * @param  array<int, array{line_id: int, quantity: float|string}>  $fulfillmentLines
      */
-    public function fulfillOrder(SalesOrder $salesOrder, array $fulfillmentLines, User $actor, ?string $idempotencyKey = null): Order
+    public function fulfillOrder(SalesOrder $salesOrder, array $fulfillmentLines, TenantActorInterface $actor, ?string $idempotencyKey = null): Order
     {
         return $this->tenantContext->runAs((int) $salesOrder->tenant_id, (int) $salesOrder->store_id, fn () => DB::transaction(function () use ($salesOrder, $fulfillmentLines, $actor, $idempotencyKey): Order {
             $tenantId = (int) $salesOrder->tenant_id;
@@ -552,7 +545,7 @@ class SalesOrderService
             $orderKey = $idempotencyKey ?: "so_fulfill_{$lockedSO->id}_".Str::random(10);
 
             $order = new Order;
-            $order->user_id = $actor->id;
+            $order->user_id = $actor->getId();
             $order->order_code = $orderCode;
             $order->idempotency_key = $orderKey;
             $order->order_date = Carbon::today()->toDateString();
@@ -602,7 +595,7 @@ class SalesOrderService
                     'idempotency_key' => "so_fulfill:{$tenantId}:{$lockedSO->id}:{$line->id}:{$order->id}",
                     'order_id' => $order->id,
                     'order_item_id' => $orderItem->id,
-                    'user_id' => $actor->id,
+                    'user_id' => $actor->getId(),
                 ];
 
                 // Update progres baris SO
@@ -647,7 +640,7 @@ class SalesOrderService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'sales_order.fulfill',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $storeId,
                 subjectType: SalesOrder::class,
                 subjectId: $lockedSO->id,
@@ -670,7 +663,7 @@ class SalesOrderService
      * - Mengalihkan sisa ke cancelled_qty.
      * - Mengubah status ke CANCELLED (jika belum ada pemenuhan) atau CLOSED (jika sudah ada parsial).
      */
-    public function cancelOrder(SalesOrder $salesOrder, User $actor, string $reason): SalesOrder
+    public function cancelOrder(SalesOrder $salesOrder, TenantActorInterface $actor, string $reason): SalesOrder
     {
         return $this->tenantContext->runAs((int) $salesOrder->tenant_id, (int) $salesOrder->store_id, fn () => DB::transaction(function () use ($salesOrder, $actor, $reason) {
             $locked = SalesOrder::allBranchesInTenant()
@@ -707,7 +700,7 @@ class SalesOrderService
                 $locked->status = SalesOrderStatusEnum::CANCELLED;
             }
 
-            $locked->cancelled_by_user_id = $actor->id;
+            $locked->cancelled_by_user_id = $actor->getId();
             $locked->cancelled_at = Carbon::now();
             $locked->cancellation_reason = $reason;
             $locked->save();
@@ -715,7 +708,7 @@ class SalesOrderService
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'sales_order.cancel',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $locked->store_id,
                 subjectType: SalesOrder::class,
                 subjectId: $locked->id,
@@ -735,9 +728,9 @@ class SalesOrderService
      * Mengambil item dari order lama, namun MENGHITUNG ULANG harga dan pajak terbaru
      * menggunakan CatalogPriceResolverService per tanggal hari ini.
      */
-    public function createRepeatOrder(int|SalesOrder $sourceOrder, User $actor): SalesOrder
+    public function createRepeatOrder(int|SalesOrder $sourceOrder, TenantActorInterface $actor): SalesOrder
     {
-        $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
 
         return $this->tenantContext->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($sourceOrder, $actor, $tenantId) {
             $source = $sourceOrder instanceof SalesOrder
@@ -749,12 +742,9 @@ class SalesOrderService
 
             $freshItems = [];
             foreach ($source->lines as $line) {
-                $product = Product::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('id', $line->product_id)
-                    ->first();
+                $product = $this->catalogLookup->findProductSummary((int) $line->product_id, $tenantId);
 
-                if ($product === null || ! $product->is_active) {
+                if ($product === null || ! $product['is_active']) {
                     throw new DomainException("Product '{$line->description}' is inactive and cannot be added to a Repeat Order.");
                 }
 
@@ -786,7 +776,7 @@ class SalesOrderService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'sales_order.repeat_order',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $newSO->store_id,
                 subjectType: SalesOrder::class,
                 subjectId: $newSO->id,

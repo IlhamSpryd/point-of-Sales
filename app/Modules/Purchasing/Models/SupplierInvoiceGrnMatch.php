@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Purchasing\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -32,11 +33,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read SupplierInvoice $supplierInvoice
  * @property-read SupplierInvoiceLine $supplierInvoiceLine
  * @property-read GoodsReceivedNoteLine $goodsReceivedNoteLine
- * @property-read User|null $varianceApprovedBy
+ * @property-read TenantActorInterface|null $varianceApprovedBy
  */
 class SupplierInvoiceGrnMatch extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'supplier_invoice_grn_matches';
@@ -97,11 +99,8 @@ class SupplierInvoiceGrnMatch extends Model
         return $this->belongsTo(GoodsReceivedNoteLine::class, 'goods_received_note_line_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function varianceApprovedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'variance_approved_by_user_id');
+        return $this->belongsToUser('variance_approved_by_user_id');
     }
 }

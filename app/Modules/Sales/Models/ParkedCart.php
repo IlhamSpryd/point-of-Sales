@@ -6,11 +6,11 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\User;
 use App\Modules\Pricing\Models\Discount;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -42,6 +42,7 @@ class ParkedCart extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -99,20 +100,14 @@ class ParkedCart extends Model
         return $this->belongsTo(Shift::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function parkedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'parked_by_user_id');
+        return $this->belongsToUser('parked_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function resumedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'resumed_by_user_id');
+        return $this->belongsToUser('resumed_by_user_id');
     }
 
     /**

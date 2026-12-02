@@ -6,10 +6,10 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Contracts\ShiftReaderInterface;
 /** @use HasFactory<Factory<static>> */
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -89,6 +89,7 @@ class Shift extends Model implements ShiftReaderInterface
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
     use SoftDeletes;
@@ -111,32 +112,28 @@ class Shift extends Model implements ShiftReaderInterface
         ];
     }
 
-    /** Relasi (BelongsTo): Shift ini dibuka oleh satu Kasir spesifik.
-     * @return BelongsTo<User, $this> */
+    /** Relasi (BelongsTo): Shift ini dibuka oleh satu Kasir spesifik. */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class)->withTrashed();
+        return $this->belongsToUser()->withTrashed();
     }
 
-    /** Relasi (BelongsTo): Kasir aktif yang saat ini memegang tanggung jawab laci kas.
-     * @return BelongsTo<User, $this> */
+    /** Relasi (BelongsTo): Kasir aktif yang saat ini memegang tanggung jawab laci kas. */
     public function activeCashier(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'active_cashier_id')->withTrashed();
+        return $this->belongsToUser('active_cashier_id')->withTrashed();
     }
 
-    /** Relasi (BelongsTo): Pengguna/Supervisor yang menutup shift.
-     * @return BelongsTo<User, $this> */
+    /** Relasi (BelongsTo): Pengguna/Supervisor yang menutup shift. */
     public function closedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'closed_by_user_id')->withTrashed();
+        return $this->belongsToUser('closed_by_user_id')->withTrashed();
     }
 
-    /** Relasi (BelongsTo): Supervisor yang mengotorisasi selisih kas fisik.
-     * @return BelongsTo<User, $this> */
+    /** Relasi (BelongsTo): Supervisor yang mengotorisasi selisih kas fisik. */
     public function varianceApprover(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'variance_approved_by')->withTrashed();
+        return $this->belongsToUser('variance_approved_by')->withTrashed();
     }
 
     /** Relasi (BelongsTo): Perangkat terminal kasir fisik yang diikat ke shift.

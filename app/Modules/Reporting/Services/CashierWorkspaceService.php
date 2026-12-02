@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Reporting\Services;
 
 use App\Core\Context\TenantContext;
-use App\Modules\Organization\Models\User;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Sales\Models\Shift;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -34,16 +34,16 @@ class CashierWorkspaceService
      *
      * @return array<string, mixed>
      */
-    public function getWorkspaceData(User $user): array
+    public function getWorkspaceData(TenantActorInterface $user): array
     {
         $tenantId = $this->tenantContext->requireTenantId();
-        $storeId = (int) ($user->store_id ?? 1);
+        $storeId = (int) ($user->getStoreId() ?? 1);
 
         // Cari shift aktif kasir yang bersangkutan
         $activeShift = DB::table('shifts')
             ->where('tenant_id', $tenantId)
             ->where('store_id', $storeId)
-            ->where('user_id', $user->id)
+            ->where('user_id', $user->getId())
             ->whereNull('closed_at')
             ->latest('opened_at')
             ->first();
@@ -51,7 +51,7 @@ class CashierWorkspaceService
         if (! $activeShift) {
             return [
                 'has_active_shift' => false,
-                'user_name' => $user->name,
+                'user_name' => $user->getName(),
                 'store_id' => $storeId,
             ];
         }
@@ -138,8 +138,8 @@ class CashierWorkspaceService
 
         return [
             'has_active_shift' => true,
-            'cashier_name' => $user->name,
-            'user_name' => $user->name,
+            'cashier_name' => $user->getName(),
+            'user_name' => $user->getName(),
             'active_store_name' => $storeName,
             'active_shift' => [
                 'id' => $activeShift->id,

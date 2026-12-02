@@ -38,22 +38,26 @@ class PromotionEngineService
     {
         $cacheKey = "camp_{$context->tenantId}_{$context->storeId}";
         if (! isset($this->campaignsCache[$cacheKey])) {
-            $this->campaignsCache[$cacheKey] = PromotionCampaign::withoutGlobalScopes()
-                ->where('tenant_id', $context->tenantId)
-                ->where('status', PromotionCampaign::STATUS_ACTIVE)
-                ->where('start_datetime', '<=', $context->now)
-                ->where('end_datetime', '>=', $context->now)
-                ->where(function ($query) use ($context) {
-                    $query->whereNull('store_id')
-                        ->orWhere('store_id', $context->storeId)
-                        ->orWhereHas('storeMappings', function ($q) use ($context) {
-                            $q->where('store_id', $context->storeId);
-                        });
-                })
-                ->with(['rules.rewards', 'storeMappings'])
-                ->orderByDesc('priority')
-                ->orderBy('id')
-                ->get();
+            $this->campaignsCache[$cacheKey] = app(TenantContext::class)->runAs(
+                $context->tenantId,
+                $context->storeId,
+                fn () => PromotionCampaign::allStores()
+                    ->where('tenant_id', $context->tenantId)
+                    ->where('status', PromotionCampaign::STATUS_ACTIVE)
+                    ->where('start_datetime', '<=', $context->now)
+                    ->where('end_datetime', '>=', $context->now)
+                    ->where(function ($query) use ($context) {
+                        $query->whereNull('store_id')
+                            ->orWhere('store_id', $context->storeId)
+                            ->orWhereHas('storeMappings', function ($q) use ($context) {
+                                $q->where('store_id', $context->storeId);
+                            });
+                    })
+                    ->with(['rules.rewards', 'storeMappings'])
+                    ->orderByDesc('priority')
+                    ->orderBy('id')
+                    ->get()
+            );
         }
 
         $campaigns = $this->campaignsCache[$cacheKey];

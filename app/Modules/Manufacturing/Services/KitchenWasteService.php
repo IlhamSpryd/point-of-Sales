@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Manufacturing\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Inventory\Models\IngredientStockBalance;
 use App\Modules\Inventory\Models\IngredientStockMovement;
 use App\Modules\Manufacturing\Models\KitchenWasteLog;
@@ -36,7 +37,7 @@ class KitchenWasteService
             throw new InvalidArgumentException('Kuantitas limbah harus bernilai positif lebih dari 0.');
         }
 
-        return DB::transaction(function () use (
+        return app(TenantContext::class)->runAs($tenantId, $storeId, fn () => DB::transaction(function () use (
             $tenantId,
             $storeId,
             $ingredientId,
@@ -49,8 +50,7 @@ class KitchenWasteService
             $this->ensureIngredientBalanceExists($tenantId, $storeId, $ingredientId);
 
             /** @var IngredientStockBalance|null $balance */
-            $balance = IngredientStockBalance::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $balance = IngredientStockBalance::where('tenant_id', $tenantId)
                 ->where('store_id', $storeId)
                 ->where('ingredient_id', $ingredientId)
                 ->lockForUpdate()
@@ -75,7 +75,7 @@ class KitchenWasteService
             $effectiveDate = $wasteDate ?? Carbon::now();
 
             // 2. Rekam mutasi keluar di ingredient_stock_movements bertipe 'waste'
-            $movement = IngredientStockMovement::withoutGlobalScopes()->create([
+            $movement = IngredientStockMovement::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $storeId,
                 'ingredient_id' => $ingredientId,
@@ -110,7 +110,7 @@ class KitchenWasteService
                 ->decrement('current_stock', (float) $qtyStr);
 
             // 5. Catat rekord di tabel kitchen_waste_logs
-            return KitchenWasteLog::withoutGlobalScopes()->create([
+            return KitchenWasteLog::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $storeId,
                 'ingredient_id' => $ingredientId,
@@ -121,7 +121,7 @@ class KitchenWasteService
                 'waste_date' => $effectiveDate,
                 'logged_by_user_id' => $userId,
             ]);
-        });
+        }));
     }
 
     private function ensureIngredientBalanceExists(int $tenantId, int $storeId, int $ingredientId): void

@@ -47,6 +47,7 @@ class Brand extends Model
     {
         static::creating(function ($model) {
             if (empty($model->code)) {
+                // @tenant-bypass: maintenance
                 $latest = static::withoutTenantScope()->latest('id')->first();
                 $nextId = $latest ? $latest->id + 1 : 1;
                 $model->code = 'BRD-'.$model->tenant_id.'-'.str_pad((string) $nextId, 3, '0', STR_PAD_LEFT);

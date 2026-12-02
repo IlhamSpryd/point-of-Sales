@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\LoyaltyLedgerTypeEnum;
 use App\Enums\PaymentMethod;
 use App\Enums\ReturnDispositionEnum;
@@ -15,10 +16,7 @@ use App\Modules\Customers\Models\CustomerCreditAccount;
 use App\Modules\Finance\Services\FinancialOutboxDispatcherService;
 use App\Modules\Inventory\Models\StockBalance;
 use App\Modules\Inventory\Models\StockMovement;
-use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\Role;
-use App\Modules\Organization\Models\User;
-use App\Modules\Organization\Services\CashierPinService;
+use App\Modules\Organization\Contracts\OrganizationLookupInterface;
 use App\Modules\Pricing\Enums\StoreCreditLedgerTypeEnum;
 use App\Modules\Pricing\Services\GiftCardService;
 use App\Modules\Pricing\Services\LoyaltyService;
@@ -67,7 +65,7 @@ use Illuminate\Validation\ValidationException;
 class ReturnRefundService
 {
     public function __construct(
-        protected CashierPinService $pinService,
+        protected OrganizationLookupInterface $orgLookup,
         protected AuditLoggerInterface $auditTrail,
         protected ?DocumentSequenceService $sequenceService = null
     ) {}
@@ -122,7 +120,7 @@ class ReturnRefundService
             }
 
             // 2. Verifikasi PIN Supervisor / Manager
-            $actorUser = User::query()->findOrFail($actorUserId);
+            $actorUser = $this->orgLookup->findOrFailActorById($actorUserId);
             $approvedByUserId = $this->resolveApproverUserId($actorUser, $supervisorPin, $order);
 
             // 3. Eksekusi Atomik dengan Penguncian Baris Kanonis (INV-10)
@@ -683,37 +681,14 @@ class ReturnRefundService
     /**
      * Memverifikasi PIN supervisor/manager yang berwenang.
      */
-    protected function resolveApproverUserId(User $actorUser, string $supervisorPin, Order $order): int
+    protected function resolveApproverUserId(TenantActorInterface $actorUser, string $supervisorPin, Order $order): int
     {
-        $roleName = $actorUser->role?->name;
-        $isSupervisorRole = in_array($roleName, ['Owner', 'Manager', 'Supervisor', 'Admin'], true)
-            || (bool) $actorUser->role?->is_admin
-            || (bool) $actorUser->role?->hasPermission('can_refund_order');
-
-        // Jika aktor sendiri adalah supervisor/owner/manager
-        if ($isSupervisorRole && $this->pinService->verifyPin($actorUser, $supervisorPin)) {
-            return (int) $actorUser->id;
-        }
-
-        // Jika kasir reguler, cari akun Supervisor / Manager / Owner di tenant yang sama dengan PIN yang cocok
-        $approver = User::query()
-            ->where('tenant_id', $order->tenant_id)
-            ->where('is_active', true)
-            ->whereHas('role', function ($q) {
-                $q->whereIn('name', ['Owner', 'Manager', 'Supervisor', 'Admin']);
-            })
-            ->get()
-            ->first(function (User $supervisor) use ($supervisorPin) {
-                return $this->pinService->verifyPin($supervisor, $supervisorPin);
-            });
-
-        if (! $approver) {
-            throw ValidationException::withMessages([
-                'supervisor_pin' => 'Invalid or unauthorized supervisor/manager PIN.',
-            ]);
-        }
-
-        return (int) $approver->id;
+        return $this->orgLookup->resolveSupervisorApproverUserId(
+            actorUserId: $actorUser->getId(),
+            tenantId: (int) $order->tenant_id,
+            supervisorPin: $supervisorPin,
+            requiredPermissions: ['can_refund_order']
+        );
     }
 
     /**
@@ -781,7 +756,7 @@ class ReturnRefundService
             }
 
             // 2. Verifikasi PIN Supervisor / Manager
-            $actorUser = User::query()->findOrFail($actorUserId);
+            $actorUser = $this->orgLookup->findOrFailActorById($actorUserId);
             $approvedByUserId = $this->resolveApproverUserId($actorUser, $supervisorPin, $order);
 
             // 3. Eksekusi Atomik dengan Penguncian Baris Kanonis (A0/A8)
@@ -791,7 +766,7 @@ class ReturnRefundService
                     ?: Shift::allStores()->where('tenant_id', $order->tenant_id)->where('store_id', $order->store_id)->value('id'));
 
                 $resolvedDeviceId = $deviceId ?: ($order->created_by_device_id ?: ($order->device_id
-                    ?: Device::allStores()->where('tenant_id', $order->tenant_id)->where('store_id', $order->store_id)->value('id')));
+                    ?: $this->orgLookup->getDefaultDeviceIdForStore((int) $order->tenant_id, (int) $order->store_id)));
 
                 if (! $resolvedShiftId || ! $resolvedDeviceId) {
                     throw new DomainException('Active shift and device are required to process returns.');

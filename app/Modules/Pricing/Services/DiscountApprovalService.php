@@ -55,10 +55,13 @@ class DiscountApprovalService
     ): Approval {
         $tenantId = $this->tenantContext->requireTenantId();
 
-        $requester = User::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $requesterId)
-            ->firstOrFail();
+        $requester = $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn (): User => User::where('tenant_id', $tenantId)
+                ->where('id', $requesterId)
+                ->firstOrFail()
+        );
 
         $approver = null;
 
@@ -69,10 +72,13 @@ class DiscountApprovalService
                 ]);
             }
 
-            $approver = User::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('id', $approverId)
-                ->first();
+            $approver = $this->tenantContext->runAs(
+                $tenantId,
+                $this->tenantContext->getStoreId(),
+                fn (): ?User => User::where('tenant_id', $tenantId)
+                    ->where('id', $approverId)
+                    ->first()
+            );
 
             if (! $approver || ! $this->cashierPinService->hasPin($approver) || ! $this->cashierPinService->verifyPin($approver, $pin)) {
                 throw ValidationException::withMessages([
@@ -81,13 +87,16 @@ class DiscountApprovalService
             }
         } else {
             // Approver ID tidak ditentukan: Cari pengguna supervisor/manager/owner di tenant ini yang PIN-nya cocok
-            $supervisors = User::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereHas('role', function ($query) {
-                    $query->whereIn('name', ['Owner', 'Manager', 'Supervisor', 'Admin']);
-                })
-                ->whereNotNull('pin_hash')
-                ->get();
+            $supervisors = $this->tenantContext->runAs(
+                $tenantId,
+                $this->tenantContext->getStoreId(),
+                fn () => User::where('tenant_id', $tenantId)
+                    ->whereHas('role', function ($query) {
+                        $query->whereIn('name', ['Owner', 'Manager', 'Supervisor', 'Admin']);
+                    })
+                    ->whereNotNull('pin_hash')
+                    ->get()
+            );
 
             // Cek terlebih dahulu apakah requester mencoba self-approval dengan PIN-nya sendiri
             if ($requester->pin_hash && Hash::check($pin, (string) $requester->pin_hash)) {

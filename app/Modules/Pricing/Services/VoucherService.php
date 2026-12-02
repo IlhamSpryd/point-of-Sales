@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Pricing\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use App\Modules\Pricing\Enums\VoucherDiscountTypeEnum;
 use App\Modules\Pricing\Enums\VoucherStatusEnum;
 use App\Modules\Pricing\Models\PromotionReservation;
@@ -27,7 +27,7 @@ class VoucherService
      *
      * @param  array<string, mixed>  $data
      */
-    public function createVoucher(array $data, User $actor): Voucher
+    public function createVoucher(array $data, TenantActorInterface $actor): Voucher
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
 
@@ -277,10 +277,13 @@ class VoucherService
                 ]);
 
                 if ($reservation->voucher_id) {
-                    $voucher = Voucher::withoutGlobalScopes()
-                        ->where('id', $reservation->voucher_id)
-                        ->lockForUpdate()
-                        ->first();
+                    $voucher = $this->tenantContext->runAs(
+                        (int) $reservation->tenant_id,
+                        $this->tenantContext->getStoreId(),
+                        fn () => Voucher::where('id', $reservation->voucher_id)
+                            ->lockForUpdate()
+                            ->first()
+                    );
 
                     if ($voucher) {
                         $voucher->used_count = (int) $voucher->used_count + 1;
@@ -319,7 +322,7 @@ class VoucherService
         ?Customer $customer,
         string $orderAmount,
         ?int $orderId = null,
-        ?User $actor = null
+        ?TenantActorInterface $actor = null
     ): array {
         $tenantId = (int) $this->tenantContext->requireTenantId();
         $code = strtoupper(trim($code));
@@ -356,6 +359,7 @@ class VoucherService
     public function restoreVoucherForOrder(int $orderId): void
     {
         DB::transaction(function () use ($orderId) {
+            // @tenant-bypass: maintenance
             $reservations = PromotionReservation::withoutGlobalScopes()
                 ->where('order_id', $orderId)
                 ->where('status', PromotionReservation::STATUS_COMMITTED)
@@ -368,10 +372,13 @@ class VoucherService
                 ]);
 
                 if ($reservation->voucher_id) {
-                    $voucher = Voucher::withoutGlobalScopes()
-                        ->where('id', $reservation->voucher_id)
-                        ->lockForUpdate()
-                        ->first();
+                    $voucher = $this->tenantContext->runAs(
+                        (int) $reservation->tenant_id,
+                        $this->tenantContext->getStoreId(),
+                        fn () => Voucher::where('id', $reservation->voucher_id)
+                            ->lockForUpdate()
+                            ->first()
+                    );
 
                     if ($voucher && $voucher->used_count > 0) {
                         $voucher->used_count = max(0, (int) $voucher->used_count - 1);
@@ -396,7 +403,7 @@ class VoucherService
     /**
      * Nonaktifkan voucher.
      */
-    public function deactivateVoucher(int $voucherId, User $actor): Voucher
+    public function deactivateVoucher(int $voucherId, TenantActorInterface $actor): Voucher
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
 
@@ -414,7 +421,7 @@ class VoucherService
     /**
      * Aktifkan kembali voucher yang sebelumnya nonaktif.
      */
-    public function activateVoucher(int $voucherId, User $actor): Voucher
+    public function activateVoucher(int $voucherId, TenantActorInterface $actor): Voucher
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
 

@@ -113,8 +113,7 @@ class DashboardController extends Controller
         $cashierData = $this->cashierWorkspaceService->getWorkspaceData($user);
 
         // 5. Daftar cabang aktif untuk modal target cabang
-        $availableStores = Store::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        $availableStores = Store::where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
@@ -168,8 +167,7 @@ class DashboardController extends Controller
         if (! $authorizerUser) {
             // Evaluasi apakah PIN cocok dengan supervisor berwenang lain di tenant yang sama
             // Gunakan Hash::check langsung untuk menghindari false-positive lockout pada supervisor lain
-            $supervisors = User::withoutGlobalScopes()
-                ->with('role')
+            $supervisors = User::with('role')
                 ->where('tenant_id', $tenantId)
                 ->where('is_active', true)
                 ->whereNotNull('pin_hash')
@@ -212,7 +210,7 @@ class DashboardController extends Controller
 
         DB::transaction(function () use ($tenantId, $authorizerUser, $decision, $ticketId, $ticketType, $reason, &$affectedStoreId): void {
             if ($ticketType === 'CASH_VARIANCE') {
-                $shift = Shift::withoutGlobalScopes()
+                $shift = Shift::allStores()
                     ->where('tenant_id', $tenantId)
                     ->findOrFail($ticketId);
 
@@ -259,7 +257,7 @@ class DashboardController extends Controller
                     );
                 }
             } elseif ($ticketType === 'VOID') {
-                $order = Order::withoutGlobalScopes()
+                $order = Order::allStores()
                     ->where('tenant_id', $tenantId)
                     ->findOrFail($ticketId);
 
@@ -373,8 +371,7 @@ class DashboardController extends Controller
 
         $tenantId = $this->tenantContext->requireTenantId();
 
-        $store = Store::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        $store = Store::where('tenant_id', $tenantId)
             ->findOrFail((int) $validated['store_id']);
 
         $targetPeriod = ! empty($validated['target_period'])

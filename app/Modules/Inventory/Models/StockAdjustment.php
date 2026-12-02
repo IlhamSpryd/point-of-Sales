@@ -6,11 +6,11 @@ namespace App\Modules\Inventory\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\StockAdjustmentReasonEnum;
 use App\Enums\StockAdjustmentStatusEnum;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -44,6 +44,7 @@ class StockAdjustment extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -82,22 +83,18 @@ class StockAdjustment extends Model
 
     /**
      * Pembuat dokumen penyesuaian.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
     /**
      * Pengesah / poster penyesuaian.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function poster(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'posted_by');
+        return $this->belongsToUser('posted_by');
     }
 
     public function isDraft(): bool

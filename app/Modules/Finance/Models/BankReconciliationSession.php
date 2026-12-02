@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Finance\Enums\BankReconciliationSessionStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -33,6 +33,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class BankReconciliationSession extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'bank_reconciliation_sessions';
@@ -80,19 +81,13 @@ class BankReconciliationSession extends Model
         return $this->hasMany(BankReconciliationMatch::class, 'reconciliation_session_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function startedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'started_by_user_id');
+        return $this->belongsToUser('started_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function completedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'completed_by_user_id');
+        return $this->belongsToUser('completed_by_user_id');
     }
 }

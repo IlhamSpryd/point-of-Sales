@@ -6,11 +6,11 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Customers\Models\CustomerAddress;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Enums\SalesOrderFulfillmentStatusEnum;
 use App\Modules\Sales\Enums\SalesOrderInvoicingStatusEnum;
 use App\Modules\Sales\Enums\SalesOrderStatusEnum;
@@ -51,6 +51,7 @@ class SalesOrder extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
     use SoftDeletes;
@@ -148,36 +149,24 @@ class SalesOrder extends Model
         return $this->belongsTo(CustomerAddress::class, 'shipping_address_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function confirmedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'confirmed_by_user_id');
+        return $this->belongsToUser('confirmed_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function cancelledBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'cancelled_by_user_id');
+        return $this->belongsToUser('cancelled_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creditOverrideApprovedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'credit_override_approved_by');
+        return $this->belongsToUser('credit_override_approved_by');
     }
 
     /**

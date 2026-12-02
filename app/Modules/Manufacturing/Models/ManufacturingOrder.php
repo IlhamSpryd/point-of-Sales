@@ -7,9 +7,9 @@ namespace App\Modules\Manufacturing\Models;
 use App\Core\Scopes\TenantScope;
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Inventory\Models\Ingredient;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -41,6 +41,7 @@ class ManufacturingOrder extends Model
     use AssignsStore;
     use AssignsTenant;
     use HasFactory;
+    use HasUserRelation;
 
     protected $table = 'manufacturing_orders';
 
@@ -93,11 +94,8 @@ class ManufacturingOrder extends Model
         return $this->belongsTo(Ingredient::class, 'destination_ingredient_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 }

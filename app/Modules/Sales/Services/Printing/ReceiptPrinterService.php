@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Sales\Services\Printing;
 
+use App\Core\Context\TenantContext;
 use App\Enums\OrderStatus;
 use App\Modules\Organization\Services\CashierPinService;
 use App\Modules\Sales\Models\Order;
@@ -30,10 +31,13 @@ class ReceiptPrinterService
         ?string $supervisorPin = null
     ): array {
         return DB::transaction(function () use ($order, $actorUserId, $deviceId, $shiftId, $reprintReason, $supervisorPin) {
-            $lockedOrder = Order::withoutGlobalScopes()
-                ->where('id', $order->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $lockedOrder = app(TenantContext::class)->runAs(
+                (int) $order->tenant_id,
+                (int) $order->store_id,
+                fn (): Order => Order::where('id', $order->id)
+                    ->lockForUpdate()
+                    ->firstOrFail()
+            );
 
             $status = $lockedOrder->order_status instanceof OrderStatus
                 ? $lockedOrder->order_status

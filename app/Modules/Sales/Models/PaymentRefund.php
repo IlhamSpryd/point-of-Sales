@@ -6,10 +6,10 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
 class PaymentRefund extends Model
 {
     use AssignsStore, AssignsTenant;
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -147,19 +148,13 @@ class PaymentRefund extends Model
         return $this->belongsTo(CashDrawerMovement::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function requestedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'requested_by_user_id')->withTrashed();
+        return $this->belongsToUser('requested_by_user_id')->withTrashed();
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id')->withTrashed();
+        return $this->belongsToUser('approved_by_user_id')->withTrashed();
     }
 }

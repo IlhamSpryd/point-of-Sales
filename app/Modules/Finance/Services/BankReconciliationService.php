@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\Enums\BankReconciliationMatchTypeEnum;
 use App\Modules\Finance\Enums\BankReconciliationSessionStatusEnum;
 use App\Modules\Finance\Enums\BankStatementLineMatchStatusEnum;
@@ -15,7 +17,6 @@ use App\Modules\Finance\Models\BankStatement;
 use App\Modules\Finance\Models\BankStatementLine;
 use App\Modules\Finance\Models\CashBankAccount;
 use App\Modules\Finance\Models\CashBankTransaction;
-use App\Modules\Organization\Models\User;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -61,7 +62,7 @@ class BankReconciliationService
         CarbonInterface|string $statementDate,
         string $statementNumber,
         ?string $filePath,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $openingBalance = null,
         ?string $closingBalance = null
     ): BankStatement {
@@ -72,11 +73,9 @@ class BankReconciliationService
             throw new DomainException('Bank statement transaction rows cannot be empty.');
         }
 
-        return DB::transaction(function () use ($tenantId, $account, $lines, $dateStr, $statementNumber, $filePath, $openingBalance, $closingBalance, $actor) {
+        return app(TenantContext::class)->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($tenantId, $account, $lines, $dateStr, $statementNumber, $filePath, $openingBalance, $closingBalance, $actor) {
             // 1. Check duplicate bank statement number per tenant
-            // @tenant-bypass: maintenance
-            $statementExists = BankStatement::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $statementExists = BankStatement::where('tenant_id', $tenantId)
                 ->where('statement_number', $statementNumber)
                 ->exists();
 
@@ -106,9 +105,7 @@ class BankReconciliationService
                 $batchFingerprints[] = $fingerprint;
 
                 // Check database to see if this fingerprint was already imported for this account
-                // @tenant-bypass: maintenance
-                $alreadyImported = BankStatementLine::withoutTenantScope()
-                    ->where('tenant_id', $tenantId)
+                $alreadyImported = BankStatementLine::where('tenant_id', $tenantId)
                     ->where('cash_bank_account_id', $account->id)
                     ->where('line_fingerprint_hash', $fingerprint)
                     ->exists();
@@ -135,8 +132,7 @@ class BankReconciliationService
             $resolvedClosing = $closingBalance ?? ($preparedLines[$lastIndex]['running_balance'] ?? $resolvedOpening);
 
             // 3. Simpan header BankStatement
-            // @tenant-bypass: maintenance
-            $statement = BankStatement::withoutTenantScope()->create([
+            $statement = BankStatement::create([
                 'tenant_id' => $tenantId,
                 'cash_bank_account_id' => $account->id,
                 'statement_number' => $statementNumber,
@@ -144,14 +140,13 @@ class BankReconciliationService
                 'opening_balance' => bcadd(bc_num($resolvedOpening), '0', 2),
                 'closing_balance' => bcadd(bc_num($resolvedClosing), '0', 2),
                 'imported_file_path' => $filePath,
-                'imported_by_user_id' => $actor->id,
+                'imported_by_user_id' => $actor->getId(),
                 'status' => 'OPEN',
             ]);
 
             // 4. Simpan baris BankStatementLine
             foreach ($preparedLines as $line) {
-                // @tenant-bypass: maintenance
-                BankStatementLine::withoutTenantScope()->create([
+                BankStatementLine::create([
                     'tenant_id' => $tenantId,
                     'bank_statement_id' => $statement->id,
                     'cash_bank_account_id' => $account->id,
@@ -168,7 +163,7 @@ class BankReconciliationService
             }
 
             return $statement->load('lines');
-        });
+        }));
     }
 
     /**
@@ -179,7 +174,7 @@ class BankReconciliationService
         string $csvContentOrPath,
         CarbonInterface|string $statementDate,
         string $statementNumber,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $openingBalance = null,
         ?string $closingBalance = null
     ): BankStatement {
@@ -230,7 +225,7 @@ class BankReconciliationService
         CashBankAccount $account,
         CarbonInterface|string $endDate,
         string $statementEndingBalance,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $notes = null
     ): BankReconciliationSession {
         $tenantId = $account->tenant_id;
@@ -239,19 +234,20 @@ class BankReconciliationService
         $sessionNumber = 'BRS-'.$account->id.'-'.date('Ymd').'-'.Str::upper(Str::random(4));
         $bookBalance = (string) ($account->fresh() ?? $account)->current_balance;
 
-        // @tenant-bypass: maintenance
-        $session = BankReconciliationSession::withoutTenantScope()->create([
-            'tenant_id' => $tenantId,
-            'cash_bank_account_id' => $account->id,
-            'session_number' => $sessionNumber,
-            'statement_end_date' => $endDateStr,
-            'statement_ending_balance' => bcadd(bc_num($statementEndingBalance), '0', 2),
-            'book_ending_balance' => $bookBalance,
-            'unreconciled_difference' => '0.00',
-            'status' => BankReconciliationSessionStatusEnum::IN_PROGRESS,
-            'started_by_user_id' => $actor->id,
-            'notes' => $notes,
-        ]);
+        $session = app(TenantContext::class)->runAs((int) $tenantId, $account->store_id, function () use ($tenantId, $account, $sessionNumber, $endDateStr, $statementEndingBalance, $bookBalance, $actor, $notes) {
+            return BankReconciliationSession::create([
+                'tenant_id' => $tenantId,
+                'cash_bank_account_id' => $account->id,
+                'session_number' => $sessionNumber,
+                'statement_end_date' => $endDateStr,
+                'statement_ending_balance' => bcadd(bc_num($statementEndingBalance), '0', 2),
+                'book_ending_balance' => $bookBalance,
+                'unreconciled_difference' => '0.00',
+                'status' => BankReconciliationSessionStatusEnum::IN_PROGRESS,
+                'started_by_user_id' => $actor->getId(),
+                'notes' => $notes,
+            ]);
+        });
 
         $this->calculateUnreconciledDifference($session);
 
@@ -265,70 +261,67 @@ class BankReconciliationService
      */
     public function calculateUnreconciledDifference(BankReconciliationSession $session): string
     {
-        $account = $session->account;
-        if (! $account) {
-            /** @var CashBankAccount $account */
-            // @tenant-bypass: maintenance
-            $account = CashBankAccount::withoutTenantScope()->findOrFail($session->cash_bank_account_id);
-        }
-
-        $session->book_ending_balance = (string) ($account->fresh() ?? $account)->current_balance;
-
-        // Tentukan saldo awal sesi
-        // @tenant-bypass: maintenance
-        $prevSession = BankReconciliationSession::withoutTenantScope()
-            ->where('tenant_id', $session->tenant_id)
-            ->where('cash_bank_account_id', $session->cash_bank_account_id)
-            ->where('status', BankReconciliationSessionStatusEnum::COMPLETED)
-            ->where('id', '!=', $session->id)
-            ->orderByDesc('statement_end_date')
-            ->first();
-
-        $openingBalance = $prevSession
-            ? (string) $prevSession->statement_ending_balance
-            : (string) $account->opening_balance;
-
-        // Ambil seluruh pencocokan aktif pada sesi ini
-        // @tenant-bypass: maintenance
-        $matches = BankReconciliationMatch::withoutTenantScope()
-            ->where('reconciliation_session_id', $session->id)
-            ->with('transaction')
-            ->get();
-
-        $inboundMatched = '0.00';
-        $outboundMatched = '0.00';
-
-        foreach ($matches as $match) {
-            $txn = $match->transaction;
-            if (! $txn) {
-                continue;
+        return app(TenantContext::class)->runAs((int) $session->tenant_id, null, function () use ($session) {
+            $account = $session->account;
+            if (! $account) {
+                /** @var CashBankAccount $account */
+                $account = CashBankAccount::findOrFail($session->cash_bank_account_id);
             }
 
-            $isInbound = in_array($txn->transaction_type, [
-                CashBankTransactionTypeEnum::RECEIPT,
-                CashBankTransactionTypeEnum::TRANSFER_IN,
-                CashBankTransactionTypeEnum::POS_SHIFT_DEPOSIT,
-                CashBankTransactionTypeEnum::PG_SETTLEMENT,
-                CashBankTransactionTypeEnum::BANK_INTEREST,
-            ], true);
+            $session->book_ending_balance = (string) ($account->fresh() ?? $account)->current_balance;
 
-            if ($isInbound) {
-                $inboundMatched = bcadd($inboundMatched, (string) $match->matched_amount, 2);
-            } else {
-                $outboundMatched = bcadd($outboundMatched, (string) $match->matched_amount, 2);
+            // Tentukan saldo awal sesi
+            $prevSession = BankReconciliationSession::where('tenant_id', $session->tenant_id)
+                ->where('cash_bank_account_id', $session->cash_bank_account_id)
+                ->where('status', BankReconciliationSessionStatusEnum::COMPLETED)
+                ->where('id', '!=', $session->id)
+                ->orderByDesc('statement_end_date')
+                ->first();
+
+            $openingBalance = $prevSession
+                ? (string) $prevSession->statement_ending_balance
+                : (string) $account->opening_balance;
+
+            // Ambil seluruh pencocokan aktif pada sesi ini
+            $matches = BankReconciliationMatch::where('reconciliation_session_id', $session->id)
+                ->with('transaction')
+                ->get();
+
+            $inboundMatched = '0.00';
+            $outboundMatched = '0.00';
+
+            foreach ($matches as $match) {
+                $txn = $match->transaction;
+                if (! $txn) {
+                    continue;
+                }
+
+                $isInbound = in_array($txn->transaction_type, [
+                    CashBankTransactionTypeEnum::RECEIPT,
+                    CashBankTransactionTypeEnum::TRANSFER_IN,
+                    CashBankTransactionTypeEnum::POS_SHIFT_DEPOSIT,
+                    CashBankTransactionTypeEnum::PG_SETTLEMENT,
+                    CashBankTransactionTypeEnum::BANK_INTEREST,
+                ], true);
+
+                if ($isInbound) {
+                    $inboundMatched = bcadd($inboundMatched, (string) $match->matched_amount, 2);
+                } else {
+                    $outboundMatched = bcadd($outboundMatched, (string) $match->matched_amount, 2);
+                }
             }
-        }
 
-        // Saldo yang telah dicocokkan (Cleared Balance)
-        $clearedBalance = bcsub(bcadd($openingBalance, $inboundMatched, 2), $outboundMatched, 2);
+            // Saldo yang telah dicocokkan (Cleared Balance)
+            $clearedBalance = bcsub(bcadd($openingBalance, $inboundMatched, 2), $outboundMatched, 2);
 
-        // Selisih = Saldo Rekening Koran - Saldo Dicocokkan
-        $difference = bcsub((string) $session->statement_ending_balance, $clearedBalance, 2);
+            // Selisih = Saldo Rekening Koran - Saldo Dicocokkan
+            $difference = bcsub((string) $session->statement_ending_balance, $clearedBalance, 2);
 
-        $session->unreconciled_difference = $difference;
-        $session->save();
+            $session->unreconciled_difference = $difference;
+            $session->save();
 
-        return $difference;
+            return $difference;
+        });
     }
 
     /**
@@ -336,7 +329,7 @@ class BankReconciliationService
      *
      * @return array<int, BankReconciliationMatch>
      */
-    public function autoMatch(BankReconciliationSession $session, User $actor, int $dateToleranceDays = 3): array
+    public function autoMatch(BankReconciliationSession $session, TenantActorInterface $actor, int $dateToleranceDays = 3): array
     {
         if ($session->status !== BankReconciliationSessionStatusEnum::IN_PROGRESS) {
             throw new DomainException("Auto-match can only be executed on sessions with IN_PROGRESS status. Current status: {$session->status->value}.");
@@ -346,11 +339,9 @@ class BankReconciliationService
         $accountId = $session->cash_bank_account_id;
         $endDate = $session->statement_end_date;
 
-        return DB::transaction(function () use ($session, $tenantId, $accountId, $endDate, $dateToleranceDays, $actor) {
+        return app(TenantContext::class)->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($session, $tenantId, $accountId, $endDate, $dateToleranceDays, $actor) {
             // Ambil baris rekening koran yang belum dicocokkan
-            // @tenant-bypass: maintenance
-            $unmatchedLines = BankStatementLine::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $unmatchedLines = BankStatementLine::where('tenant_id', $tenantId)
                 ->where('cash_bank_account_id', $accountId)
                 ->where('match_status', BankStatementLineMatchStatusEnum::UNMATCHED)
                 ->where('value_date', '<=', $endDate)
@@ -358,9 +349,7 @@ class BankReconciliationService
                 ->get();
 
             // Ambil transaksi kas/bank buku yang belum direkonsiliasi
-            // @tenant-bypass: maintenance
-            $unreconciledTxns = CashBankTransaction::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $unreconciledTxns = CashBankTransaction::where('tenant_id', $tenantId)
                 ->where('cash_bank_account_id', $accountId)
                 ->where('status', CashBankTransactionStatusEnum::POSTED)
                 ->where('is_reconciled', false)
@@ -414,15 +403,14 @@ class BankReconciliationService
                 if ($candidate) {
                     $matchedTxnIds[] = $candidate->id;
 
-                    // @tenant-bypass: maintenance
-                    $match = BankReconciliationMatch::withoutTenantScope()->create([
+                    $match = BankReconciliationMatch::create([
                         'tenant_id' => $tenantId,
                         'reconciliation_session_id' => $session->id,
                         'bank_statement_line_id' => $line->id,
                         'cash_bank_transaction_id' => $candidate->id,
                         'match_type' => BankReconciliationMatchTypeEnum::EXACT_AUTO,
                         'matched_amount' => $targetAmount,
-                        'matched_by_user_id' => $actor->id,
+                        'matched_by_user_id' => $actor->getId(),
                     ]);
 
                     $line->match_status = BankStatementLineMatchStatusEnum::MATCHED;
@@ -439,7 +427,7 @@ class BankReconciliationService
             $this->calculateUnreconciledDifference($session);
 
             return $createdMatches;
-        });
+        }));
     }
 
     /**
@@ -449,7 +437,7 @@ class BankReconciliationService
         BankReconciliationSession $session,
         BankStatementLine $statementLine,
         CashBankTransaction $transaction,
-        User $actor
+        TenantActorInterface $actor
     ): BankReconciliationMatch {
         if ($session->status !== BankReconciliationSessionStatusEnum::IN_PROGRESS) {
             throw new DomainException("Manual matching can only be performed on IN_PROGRESS sessions. Current status: {$session->status->value}.");
@@ -475,16 +463,15 @@ class BankReconciliationService
             throw new DomainException("Statement amount ({$targetAmount}) does not match book transaction amount ({$transaction->amount}).");
         }
 
-        return DB::transaction(function () use ($session, $statementLine, $transaction, $targetAmount, $actor) {
-            // @tenant-bypass: maintenance
-            $match = BankReconciliationMatch::withoutTenantScope()->create([
+        return app(TenantContext::class)->runAs((int) $session->tenant_id, null, fn () => DB::transaction(function () use ($session, $statementLine, $transaction, $targetAmount, $actor) {
+            $match = BankReconciliationMatch::create([
                 'tenant_id' => $session->tenant_id,
                 'reconciliation_session_id' => $session->id,
                 'bank_statement_line_id' => $statementLine->id,
                 'cash_bank_transaction_id' => $transaction->id,
                 'match_type' => BankReconciliationMatchTypeEnum::MANUAL_1_TO_1,
                 'matched_amount' => $targetAmount,
-                'matched_by_user_id' => $actor->id,
+                'matched_by_user_id' => $actor->getId(),
             ]);
 
             $statementLine->match_status = BankStatementLineMatchStatusEnum::MATCHED;
@@ -497,13 +484,13 @@ class BankReconciliationService
             $this->calculateUnreconciledDifference($session);
 
             return $match;
-        });
+        }));
     }
 
     /**
      * Membatalkan pencocokan transaksi (*unmatch*).
      */
-    public function unmatch(BankReconciliationMatch $match, User $actor): void
+    public function unmatch(BankReconciliationMatch $match, TenantActorInterface $actor): void
     {
         /** @var BankReconciliationSession $session */
         $session = $match->session;
@@ -540,7 +527,7 @@ class BankReconciliationService
         BankStatementLine $statementLine,
         string $adjustmentType,
         string $description,
-        User $actor
+        TenantActorInterface $actor
     ): BankReconciliationMatch {
         if ($session->status !== BankReconciliationSessionStatusEnum::IN_PROGRESS) {
             throw new DomainException('Transaction adjustments can only be created on active reconciliation sessions (IN_PROGRESS).');
@@ -555,10 +542,9 @@ class BankReconciliationService
             ? (string) $statementLine->debit_amount
             : (string) $statementLine->credit_amount;
 
-        return DB::transaction(function () use ($session, $statementLine, $typeEnum, $amount, $description, $actor) {
+        return app(TenantContext::class)->runAs((int) $session->tenant_id, null, fn () => DB::transaction(function () use ($session, $statementLine, $typeEnum, $amount, $description, $actor) {
             /** @var CashBankAccount $account */
-            // @tenant-bypass: maintenance
-            $account = $session->account ?? CashBankAccount::withoutTenantScope()->findOrFail($session->cash_bank_account_id);
+            $account = $session->account ?? CashBankAccount::findOrFail($session->cash_bank_account_id);
 
             // Catat mutasi penyesuaian kas/bank dan posting jurnal GL
             $adjTxn = $this->transactionService->recordBankAdjustment(
@@ -581,27 +567,26 @@ class BankReconciliationService
             $statementLine->save();
 
             // Hubungkan match
-            // @tenant-bypass: maintenance
-            $match = BankReconciliationMatch::withoutTenantScope()->create([
+            $match = BankReconciliationMatch::create([
                 'tenant_id' => $session->tenant_id,
                 'reconciliation_session_id' => $session->id,
                 'bank_statement_line_id' => $statementLine->id,
                 'cash_bank_transaction_id' => $adjTxn->id,
                 'match_type' => BankReconciliationMatchTypeEnum::ADJUSTMENT_ENTRY,
                 'matched_amount' => $amount,
-                'matched_by_user_id' => $actor->id,
+                'matched_by_user_id' => $actor->getId(),
             ]);
 
             $this->calculateUnreconciledDifference($session);
 
             return $match;
-        });
+        }));
     }
 
     /**
      * Menyelesaikan sesi rekonsiliasi bank dengan gerbang penolakan ketat jika selisih != 0.00 (FIN-M7-11).
      */
-    public function completeSession(BankReconciliationSession $session, User $actor): BankReconciliationSession
+    public function completeSession(BankReconciliationSession $session, TenantActorInterface $actor): BankReconciliationSession
     {
         $diff = $this->calculateUnreconciledDifference($session);
 
@@ -610,7 +595,7 @@ class BankReconciliationService
         }
 
         $session->status = BankReconciliationSessionStatusEnum::COMPLETED;
-        $session->completed_by_user_id = $actor->id;
+        $session->completed_by_user_id = $actor->getId();
         $session->completed_at = now();
         $session->save();
 
@@ -620,14 +605,14 @@ class BankReconciliationService
     /**
      * Reopen a completed reconciliation session for audit adjustments.
      */
-    public function reopenSession(BankReconciliationSession $session, User $actor, string $reason): BankReconciliationSession
+    public function reopenSession(BankReconciliationSession $session, TenantActorInterface $actor, string $reason): BankReconciliationSession
     {
         if ($session->status !== BankReconciliationSessionStatusEnum::COMPLETED) {
             throw new DomainException("Only COMPLETED reconciliation sessions can be reopened. Current status: {$session->status->value}.");
         }
 
         $session->status = BankReconciliationSessionStatusEnum::REOPENED;
-        $session->notes = trim(($session->notes ?? '')."\n[REOPENED at ".now()->toDateTimeString()." by user #{$actor->id}]: {$reason}");
+        $session->notes = trim(($session->notes ?? '')."\n[REOPENED at ".now()->toDateTimeString()." by user #{$actor->getId()}]: {$reason}");
         $session->save();
 
         return $session;

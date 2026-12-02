@@ -7,6 +7,7 @@ namespace App\Modules\Sales\Models;
 use App\Casts\OrderTypeCast;
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\OrderFulfillmentStatus;
@@ -18,7 +19,6 @@ use App\Enums\PaymentStatusEnum;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\OperationalUnit;
-use App\Modules\Organization\Models\User;
 use App\Modules\Pricing\Models\Discount;
 use App\Modules\Pricing\Models\DiscountRedemption;
 use App\Modules\Sales\Contracts\PosOrderReaderInterface;
@@ -121,6 +121,7 @@ class Order extends Model implements PosOrderReaderInterface
     }
 
     use AssignsStore, AssignsTenant;
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -203,12 +204,10 @@ class Order extends Model implements PosOrderReaderInterface
 
     /**
      * Relasi (BelongsTo): Setiap Pesanan ditangani atau dibuat oleh seorang Pengguna spesifik (kasir).
-     *
-     * @return BelongsTo<User, $this>
      */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class)->withTrashed();
+        return $this->belongsToUser()->withTrashed();
     }
 
     /**
@@ -292,11 +291,10 @@ class Order extends Model implements PosOrderReaderInterface
         return $this->belongsTo(Discount::class);
     }
 
-    /** Relasi (BelongsTo): Pengguna yang membatalkan (void) transaksi ini, jika ada.
-     * @return BelongsTo<User, $this> */
+    /** Relasi (BelongsTo): Pengguna yang membatalkan (void) transaksi ini, jika ada. */
     public function voidedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'voided_by')->withTrashed();
+        return $this->belongsToUser('voided_by')->withTrashed();
     }
 
     /**

@@ -6,12 +6,12 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\CashDrawerMovementCategoryEnum;
 use App\Enums\CashDrawerMovementTypeEnum;
 use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -28,6 +28,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class CashDrawerMovement extends Model
 {
     use AssignsStore, AssignsTenant;
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -70,20 +71,14 @@ class CashDrawerMovement extends Model
         return $this->belongsTo(Device::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by');
+        return $this->belongsToUser('approved_by');
     }
 
     public function update(array $attributes = [], array $options = [])

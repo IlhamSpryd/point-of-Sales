@@ -7,10 +7,10 @@ namespace App\Modules\Purchasing\Models;
 use App\Core\Context\TenantContext;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\PurchaseRequestFulfillmentStatusEnum;
 use App\Enums\PurchaseRequestStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -41,6 +41,7 @@ class PurchaseRequest extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
     use SoftDeletes;
 
@@ -76,20 +77,14 @@ class PurchaseRequest extends Model
         ];
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function requestedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'requested_by_user_id');
+        return $this->belongsToUser('requested_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
     /**

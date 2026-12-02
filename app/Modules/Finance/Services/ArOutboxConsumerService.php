@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Finance\DataTransferObjects\FinancialEventDto;
 use App\Modules\Finance\Enums\CashBankTransactionStatusEnum;
 use App\Modules\Finance\Enums\CashBankTransactionTypeEnum;
@@ -169,14 +170,13 @@ class ArOutboxConsumerService
         $tenantId = (int) $outbox->tenant_id;
         $payload = is_array($outbox->payload) ? $outbox->payload : json_decode((string) $outbox->payload, true);
 
-        DB::transaction(function () use ($outbox, $tenantId, $payload) {
+        app(TenantContext::class)->runAs($tenantId, $outbox->store_id ? (int) $outbox->store_id : null, fn () => DB::transaction(function () use ($outbox, $tenantId, $payload) {
             $receiptId = ! empty($payload['receipt_id']) ? (int) $payload['receipt_id'] : null;
 
             /** @var ArReceipt|null $receipt */
             $receipt = null;
             if ($receiptId) {
-                $receipt = ArReceipt::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $receipt = ArReceipt::where('tenant_id', $tenantId)
                     ->lockForUpdate()
                     ->find($receiptId);
             }
@@ -225,8 +225,7 @@ class ArOutboxConsumerService
             // Mutasi Kas/Bank jika akun kas/bank terpasang
             if ($cashBankAccountId) {
                 /** @var CashBankAccount|null $account */
-                $account = CashBankAccount::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $account = CashBankAccount::where('tenant_id', $tenantId)
                     ->lockForUpdate()
                     ->find($cashBankAccountId);
 
@@ -270,7 +269,7 @@ class ArOutboxConsumerService
             }
 
             $this->markOutboxProcessed($outbox);
-        });
+        }));
     }
 
     /**
@@ -325,7 +324,7 @@ class ArOutboxConsumerService
         $tenantId = (int) $outbox->tenant_id;
         $payload = is_array($outbox->payload) ? $outbox->payload : json_decode((string) $outbox->payload, true);
 
-        DB::transaction(function () use ($outbox, $tenantId, $payload) {
+        app(TenantContext::class)->runAs($tenantId, $outbox->store_id ? (int) $outbox->store_id : null, fn () => DB::transaction(function () use ($outbox, $tenantId, $payload) {
             $invoiceId = (int) ($payload['invoice_id'] ?? $outbox->source_document_id);
 
             $invoice = DB::table('customer_invoices')
@@ -335,8 +334,7 @@ class ArOutboxConsumerService
 
             if ($invoice && $invoice->gl_journal_entry_id) {
                 /** @var JournalEntry|null $journal */
-                $journal = JournalEntry::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $journal = JournalEntry::where('tenant_id', $tenantId)
                     ->find($invoice->gl_journal_entry_id);
 
                 if ($journal && $journal->status === JournalStatusEnum::POSTED) {
@@ -349,7 +347,7 @@ class ArOutboxConsumerService
             }
 
             $this->markOutboxProcessed($outbox);
-        });
+        }));
     }
 
     /**

@@ -35,9 +35,8 @@ class SplitBillService
             throw new InvalidArgumentException('Bill split requires at least 2 sub-orders.');
         }
 
-        return DB::transaction(function () use ($order, $splits, $userId) {
-            $lockedOrder = Order::withoutGlobalScopes()
-                ->where('id', $order->id)
+        return $this->tenantContext->runAs((int) $order->tenant_id, (int) $order->store_id, fn () => DB::transaction(function () use ($order, $splits, $userId) {
+            $lockedOrder = Order::where('id', $order->id)
                 ->lockForUpdate()
                 ->first();
 
@@ -50,8 +49,7 @@ class SplitBillService
                 throw new DomainException("Order #{$lockedOrder->order_code} cannot be split because it is {$statusVal}.");
             }
 
-            $orderItems = OrderItem::withoutGlobalScopes()
-                ->where('order_id', $lockedOrder->id)
+            $orderItems = OrderItem::where('order_id', $lockedOrder->id)
                 ->get()
                 ->keyBy('id');
 
@@ -185,7 +183,7 @@ class SplitBillService
             );
 
             return $createdSubOrders;
-        });
+        }));
     }
 
     /**
@@ -202,9 +200,8 @@ class SplitBillService
             throw new InvalidArgumentException('Amount split requires at least 2 parts.');
         }
 
-        return DB::transaction(function () use ($order, $amounts, $userId) {
-            $lockedOrder = Order::withoutGlobalScopes()
-                ->where('id', $order->id)
+        return $this->tenantContext->runAs((int) $order->tenant_id, (int) $order->store_id, fn () => DB::transaction(function () use ($order, $amounts, $userId) {
+            $lockedOrder = Order::where('id', $order->id)
                 ->lockForUpdate()
                 ->first();
 
@@ -283,6 +280,6 @@ class SplitBillService
             );
 
             return $createdSubOrders;
-        });
+        }));
     }
 }

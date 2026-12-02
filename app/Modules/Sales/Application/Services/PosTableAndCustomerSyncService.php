@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Sales\Application\Services;
 
+use App\Core\Context\TenantContext;
 use App\Enums\OrderStatus;
 use App\Modules\Sales\Exceptions\ShiftClosedException;
 use App\Modules\Sales\Models\Order;
@@ -66,28 +67,28 @@ class PosTableAndCustomerSyncService
             return;
         }
 
-        $table = Table::withoutGlobalScopes()
-            ->where('tenant_id', $order->tenant_id)
-            ->where('store_id', $order->store_id)
-            ->where('id', $order->table_id)
-            ->lockForUpdate()
-            ->first();
+        app(TenantContext::class)->runAs((int) $order->tenant_id, (int) $order->store_id, function () use ($order): void {
+            $table = Table::where('tenant_id', $order->tenant_id)
+                ->where('store_id', $order->store_id)
+                ->where('id', $order->table_id)
+                ->lockForUpdate()
+                ->first();
 
-        if (! $table) {
-            return;
-        }
+            if (! $table) {
+                return;
+            }
 
-        $hasOtherActiveOrders = Order::withoutGlobalScopes()
-            ->where('tenant_id', $table->tenant_id)
-            ->where('store_id', $table->store_id)
-            ->where('table_id', $table->id)
-            ->where('id', '!=', $order->id)
-            ->whereIn('order_status', [OrderStatus::Pending, OrderStatus::Paid])
-            ->exists();
+            $hasOtherActiveOrders = Order::where('tenant_id', $table->tenant_id)
+                ->where('store_id', $table->store_id)
+                ->where('table_id', $table->id)
+                ->where('id', '!=', $order->id)
+                ->whereIn('order_status', [OrderStatus::Pending, OrderStatus::Paid])
+                ->exists();
 
-        if (! $hasOtherActiveOrders && $table->operational_status === 'occupied') {
-            $table->update(['operational_status' => 'available']);
-        }
+            if (! $hasOtherActiveOrders && $table->operational_status === 'occupied') {
+                $table->update(['operational_status' => 'available']);
+            }
+        });
     }
 
     /**

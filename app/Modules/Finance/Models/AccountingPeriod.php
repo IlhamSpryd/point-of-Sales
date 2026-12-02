@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Finance\Enums\AccountingPeriodStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -34,6 +34,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class AccountingPeriod extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'accounting_periods';
@@ -70,20 +71,14 @@ class AccountingPeriod extends Model
         ];
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function closedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'closed_by_user_id');
+        return $this->belongsToUser('closed_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function reopenedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'reopened_by_user_id');
+        return $this->belongsToUser('reopened_by_user_id');
     }
 
     /**

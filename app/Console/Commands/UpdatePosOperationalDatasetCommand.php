@@ -128,12 +128,10 @@ class UpdatePosOperationalDatasetCommand extends Command
     {
         $tenantId = (int) $tenant->id;
         $hashedPassword = Hash::make($rawPassword);
-        // @tenant-bypass: dataset_generation
-        $allStores = Store::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $allStores = Store::where('tenant_id', $tenantId)->get();
 
         // 0. Sinkronisasi Dashboard Archetype pada Seluruh Roles
-        // @tenant-bypass: dataset_generation
-        $roles = Role::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $roles = Role::where('tenant_id', $tenantId)->get();
         foreach ($roles as $r) {
             $archetype = match (strtolower(trim($r->name))) {
                 'owner', 'admin', 'general manager', 'administrator' => 'executive',
@@ -148,16 +146,13 @@ class UpdatePosOperationalDatasetCommand extends Command
             DB::table('roles')->where('id', $r->id)->update(['dashboard_archetype' => $archetype]);
         }
 
-        // @tenant-bypass: dataset_generation
-        $roleOwner = Role::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('name', 'Owner')->first();
-        $roleManager = Role::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('name', 'Manager')->first();
-        // @tenant-bypass: dataset_generation
-        $roleKasir = Role::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('name', 'Kasir')->first();
+        $roleOwner = Role::where('tenant_id', $tenantId)->where('name', 'Owner')->first();
+        $roleManager = Role::where('tenant_id', $tenantId)->where('name', 'Manager')->first();
+        $roleKasir = Role::where('tenant_id', $tenantId)->where('name', 'Kasir')->first();
 
         // 1. Sinkronisasi Owner Utama
         $ownerEmail = $tenantId === 1 ? 'ilhamsepriyadi8@gmail.com' : 'ilhamsepriyadi0@gmail.com';
-        // @tenant-bypass: dataset_generation
-        $ownerUser = User::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('email', $ownerEmail)->first();
+        $ownerUser = User::where('tenant_id', $tenantId)->where('email', $ownerEmail)->first();
 
         if ($ownerUser) {
             $ownerUser->password = $hashedPassword;
@@ -177,8 +172,7 @@ class UpdatePosOperationalDatasetCommand extends Command
         }
 
         // 2. Sinkronisasi seluruh akun staf dan kasir
-        // @tenant-bypass: dataset_generation
-        $staffUsers = User::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $staffUsers = User::where('tenant_id', $tenantId)->get();
         foreach ($staffUsers as $usr) {
             $usr->password = $hashedPassword;
             $usr->is_active = true;
@@ -190,8 +184,7 @@ class UpdatePosOperationalDatasetCommand extends Command
         // 3. Siapkan akun kasir demo eksplisit
         $demoKasirEmail = $tenantId === 1 ? 'kasir.fnb@apeiron.test' : 'kasir.retail@apeiron.test';
         $demoKasirName = $tenantId === 1 ? 'Sari Kasir F&B' : 'Budi Kasir Retail';
-        // @tenant-bypass: dataset_generation
-        $demoKasir = User::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('email', $demoKasirEmail)->first();
+        $demoKasir = User::where('tenant_id', $tenantId)->where('email', $demoKasirEmail)->first();
 
         if (! $demoKasir) {
             $demoKasir = new User;
@@ -234,15 +227,13 @@ class UpdatePosOperationalDatasetCommand extends Command
     private function restockProductsAndIngredients(Tenant $tenant): array
     {
         $tenantId = (int) $tenant->id;
-        // @tenant-bypass: dataset_generation
-        $stores = Store::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $stores = Store::where('tenant_id', $tenantId)->get();
         $now = now();
         $isRetail = ($tenant->primary_industry === 'retail');
         $targetProductStock = $isRetail ? 250 : 150;
 
-        // @tenant-bypass: dataset_generation
-        $products = Product::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
-        $ingredients = Ingredient::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $products = Product::where('tenant_id', $tenantId)->get();
+        $ingredients = Ingredient::where('tenant_id', $tenantId)->get();
 
         foreach ($products as $product) {
             $product->track_inventory = true;
@@ -408,9 +399,8 @@ class UpdatePosOperationalDatasetCommand extends Command
     private function setupWorkSchedules(Tenant $tenant): int
     {
         $tenantId = (int) $tenant->id;
-        // @tenant-bypass: dataset_generation
-        $stores = Store::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
-        $employees = Employee::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $stores = Store::where('tenant_id', $tenantId)->get();
+        $employees = Employee::where('tenant_id', $tenantId)->get();
 
         if ($employees->isEmpty()) {
             return 0;
@@ -522,14 +512,12 @@ class UpdatePosOperationalDatasetCommand extends Command
     private function setupActiveShiftsForStores(Tenant $tenant, array $users): array
     {
         $tenantId = (int) $tenant->id;
-        // @tenant-bypass: dataset_generation
-        $stores = Store::withoutGlobalScopes()->where('tenant_id', $tenantId)->get();
+        $stores = Store::where('tenant_id', $tenantId)->get();
         $today = Carbon::today();
         $activeShifts = [];
 
         // 1. Tutup shift usang dari hari-hari sebelumnya yang masih berstatus 'open'
-        // @tenant-bypass: dataset_generation
-        $staleShifts = Shift::withoutGlobalScopes()
+        $staleShifts = Shift::allStores()
             ->where('tenant_id', $tenantId)
             ->where('status', 'open')
             ->where('opened_at', '<', $today)
@@ -551,8 +539,7 @@ class UpdatePosOperationalDatasetCommand extends Command
             app(TenantContext::class)->setTenantId($tenantId);
             app(TenantContext::class)->setStoreId($store->id);
 
-            // @tenant-bypass: dataset_generation
-            $device = Device::withoutGlobalScopes()
+            $device = Device::allStores()
                 ->where('tenant_id', $tenantId)
                 ->where('store_id', $store->id)
                 ->where('device_type', 'pos_terminal')
@@ -572,11 +559,9 @@ class UpdatePosOperationalDatasetCommand extends Command
             }
 
             // Ambil kasir yang bertugas di store ini
-            // @tenant-bypass: dataset_generation
-            $cashierUser = User::withoutGlobalScopes()
+            $cashierUser = User::where('users.tenant_id', $tenantId)
                 ->join('roles as r', 'r.id', '=', 'users.role_id')
                 ->join('user_stores as us', 'us.user_id', '=', 'users.id')
-                ->where('users.tenant_id', $tenantId)
                 ->where('us.store_id', $store->id)
                 ->where('r.name', 'Kasir')
                 ->select('users.*')
@@ -588,8 +573,7 @@ class UpdatePosOperationalDatasetCommand extends Command
 
             // Skenario Selisih Kas Kemarin (2026-11-10) di Cabang Utama (Unapproved Variance)
             if ($store->id === $stores->first()->id) {
-                // @tenant-bypass: dataset_generation
-                $yesterdayShift = Shift::withoutGlobalScopes()
+                $yesterdayShift = Shift::allStores()
                     ->where('tenant_id', $tenantId)
                     ->where('store_id', $store->id)
                     ->whereDate('opened_at', '2026-11-10')
@@ -633,8 +617,7 @@ class UpdatePosOperationalDatasetCommand extends Command
             }
 
             // Periksa apakah shift hari ini sudah ada dan aktif
-            // @tenant-bypass: dataset_generation
-            $shift = Shift::withoutGlobalScopes()
+            $shift = Shift::allStores()
                 ->where('tenant_id', $tenantId)
                 ->where('store_id', $store->id)
                 ->where('device_id', $device->id)
@@ -643,8 +626,7 @@ class UpdatePosOperationalDatasetCommand extends Command
 
             if (! $shift) {
                 // Tutup shift lain pada user yang sama jika ada di store ini
-                // @tenant-bypass: dataset_generation
-                Shift::withoutGlobalScopes()
+                Shift::allStores()
                     ->where('tenant_id', $tenantId)
                     ->where('store_id', $store->id)
                     ->where('user_id', $cashierUser->id)
@@ -683,8 +665,7 @@ class UpdatePosOperationalDatasetCommand extends Command
     private function generateRecentTransactions(Tenant $tenant, array $users, array $activeShifts): array
     {
         $tenantId = (int) $tenant->id;
-        // @tenant-bypass: dataset_generation
-        $mainStore = Store::withoutGlobalScopes()->where('tenant_id', $tenantId)->first();
+        $mainStore = Store::where('tenant_id', $tenantId)->first();
         if (! $mainStore || ! isset($activeShifts[$mainStore->id])) {
             return ['count' => 0];
         }
@@ -692,9 +673,8 @@ class UpdatePosOperationalDatasetCommand extends Command
         $storeId = (int) $mainStore->id;
         $shift = $activeShifts[$storeId];
         $cashier = $users['kasir'];
-        // @tenant-bypass: dataset_generation
-        $customer = Customer::withoutGlobalScopes()->where('tenant_id', $tenantId)->first();
-        $tables = Table::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('store_id', $storeId)->get();
+        $customer = Customer::where('tenant_id', $tenantId)->first();
+        $tables = Table::allStores()->where('tenant_id', $tenantId)->where('store_id', $storeId)->get();
 
         // 3 Meja Occupied di Cabang Utama (Senopati untuk F&B)
         if ($tables->count() >= 3) {
@@ -709,9 +689,7 @@ class UpdatePosOperationalDatasetCommand extends Command
         app(TenantContext::class)->setTenantId($tenantId);
         app(TenantContext::class)->setStoreId($storeId);
 
-        // @tenant-bypass: dataset_generation
-        $sampleProducts = Product::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        $sampleProducts = Product::where('tenant_id', $tenantId)
             ->where('stock', '>', 5)
             ->take(5)
             ->get();
@@ -721,8 +699,7 @@ class UpdatePosOperationalDatasetCommand extends Command
         }
 
         $idempotencyCheck = "op_trx_cash_{$tenantId}_20261111_001";
-        // @tenant-bypass: dataset_generation
-        if (Order::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('idempotency_key', $idempotencyCheck)->exists()) {
+        if (Order::allStores()->where('tenant_id', $tenantId)->where('idempotency_key', $idempotencyCheck)->exists()) {
             return ['count' => 4];
         }
 
@@ -963,8 +940,7 @@ class UpdatePosOperationalDatasetCommand extends Command
         $apAccId = $coaMap['2101'] ?? array_values($coaMap)[0];
         $expAccId = $coaMap['6101'] ?? array_values($coaMap)[0];
 
-        // @tenant-bypass: dataset_generation
-        $mainStore = Store::withoutGlobalScopes()->where('tenant_id', $tenantId)->first();
+        $mainStore = Store::where('tenant_id', $tenantId)->first();
         $storeId = $mainStore?->id;
         $userId = $users['owner']->id ?? 1;
 

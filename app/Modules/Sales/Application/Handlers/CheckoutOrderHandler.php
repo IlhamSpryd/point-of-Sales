@@ -68,10 +68,14 @@ class CheckoutOrderHandler
         }
 
         if (! empty($data['idempotency_key']) && $tenantId !== null) {
-            $existingOrder = Order::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('idempotency_key', $data['idempotency_key'])
-                ->first();
+            $existingOrder = $tenantContext->runAs(
+                $tenantId,
+                $tenantContext->getStoreId(),
+                fn () => Order::allStores()
+                    ->where('tenant_id', $tenantId)
+                    ->where('idempotency_key', $data['idempotency_key'])
+                    ->first()
+            );
             if ($existingOrder) {
                 return $existingOrder;
             }
@@ -598,10 +602,14 @@ class CheckoutOrderHandler
             }, attempts: 3);
         } catch (UniqueConstraintViolationException $e) {
             if (! empty($data['idempotency_key']) && $tenantId !== null) {
-                $existingOrder = Order::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('idempotency_key', $data['idempotency_key'])
-                    ->first();
+                $existingOrder = $tenantContext->runAs(
+                    $tenantId,
+                    $tenantContext->getStoreId(),
+                    fn () => Order::allStores()
+                        ->where('tenant_id', $tenantId)
+                        ->where('idempotency_key', $data['idempotency_key'])
+                        ->first()
+                );
                 if ($existingOrder) {
                     return $existingOrder;
                 }

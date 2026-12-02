@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Pricing\Models;
 
+use App\Core\Context\TenantContext;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStoreForDiscount;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 /** @use HasFactory<Factory<static>> */
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -37,6 +38,7 @@ class PromotionCampaign extends Model
     use HasFactory;
 
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToStoreForDiscount;
     use ScopedToTenant;
     use SoftDeletes;
@@ -65,26 +67,24 @@ class PromotionCampaign extends Model
     {
         static::deleting(function (PromotionCampaign $campaign): void {
             if ($campaign->isForceDeleting()) {
-                $ruleIds = PromotionRule::withoutGlobalScopes()
-                    ->where('tenant_id', $campaign->tenant_id)
-                    ->where('campaign_id', $campaign->id)
-                    ->pluck('id');
+                app(TenantContext::class)->runAs((int) $campaign->tenant_id, app(TenantContext::class)->getStoreId(), function () use ($campaign): void {
+                    $ruleIds = PromotionRule::where('tenant_id', $campaign->tenant_id)
+                        ->where('campaign_id', $campaign->id)
+                        ->pluck('id');
 
-                if ($ruleIds->isNotEmpty()) {
-                    PromotionReward::withoutGlobalScopes()
-                        ->where('tenant_id', $campaign->tenant_id)
-                        ->whereIn('rule_id', $ruleIds)
-                        ->delete();
-                    PromotionRule::withoutGlobalScopes()
-                        ->where('tenant_id', $campaign->tenant_id)
-                        ->whereIn('id', $ruleIds)
-                        ->delete();
-                }
+                    if ($ruleIds->isNotEmpty()) {
+                        PromotionReward::where('tenant_id', $campaign->tenant_id)
+                            ->whereIn('rule_id', $ruleIds)
+                            ->delete();
+                        PromotionRule::where('tenant_id', $campaign->tenant_id)
+                            ->whereIn('id', $ruleIds)
+                            ->delete();
+                    }
 
-                PromotionStoreMapping::withoutGlobalScopes()
-                    ->where('tenant_id', $campaign->tenant_id)
-                    ->where('campaign_id', $campaign->id)
-                    ->delete();
+                    PromotionStoreMapping::where('tenant_id', $campaign->tenant_id)
+                        ->where('campaign_id', $campaign->id)
+                        ->delete();
+                });
             }
         });
     }
@@ -163,19 +163,13 @@ class PromotionCampaign extends Model
         return $this->hasMany(PromotionReservation::class, 'campaign_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approver(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 }

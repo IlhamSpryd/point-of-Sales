@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Purchasing\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Support\EmailNormalizer;
 use App\Enums\SupplierStatusEnum;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Inventory\Models\Ingredient;
-use App\Modules\Organization\Models\User;
 use App\Modules\Purchasing\Models\Supplier;
 use App\Modules\Purchasing\Models\SupplierContact;
 use App\Modules\Purchasing\Models\SupplierProduct;
@@ -31,9 +31,9 @@ class SupplierService
      *
      * @param  array<string, mixed>  $data
      */
-    public function createSupplier(array $data, ?User $actor = null): Supplier
+    public function createSupplier(array $data, ?TenantActorInterface $actor = null): Supplier
     {
-        $tenantId = (int) ($actor ? $actor->tenant_id : $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor ? $actor->getTenantId() : $this->tenantContext->requireTenantId());
 
         return DB::transaction(function () use ($data, $actor, $tenantId) {
             $code = ! empty($data['code'])
@@ -80,15 +80,15 @@ class SupplierService
                 'currency_code' => ! empty($data['currency_code']) ? strtoupper(trim((string) $data['currency_code'])) : 'IDR',
                 'status' => $status,
                 'notes' => ! empty($data['notes']) ? trim((string) $data['notes']) : null,
-                'created_by_user_id' => $actor?->id,
-                'updated_by_user_id' => $actor?->id,
+                'created_by_user_id' => $actor?->getId(),
+                'updated_by_user_id' => $actor?->getId(),
             ]);
 
             // Audit Log
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier.created',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 subjectType: Supplier::class,
                 subjectId: (int) $supplier->id,
                 description: "Supplier '{$supplier->name}' ({$supplier->code}) created.",
@@ -108,9 +108,9 @@ class SupplierService
      *
      * @param  array<string, mixed>  $data
      */
-    public function updateSupplier(Supplier $supplier, array $data, ?User $actor = null): Supplier
+    public function updateSupplier(Supplier $supplier, array $data, ?TenantActorInterface $actor = null): Supplier
     {
-        $tenantId = (int) ($actor ? $actor->tenant_id : $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor ? $actor->getTenantId() : $this->tenantContext->requireTenantId());
 
         if ((int) $supplier->tenant_id !== $tenantId) {
             throw new \RuntimeException('Supplier not found for active tenant.');
@@ -189,7 +189,7 @@ class SupplierService
             }
 
             if ($actor) {
-                $supplier->updated_by_user_id = $actor->id;
+                $supplier->updated_by_user_id = $actor->getId();
             }
 
             $supplier->save();
@@ -205,7 +205,7 @@ class SupplierService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier.updated',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 subjectType: Supplier::class,
                 subjectId: (int) $supplier->id,
                 description: "Supplier '{$supplier->name}' ({$supplier->code}) updated.",
@@ -220,7 +220,7 @@ class SupplierService
     /**
      * Mengarsipkan data pemasok (soft state transition).
      */
-    public function archiveSupplier(Supplier $supplier, ?string $reason = null, ?User $actor = null): Supplier
+    public function archiveSupplier(Supplier $supplier, ?string $reason = null, ?TenantActorInterface $actor = null): Supplier
     {
         return $this->updateSupplier($supplier, [
             'status' => SupplierStatusEnum::Archived,
@@ -231,9 +231,9 @@ class SupplierService
     /**
      * Menghapus pemasok (soft delete) dengan verifikasi ketiadaan dokumen aktif.
      */
-    public function deleteSupplier(Supplier $supplier, ?User $actor = null): bool
+    public function deleteSupplier(Supplier $supplier, ?TenantActorInterface $actor = null): bool
     {
-        $tenantId = (int) ($actor ? $actor->tenant_id : $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor ? $actor->getTenantId() : $this->tenantContext->requireTenantId());
 
         if ((int) $supplier->tenant_id !== $tenantId) {
             throw new \RuntimeException('Supplier not found for active tenant.');
@@ -259,7 +259,7 @@ class SupplierService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier.deleted',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 subjectType: Supplier::class,
                 subjectId: $id,
                 description: "Supplier '{$name}' ({$code}) deleted."
@@ -360,7 +360,7 @@ class SupplierService
      *
      * @param  array<string, mixed>  $productData
      */
-    public function addOrUpdateSupplierProduct(Supplier $supplier, array $productData, ?User $actor = null): SupplierProduct
+    public function addOrUpdateSupplierProduct(Supplier $supplier, array $productData, ?TenantActorInterface $actor = null): SupplierProduct
     {
         $purchasableType = strtolower(trim((string) ($productData['purchasable_type'] ?? '')));
         if (! in_array($purchasableType, ['product', 'ingredient'], true)) {
@@ -471,7 +471,7 @@ class SupplierService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier_product.upserted',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 subjectType: SupplierProduct::class,
                 subjectId: (int) $supplierProduct->id,
                 description: "Supplier catalog item ({$purchasableType} ID {$purchasableId}) updated for supplier '{$supplier->name}'.",
@@ -489,7 +489,7 @@ class SupplierService
     /**
      * Menghapus item katalog pemasok.
      */
-    public function removeSupplierProduct(SupplierProduct $supplierProduct, ?User $actor = null): bool
+    public function removeSupplierProduct(SupplierProduct $supplierProduct, ?TenantActorInterface $actor = null): bool
     {
         return DB::transaction(function () use ($supplierProduct, $actor) {
             $id = (int) $supplierProduct->id;
@@ -500,7 +500,7 @@ class SupplierService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier_product.deleted',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 subjectType: SupplierProduct::class,
                 subjectId: $id,
                 description: "Supplier catalog item ID {$id} deleted."

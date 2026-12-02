@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Organization\Models;
 
+use App\Core\Context\TenantContext;
 use App\Core\Scopes\TenantScope;
 use App\Core\Traits\AssignsTenant;
 use Illuminate\Database\Eloquent\Attributes\ScopedBy;
@@ -44,10 +45,13 @@ class Company extends Model
      */
     public static function getDefaultCompanyForTenant(int $tenantId): ?self
     {
-        return static::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('is_default', true)
-            ->first();
+        return app(TenantContext::class)->runAs(
+            $tenantId,
+            app(TenantContext::class)->getStoreId(),
+            fn (): ?self => static::where('tenant_id', $tenantId)
+                ->where('is_default', true)
+                ->first()
+        );
     }
 
     /**

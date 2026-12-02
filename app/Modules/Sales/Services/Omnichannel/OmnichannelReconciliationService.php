@@ -24,6 +24,7 @@ class OmnichannelReconciliationService
     {
         $tenantId = $tenantId ?? (int) $this->tenantContext->getTenantId();
 
+        // @tenant-bypass: cross_tenant_reconciliation
         $query = ChannelOrderLog::withoutGlobalScopes();
         if ($tenantId > 0) {
             $query->where('tenant_id', $tenantId);
@@ -40,15 +41,19 @@ class OmnichannelReconciliationService
         foreach ($logs as $log) {
             $deterministicKey = substr(hash('sha256', "channel:{$log->provider}:{$log->external_order_id}"), 0, 36);
 
-            $order = Order::withoutGlobalScopes()
-                ->where('tenant_id', $log->tenant_id)
-                ->where(function ($q) use ($log, $deterministicKey) {
-                    if ($log->order_id) {
-                        $q->where('id', $log->order_id);
-                    }
-                    $q->orWhere('idempotency_key', $deterministicKey);
-                })
-                ->first();
+            $order = $this->tenantContext->runAs(
+                (int) $log->tenant_id,
+                $log->store_id ?? null,
+                fn () => Order::allStores()
+                    ->where('tenant_id', $log->tenant_id)
+                    ->where(function ($q) use ($log, $deterministicKey) {
+                        if ($log->order_id) {
+                            $q->where('id', $log->order_id);
+                        }
+                        $q->orWhere('idempotency_key', $deterministicKey);
+                    })
+                    ->first()
+            );
 
             if ($order) {
                 // Order ternyata sudah terbuat di tabel orders tapi status log tertinggal

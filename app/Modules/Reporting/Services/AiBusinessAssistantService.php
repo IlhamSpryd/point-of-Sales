@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Sales\Models\Order;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -31,31 +32,39 @@ class AiBusinessAssistantService
         $currentStart = $now->copy()->subDays($window)->startOfDay();
         $previousStart = $now->copy()->subDays($window * 2)->startOfDay();
 
-        // 1. Current Window Sales
-        $currentQuery = Order::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('order_date', '>=', $currentStart->toDateString())
-            ->whereNotIn('order_status', ['void', 'cancelled']);
+        [$currentRevenue, $currentOrders, $previousRevenue] = app(TenantContext::class)->runAs(
+            $tenantId,
+            $storeId,
+            function () use ($tenantId, $storeId, $currentStart, $previousStart): array {
+                // 1. Current Window Sales
+                $currentQuery = Order::allStores()
+                    ->where('tenant_id', $tenantId)
+                    ->where('order_date', '>=', $currentStart->toDateString())
+                    ->whereNotIn('order_status', ['void', 'cancelled']);
 
-        if ($storeId !== null) {
-            $currentQuery->where('store_id', $storeId);
-        }
+                if ($storeId !== null) {
+                    $currentQuery->where('store_id', $storeId);
+                }
 
-        $currentRevenue = (string) $currentQuery->sum('order_amount');
-        $currentOrders = (int) $currentQuery->count();
+                $currentRevenue = (string) $currentQuery->sum('order_amount');
+                $currentOrders = (int) $currentQuery->count();
 
-        // 2. Previous Window Sales
-        $previousQuery = Order::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('order_date', '>=', $previousStart->toDateString())
-            ->where('order_date', '<', $currentStart->toDateString())
-            ->whereNotIn('order_status', ['void', 'cancelled']);
+                // 2. Previous Window Sales
+                $previousQuery = Order::allStores()
+                    ->where('tenant_id', $tenantId)
+                    ->where('order_date', '>=', $previousStart->toDateString())
+                    ->where('order_date', '<', $currentStart->toDateString())
+                    ->whereNotIn('order_status', ['void', 'cancelled']);
 
-        if ($storeId !== null) {
-            $previousQuery->where('store_id', $storeId);
-        }
+                if ($storeId !== null) {
+                    $previousQuery->where('store_id', $storeId);
+                }
 
-        $previousRevenue = (string) $previousQuery->sum('order_amount');
+                $previousRevenue = (string) $previousQuery->sum('order_amount');
+
+                return [$currentRevenue, $currentOrders, $previousRevenue];
+            }
+        );
 
         // 3. Growth Rate Calculation
         $currentRevNum = bcadd($currentRevenue, '0', 2);

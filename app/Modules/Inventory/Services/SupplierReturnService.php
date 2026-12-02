@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Inventory\Services;
 
+use App\Core\Context\TenantContext;
 use App\Enums\IngredientStockMovementTypeEnum;
 use App\Enums\StockMovementType;
 use App\Enums\SupplierReturnStatusEnum;
@@ -62,83 +63,80 @@ class SupplierReturnService
      */
     public function createDraft(int $tenantId, int $storeId, array $data, int $userId): SupplierReturn
     {
-        // @tenant-bypass: maintenance
-        $store = Store::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $storeId)
-            ->first();
+        return app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $storeId, $data, $userId): SupplierReturn {
+            $store = Store::where('tenant_id', $tenantId)
+                ->where('id', $storeId)
+                ->first();
 
-        if (! $store) {
-            throw new InvalidArgumentException("Cabang #{$storeId} tidak ditemukan untuk tenant ini.");
-        }
+            if (! $store) {
+                throw new InvalidArgumentException("Cabang #{$storeId} tidak ditemukan untuk tenant ini.");
+            }
 
-        if (empty($data['items'])) {
-            throw new InvalidArgumentException('Dokumen retur supplier wajib memiliki minimal 1 item.');
-        }
+            if (empty($data['items'])) {
+                throw new InvalidArgumentException('Dokumen retur supplier wajib memiliki minimal 1 item.');
+            }
 
-        $idempotencyKey = $data['idempotency_key'] ?? (string) Str::uuid();
+            $idempotencyKey = $data['idempotency_key'] ?? (string) Str::uuid();
 
-        // Idempotency check
-        // @tenant-bypass: maintenance
-        $existing = SupplierReturn::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('idempotency_key', $idempotencyKey)
-            ->first();
+            // Idempotency check
+            $existing = SupplierReturn::where('tenant_id', $tenantId)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
 
-        if ($existing) {
-            return $existing->load('items');
-        }
+            if ($existing) {
+                return $existing->load('items');
+            }
 
-        return DB::transaction(function () use ($tenantId, $storeId, $data, $userId, $idempotencyKey) {
-            $returnNumber = $data['return_number'] ?? $this->generateReturnNumber($tenantId, $storeId);
+            return DB::transaction(function () use ($tenantId, $storeId, $data, $userId, $idempotencyKey) {
+                $returnNumber = $data['return_number'] ?? $this->generateReturnNumber($tenantId, $storeId);
 
-            $goodsReceiptId = isset($data['goods_receipt_id']) ? (int) $data['goods_receipt_id'] : null;
-            if ($goodsReceiptId !== null) {
-                // @tenant-bypass: maintenance
-                $gr = GoodsReceipt::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('id', $goodsReceiptId)
-                    ->first();
-                if (! $gr) {
-                    throw new InvalidArgumentException("Dokumen Goods Receipt #{$goodsReceiptId} tidak ditemukan untuk tenant ini.");
+                $goodsReceiptId = isset($data['goods_receipt_id']) ? (int) $data['goods_receipt_id'] : null;
+                if ($goodsReceiptId !== null) {
+                    $gr = GoodsReceipt::allStores()
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $goodsReceiptId)
+                        ->first();
+                    if (! $gr) {
+                        throw new InvalidArgumentException("Dokumen Goods Receipt #{$goodsReceiptId} tidak ditemukan untuk tenant ini.");
+                    }
                 }
-            }
 
-            $return = SupplierReturn::create([
-                'tenant_id' => $tenantId,
-                'store_id' => $storeId,
-                'return_number' => $returnNumber,
-                'idempotency_key' => $idempotencyKey,
-                'goods_receipt_id' => $goodsReceiptId,
-                'supplier_name' => $data['supplier_name'] ?? null,
-                'supplier_reference' => $data['supplier_reference'] ?? null,
-                'status' => SupplierReturnStatusEnum::Draft,
-                'returned_at' => $data['returned_at'] ?? now(),
-                'created_by' => $userId,
-                'reason' => $data['reason'] ?? null,
-                'notes' => $data['notes'] ?? null,
-            ]);
+                $return = SupplierReturn::create([
+                    'tenant_id' => $tenantId,
+                    'store_id' => $storeId,
+                    'return_number' => $returnNumber,
+                    'idempotency_key' => $idempotencyKey,
+                    'goods_receipt_id' => $goodsReceiptId,
+                    'supplier_name' => $data['supplier_name'] ?? null,
+                    'supplier_reference' => $data['supplier_reference'] ?? null,
+                    'status' => SupplierReturnStatusEnum::Draft,
+                    'returned_at' => $data['returned_at'] ?? now(),
+                    'created_by' => $userId,
+                    'reason' => $data['reason'] ?? null,
+                    'notes' => $data['notes'] ?? null,
+                ]);
 
-            foreach ($data['items'] as $itemData) {
-                $this->validateAndCreateItem($return, $itemData);
-            }
+                foreach ($data['items'] as $itemData) {
+                    $this->validateAndCreateItem($return, $itemData);
+                }
 
-            $this->auditTrailService->log(
-                tenantId: $tenantId,
-                action: 'inventory.supplier_return.created',
-                userId: $userId,
-                storeId: $storeId,
-                subjectType: SupplierReturn::class,
-                subjectId: (int) $return->id,
-                description: "Draft retur pembelian #{$return->return_number} dibuat untuk cabang #{$storeId}",
-                metadata: [
-                    'return_number' => $return->return_number,
-                    'supplier_name' => $return->supplier_name,
-                    'items_count' => count($data['items']),
-                ]
-            );
+                $this->auditTrailService->log(
+                    tenantId: $tenantId,
+                    action: 'inventory.supplier_return.created',
+                    userId: $userId,
+                    storeId: $storeId,
+                    subjectType: SupplierReturn::class,
+                    subjectId: (int) $return->id,
+                    description: "Draft retur pembelian #{$return->return_number} dibuat untuk cabang #{$storeId}",
+                    metadata: [
+                        'return_number' => $return->return_number,
+                        'supplier_name' => $return->supplier_name,
+                        'items_count' => count($data['items']),
+                    ]
+                );
 
-            return $return->load('items');
+                return $return->load('items');
+            });
         });
     }
 
@@ -155,11 +153,9 @@ class SupplierReturnService
      */
     public function updateDraft(SupplierReturn $return, array $data, int $userId): SupplierReturn
     {
-        return DB::transaction(function () use ($return, $data, $userId) {
+        return app(TenantContext::class)->runAs((int) $return->tenant_id, (int) $return->store_id, fn () => DB::transaction(function () use ($return, $data, $userId) {
             /** @var SupplierReturn $locked */
-            // @tenant-bypass: maintenance
-            $locked = SupplierReturn::withoutGlobalScopes()
-                ->where('tenant_id', $return->tenant_id)
+            $locked = SupplierReturn::where('tenant_id', $return->tenant_id)
                 ->where('id', $return->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -197,7 +193,7 @@ class SupplierReturnService
             );
 
             return $locked->fresh(['items']) ?? $locked;
-        });
+        }));
     }
 
     /**
@@ -205,11 +201,9 @@ class SupplierReturnService
      */
     public function cancelDraft(SupplierReturn $return, int $userId, ?string $reason = null): SupplierReturn
     {
-        return DB::transaction(function () use ($return, $userId, $reason) {
+        return app(TenantContext::class)->runAs((int) $return->tenant_id, (int) $return->store_id, fn () => DB::transaction(function () use ($return, $userId, $reason) {
             /** @var SupplierReturn $locked */
-            // @tenant-bypass: maintenance
-            $locked = SupplierReturn::withoutGlobalScopes()
-                ->where('tenant_id', $return->tenant_id)
+            $locked = SupplierReturn::where('tenant_id', $return->tenant_id)
                 ->where('id', $return->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -238,7 +232,7 @@ class SupplierReturnService
             );
 
             return $locked;
-        });
+        }));
     }
 
     /**
@@ -247,11 +241,9 @@ class SupplierReturnService
      */
     public function postReturn(SupplierReturn $return, int $userId): SupplierReturn
     {
-        return DB::transaction(function () use ($return, $userId) {
+        return app(TenantContext::class)->runAs((int) $return->tenant_id, (int) $return->store_id, fn () => DB::transaction(function () use ($return, $userId) {
             /** @var SupplierReturn $locked */
-            // @tenant-bypass: maintenance
-            $locked = SupplierReturn::withoutGlobalScopes()
-                ->where('tenant_id', $return->tenant_id)
+            $locked = SupplierReturn::where('tenant_id', $return->tenant_id)
                 ->where('id', $return->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -335,7 +327,7 @@ class SupplierReturnService
             );
 
             return $locked->fresh(['items.product', 'items.ingredient']) ?? $locked;
-        });
+        }));
     }
 
     /**
@@ -344,11 +336,9 @@ class SupplierReturnService
      */
     public function reverseReturn(SupplierReturn $return, int $userId, string $reason): SupplierReturn
     {
-        return DB::transaction(function () use ($return, $userId, $reason) {
+        return app(TenantContext::class)->runAs((int) $return->tenant_id, (int) $return->store_id, fn () => DB::transaction(function () use ($return, $userId, $reason) {
             /** @var SupplierReturn $locked */
-            // @tenant-bypass: maintenance
-            $locked = SupplierReturn::withoutGlobalScopes()
-                ->where('tenant_id', $return->tenant_id)
+            $locked = SupplierReturn::where('tenant_id', $return->tenant_id)
                 ->where('id', $return->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -415,8 +405,12 @@ class SupplierReturnService
             );
 
             return $locked->fresh(['items.product', 'items.ingredient']) ?? $locked;
-        });
+        }));
     }
+
+    // =========================================================================
+    // HELPER INTERNAL METHODS
+    // =========================================================================
 
     /**
      * Validasi dan simpan item baris retur supplier.
@@ -441,20 +435,24 @@ class SupplierReturnService
 
         // Pastikan entitas ada dan milik tenant yang sama
         if ($itemType === 'product') {
-            // @tenant-bypass: maintenance
-            $product = Product::withoutGlobalScopes()
-                ->where('tenant_id', $return->tenant_id)
-                ->where('id', $productId)
-                ->first();
+            $product = app(TenantContext::class)->runAs(
+                (int) $return->tenant_id,
+                (int) $return->store_id,
+                fn () => Product::where('tenant_id', $return->tenant_id)
+                    ->where('id', $productId)
+                    ->first()
+            );
             if (! $product) {
                 throw new InvalidArgumentException("Produk #{$productId} tidak ditemukan untuk tenant ini.");
             }
         } else {
-            // @tenant-bypass: maintenance
-            $ingredient = Ingredient::withoutGlobalScopes()
-                ->where('tenant_id', $return->tenant_id)
-                ->where('id', $ingredientId)
-                ->first();
+            $ingredient = app(TenantContext::class)->runAs(
+                (int) $return->tenant_id,
+                (int) $return->store_id,
+                fn () => Ingredient::where('tenant_id', $return->tenant_id)
+                    ->where('id', $ingredientId)
+                    ->first()
+            );
             if (! $ingredient) {
                 throw new InvalidArgumentException("Bahan baku #{$ingredientId} tidak ditemukan untuk tenant ini.");
             }

@@ -59,7 +59,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property int|null $email_uniqueness_key
  * @property array<int|string, mixed>|string|null $two_factor_recovery_codes
  */
-class User extends Authenticatable implements \Illuminate\Contracts\Auth\MustVerifyEmail
+class User extends Authenticatable implements \App\Core\Contracts\TenantActorInterface, \Illuminate\Contracts\Auth\MustVerifyEmail
 {
     use AssignsTenant;
     use HasApiTokens;
@@ -127,6 +127,31 @@ class User extends Authenticatable implements \Illuminate\Contracts\Auth\MustVer
     public function hasTwoFactorEnabled(): bool
     {
         return ! empty($this->two_factor_secret) && $this->two_factor_confirmed_at !== null;
+    }
+
+    public function getId(): int
+    {
+        return (int) $this->id;
+    }
+
+    public function getTenantId(): int
+    {
+        return (int) $this->tenant_id;
+    }
+
+    public function getStoreId(): ?int
+    {
+        return $this->store_id !== null ? (int) $this->store_id : null;
+    }
+
+    public function getName(): string
+    {
+        return (string) $this->name;
+    }
+
+    public function getRoleId(): ?int
+    {
+        return $this->role_id !== null ? (int) $this->role_id : null;
     }
 
     public function setStoreIdAttribute(mixed $value): void

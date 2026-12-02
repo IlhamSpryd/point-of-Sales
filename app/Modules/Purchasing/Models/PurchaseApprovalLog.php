@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Purchasing\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Role;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -30,6 +30,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 class PurchaseApprovalLog extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     public const UPDATED_AT = null;
@@ -74,12 +75,9 @@ class PurchaseApprovalLog extends Model
         return $this->morphTo();
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function actor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'actor_id');
+        return $this->belongsToUser('actor_id');
     }
 
     /**

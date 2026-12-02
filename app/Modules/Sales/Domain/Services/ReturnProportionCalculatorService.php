@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Sales\Domain\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\OrderReturn;
 
@@ -21,10 +22,13 @@ class ReturnProportionCalculatorService
         $orderTax = (string) ($order->tax_amount ?? '0.00');
         $orderServiceCharge = (string) ($order->service_charge_amount ?? '0.00');
 
-        $priorReturns = OrderReturn::withoutGlobalScopes()
-            ->where('order_id', $order->id)
-            ->where('status', OrderReturn::STATUS_COMPLETED)
-            ->get();
+        $priorReturns = app(TenantContext::class)->runAs(
+            (int) $order->tenant_id,
+            (int) $order->store_id,
+            fn () => OrderReturn::where('order_id', $order->id)
+                ->where('status', OrderReturn::STATUS_COMPLETED)
+                ->get()
+        );
 
         $priorDiscount = '0.00';
         $priorTax = '0.00';

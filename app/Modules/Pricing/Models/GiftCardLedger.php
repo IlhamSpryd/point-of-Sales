@@ -6,8 +6,8 @@ namespace App\Modules\Pricing\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use App\Modules\Pricing\Enums\GiftCardLedgerTypeEnum;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -26,6 +26,7 @@ class GiftCardLedger extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     public $timestamps = false;
@@ -62,11 +63,8 @@ class GiftCardLedger extends Model
         return $this->belongsTo(GiftCard::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function actorUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'actor_user_id');
+        return $this->belongsToUser('actor_user_id');
     }
 }

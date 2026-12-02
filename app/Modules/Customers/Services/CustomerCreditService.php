@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Customers\DataTransferObjects\CreditEvaluationResultDto;
 use App\Modules\Customers\Enums\CreditEvaluationStatusEnum;
 use App\Modules\Customers\Enums\CreditStatusEnum;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Customers\Models\CustomerCreditAccount;
 use App\Modules\Customers\Models\CustomerCreditLog;
-use App\Modules\Organization\Models\User;
 use App\Platform\Audit\AuditLoggerInterface;
 use Carbon\Carbon;
 use DomainException;
@@ -191,7 +191,7 @@ class CustomerCreditService
      * Mereservasi eksposur kredit saat konfirmasi Sales Order (CONFIRMED).
      * Mengunci record CustomerCreditAccount (Deterministic Lock Step 2 A0/A8).
      */
-    public function reserveOrderExposure(\App\Modules\Sales\Models\SalesOrder $salesOrder, User $actor, bool $allowOverride = false, ?string $overrideReason = null): void
+    public function reserveOrderExposure(\App\Modules\Sales\Models\SalesOrder $salesOrder, TenantActorInterface $actor, bool $allowOverride = false, ?string $overrideReason = null): void
     {
         $tenantId = (int) $salesOrder->tenant_id;
         $customerId = (int) $salesOrder->customer_id;
@@ -214,7 +214,7 @@ class CustomerCreditService
             if ($allowOverride) {
                 // Verifikasi otorisasi override kredit
                 if (! Gate::forUser($actor)->allows('overrideCredit', [Customer::class, $salesOrder->customer])) {
-                    throw new DomainException("User '{$actor->name}' is not authorized (missing 'credit.override' permission) to override credit for this order.");
+                    throw new DomainException("User '{$actor->getName()}' is not authorized (missing 'credit.override' permission) to override credit for this order.");
                 }
 
                 // Catat log override kredit
@@ -232,12 +232,12 @@ class CustomerCreditService
                     ],
                     'reference_type' => \App\Modules\Sales\Models\SalesOrder::class,
                     'reference_id' => $salesOrder->id,
-                    'actor_user_id' => $actor->id,
-                    'reason' => $overrideReason ?: "Disetujui override kredit manual oleh {$actor->name}",
+                    'actor_user_id' => $actor->getId(),
+                    'reason' => $overrideReason ?: "Disetujui override kredit manual oleh {$actor->getName()}",
                 ]);
 
-                $salesOrder->credit_override_approved_by = $actor->id;
-                $salesOrder->credit_override_reason = $overrideReason ?: "Disetujui override kredit manual oleh {$actor->name}";
+                $salesOrder->credit_override_approved_by = $actor->getId();
+                $salesOrder->credit_override_reason = $overrideReason ?: "Disetujui override kredit manual oleh {$actor->getName()}";
             } else {
                 throw new DomainException((string) $eval->reason);
             }
@@ -260,14 +260,14 @@ class CustomerCreditService
             'new_values_json' => ['reserved_exposure' => $newReserved],
             'reference_type' => \App\Modules\Sales\Models\SalesOrder::class,
             'reference_id' => $salesOrder->id,
-            'actor_user_id' => $actor->id,
+            'actor_user_id' => $actor->getId(),
             'reason' => "Reservasi eksposur kredit untuk Sales Order #{$salesOrder->so_number}",
         ]);
 
         $this->auditTrailService->log(
             tenantId: $tenantId,
             action: 'credit.reserve_exposure',
-            userId: $actor->id,
+            userId: $actor->getId(),
             storeId: (int) $salesOrder->store_id,
             subjectType: CustomerCreditAccount::class,
             subjectId: $lockedAccount->id,
@@ -279,7 +279,7 @@ class CustomerCreditService
     /**
      * Melepaskan reservasi eksposur kredit saat Sales Order dibatalkan atau ditutup.
      */
-    public function releaseOrderExposure(\App\Modules\Sales\Models\SalesOrder $salesOrder, User $actor, ?string $reason = null): void
+    public function releaseOrderExposure(\App\Modules\Sales\Models\SalesOrder $salesOrder, TenantActorInterface $actor, ?string $reason = null): void
     {
         $tenantId = (int) $salesOrder->tenant_id;
         $customerId = (int) $salesOrder->customer_id;
@@ -320,14 +320,14 @@ class CustomerCreditService
             'new_values_json' => ['reserved_exposure' => $newReserved],
             'reference_type' => \App\Modules\Sales\Models\SalesOrder::class,
             'reference_id' => $salesOrder->id,
-            'actor_user_id' => $actor->id,
+            'actor_user_id' => $actor->getId(),
             'reason' => $reason ?: "Pelepasan reservasi kredit SO #{$salesOrder->so_number}",
         ]);
 
         $this->auditTrailService->log(
             tenantId: $tenantId,
             action: 'credit.release_exposure',
-            userId: $actor->id,
+            userId: $actor->getId(),
             storeId: (int) $salesOrder->store_id,
             subjectType: CustomerCreditAccount::class,
             subjectId: $lockedAccount->id,
@@ -339,9 +339,9 @@ class CustomerCreditService
     /**
      * Mengubah batas kredit (Credit Limit) pelanggan.
      */
-    public function updateCreditLimit(int $customerId, string $newLimit, User $actor, string $reason): CustomerCreditAccount
+    public function updateCreditLimit(int $customerId, string $newLimit, TenantActorInterface $actor, string $reason): CustomerCreditAccount
     {
-        $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
 
         return $this->tenantContext->runAs($tenantId, null, fn () => DB::transaction(function () use ($tenantId, $customerId, $newLimit, $actor, $reason) {
             $customer = Customer::query()->where('tenant_id', $tenantId)->findOrFail($customerId);
@@ -360,7 +360,7 @@ class CustomerCreditService
             $formattedNewLimit = bcadd(bc_num($newLimit), '0', 2);
 
             $locked->credit_limit = $formattedNewLimit;
-            $locked->updated_by_user_id = $actor->id;
+            $locked->updated_by_user_id = $actor->getId();
             $locked->save();
 
             CustomerCreditLog::create([
@@ -369,14 +369,14 @@ class CustomerCreditService
                 'event_type' => 'LIMIT_CHANGED',
                 'old_values_json' => ['credit_limit' => $oldLimit],
                 'new_values_json' => ['credit_limit' => $formattedNewLimit],
-                'actor_user_id' => $actor->id,
+                'actor_user_id' => $actor->getId(),
                 'reason' => $reason,
             ]);
 
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'credit.update_limit',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: null,
                 subjectType: CustomerCreditAccount::class,
                 subjectId: $locked->id,
@@ -391,9 +391,9 @@ class CustomerCreditService
     /**
      * Mengubah termin pembayaran dan toleransi jatuh tempo (Grace Period).
      */
-    public function updateCreditTerms(int $customerId, int $paymentTermsDays, int $gracePeriodDays, User $actor, string $reason): CustomerCreditAccount
+    public function updateCreditTerms(int $customerId, int $paymentTermsDays, int $gracePeriodDays, TenantActorInterface $actor, string $reason): CustomerCreditAccount
     {
-        $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
 
         return $this->tenantContext->runAs($tenantId, null, fn () => DB::transaction(function () use ($tenantId, $customerId, $paymentTermsDays, $gracePeriodDays, $actor, $reason) {
             $customer = Customer::query()->where('tenant_id', $tenantId)->findOrFail($customerId);
@@ -415,7 +415,7 @@ class CustomerCreditService
 
             $locked->payment_terms_days = max(0, $paymentTermsDays);
             $locked->grace_period_days = max(0, $gracePeriodDays);
-            $locked->updated_by_user_id = $actor->id;
+            $locked->updated_by_user_id = $actor->getId();
             $locked->save();
 
             CustomerCreditLog::create([
@@ -427,7 +427,7 @@ class CustomerCreditService
                     'payment_terms_days' => $locked->payment_terms_days,
                     'grace_period_days' => $locked->grace_period_days,
                 ],
-                'actor_user_id' => $actor->id,
+                'actor_user_id' => $actor->getId(),
                 'reason' => $reason,
             ]);
 
@@ -438,9 +438,9 @@ class CustomerCreditService
     /**
      * Mengubah status kredit pelanggan (ACTIVE, ON_HOLD, SUSPENDED).
      */
-    public function setCreditStatus(int $customerId, CreditStatusEnum $status, User $actor, string $reason): CustomerCreditAccount
+    public function setCreditStatus(int $customerId, CreditStatusEnum $status, TenantActorInterface $actor, string $reason): CustomerCreditAccount
     {
-        $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
 
         return $this->tenantContext->runAs($tenantId, null, fn () => DB::transaction(function () use ($tenantId, $customerId, $status, $actor, $reason) {
             $customer = Customer::query()->where('tenant_id', $tenantId)->findOrFail($customerId);
@@ -457,7 +457,7 @@ class CustomerCreditService
 
             $oldStatus = $locked->credit_status;
             $locked->credit_status = $status;
-            $locked->updated_by_user_id = $actor->id;
+            $locked->updated_by_user_id = $actor->getId();
             $locked->save();
 
             $eventType = $status->isBlocked() ? 'STATUS_HOLD' : 'STATUS_RELEASE';
@@ -468,14 +468,14 @@ class CustomerCreditService
                 'event_type' => $eventType,
                 'old_values_json' => ['credit_status' => $oldStatus->value],
                 'new_values_json' => ['credit_status' => $status->value],
-                'actor_user_id' => $actor->id,
+                'actor_user_id' => $actor->getId(),
                 'reason' => $reason,
             ]);
 
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'credit.set_status',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: null,
                 subjectType: CustomerCreditAccount::class,
                 subjectId: $locked->id,

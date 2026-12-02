@@ -6,9 +6,9 @@ namespace App\Modules\Purchasing\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\DebitNoteStatusEnum;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -45,6 +45,7 @@ class PurchaseDebitNote extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'purchase_debit_notes';
@@ -97,12 +98,9 @@ class PurchaseDebitNote extends Model
         return $this->belongsTo(PurchaseReturn::class, 'purchase_return_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
     /**

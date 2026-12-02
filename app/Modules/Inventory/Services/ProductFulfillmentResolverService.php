@@ -242,7 +242,7 @@ class ProductFulfillmentResolverService
             return [];
         }
 
-        return DB::transaction(function () use ($tenantId, $storeId, $orderId, $requiredIngredients, $userId) {
+        return app(TenantContext::class)->runAs($tenantId, $storeId, fn () => DB::transaction(function () use ($tenantId, $storeId, $orderId, $requiredIngredients, $userId) {
             // Sort keys by ingredient_id for canonical anti-deadlock ordering
             ksort($requiredIngredients);
             $results = [];
@@ -252,8 +252,7 @@ class ProductFulfillmentResolverService
                 $this->ensureIngredientBalanceExists($tenantId, $storeId, $ingredientId);
 
                 /** @var IngredientStockBalance|null $balance */
-                $balance = IngredientStockBalance::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $balance = IngredientStockBalance::where('tenant_id', $tenantId)
                     ->where('store_id', $storeId)
                     ->where('ingredient_id', $ingredientId)
                     ->lockForUpdate()
@@ -266,7 +265,7 @@ class ProductFulfillmentResolverService
                 $idempotencyKey = "jit_bom:{$tenantId}:{$storeId}:order:{$orderId}:ing:{$ingredientId}:".Str::uuid()->toString();
 
                 // Catat mutasi keluar di ingredient_stock_movements (SALE_CONSUMPTION)
-                $movement = IngredientStockMovement::withoutGlobalScopes()->create([
+                $movement = IngredientStockMovement::create([
                     'tenant_id' => $tenantId,
                     'store_id' => $storeId,
                     'ingredient_id' => $ingredientId,
@@ -311,7 +310,7 @@ class ProductFulfillmentResolverService
             }
 
             return $results;
-        });
+        }));
     }
 
     /**
@@ -345,7 +344,7 @@ class ProductFulfillmentResolverService
             return [];
         }
 
-        return DB::transaction(function () use ($tenantId, $storeId, $orderId, $requiredIngredients, $userId, $reason) {
+        return app(TenantContext::class)->runAs($tenantId, $storeId, fn () => DB::transaction(function () use ($tenantId, $storeId, $orderId, $requiredIngredients, $userId, $reason) {
             ksort($requiredIngredients);
             $results = [];
 
@@ -353,8 +352,7 @@ class ProductFulfillmentResolverService
                 $this->ensureIngredientBalanceExists($tenantId, $storeId, $ingredientId);
 
                 /** @var IngredientStockBalance|null $balance */
-                $balance = IngredientStockBalance::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $balance = IngredientStockBalance::where('tenant_id', $tenantId)
                     ->where('store_id', $storeId)
                     ->where('ingredient_id', $ingredientId)
                     ->lockForUpdate()
@@ -367,7 +365,7 @@ class ProductFulfillmentResolverService
                 $idempotencyKey = "void_restore:{$tenantId}:{$storeId}:order:{$orderId}:ing:{$ingredientId}:".Str::uuid()->toString();
 
                 // Catat mutasi kompensasi masuk di ingredient_stock_movements (VOID_RESTORE)
-                $movement = IngredientStockMovement::withoutGlobalScopes()->create([
+                $movement = IngredientStockMovement::create([
                     'tenant_id' => $tenantId,
                     'store_id' => $storeId,
                     'ingredient_id' => $ingredientId,
@@ -410,7 +408,7 @@ class ProductFulfillmentResolverService
             }
 
             return $results;
-        });
+        }));
     }
 
     /**
@@ -425,49 +423,49 @@ class ProductFulfillmentResolverService
      */
     public function aggregateRequiredIngredients(int $tenantId, array $items): array
     {
-        $totals = [];
+        return app(TenantContext::class)->runAs($tenantId, null, function () use ($tenantId, $items) {
+            $totals = [];
 
-        foreach ($items as $item) {
-            $productId = (int) $item['product_id'];
-            $itemQty = bcadd((string) (float) $item['quantity'], '0', 4);
+            foreach ($items as $item) {
+                $productId = (int) $item['product_id'];
+                $itemQty = bcadd((string) (float) $item['quantity'], '0', 4);
 
-            // 1. Resep dasar produk jadi (product_ingredients)
-            $productIngredients = ProductIngredient::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('product_id', $productId)
-                ->get();
-
-            foreach ($productIngredients as $pi) {
-                $ingId = (int) $pi->ingredient_id;
-                $portion = (string) (float) $pi->quantity_required;
-                $needed = bcmul($portion, $itemQty, 4);
-
-                $totals[$ingId] = isset($totals[$ingId])
-                    ? bcadd($totals[$ingId], $needed, 4)
-                    : $needed;
-            }
-
-            // 2. Resep tambahan modifier (modifier_ingredients)
-            $modifierIds = $item['modifier_ids'] ?? [];
-            if (! empty($modifierIds)) {
-                $modifierIngredients = ModifierIngredient::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->whereIn('modifier_id', $modifierIds)
+                // 1. Resep dasar produk jadi (product_ingredients)
+                $productIngredients = ProductIngredient::where('tenant_id', $tenantId)
+                    ->where('product_id', $productId)
                     ->get();
 
-                foreach ($modifierIngredients as $mi) {
-                    $ingId = (int) $mi->ingredient_id;
-                    $portion = (string) (float) $mi->quantity_required;
+                foreach ($productIngredients as $pi) {
+                    $ingId = (int) $pi->ingredient_id;
+                    $portion = (string) (float) $pi->quantity_required;
                     $needed = bcmul($portion, $itemQty, 4);
 
                     $totals[$ingId] = isset($totals[$ingId])
                         ? bcadd($totals[$ingId], $needed, 4)
                         : $needed;
                 }
-            }
-        }
 
-        return $totals;
+                // 2. Resep tambahan modifier (modifier_ingredients)
+                $modifierIds = $item['modifier_ids'] ?? [];
+                if (! empty($modifierIds)) {
+                    $modifierIngredients = ModifierIngredient::where('tenant_id', $tenantId)
+                        ->whereIn('modifier_id', $modifierIds)
+                        ->get();
+
+                    foreach ($modifierIngredients as $mi) {
+                        $ingId = (int) $mi->ingredient_id;
+                        $portion = (string) (float) $mi->quantity_required;
+                        $needed = bcmul($portion, $itemQty, 4);
+
+                        $totals[$ingId] = isset($totals[$ingId])
+                            ? bcadd($totals[$ingId], $needed, 4)
+                            : $needed;
+                    }
+                }
+            }
+
+            return $totals;
+        });
     }
 
     private function ensureIngredientBalanceExists(int $tenantId, int $storeId, int $ingredientId): void

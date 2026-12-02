@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -32,6 +32,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class CustomerCreditLog extends Model
 {
     use AssignsTenant, ScopedToTenant;
+    use HasUserRelation;
 
     public const UPDATED_AT = null;
 
@@ -67,11 +68,8 @@ class CustomerCreditLog extends Model
         return $this->belongsTo(Customer::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function actor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'actor_user_id');
+        return $this->belongsToUser('actor_user_id');
     }
 }

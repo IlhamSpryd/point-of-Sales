@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Purchasing\Services;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\InvoiceMatchingStatusEnum;
 use App\Enums\InvoiceSettlementStatusEnum;
 use App\Enums\PoInvoicingStatusEnum;
 use App\Enums\SupplierInvoiceStatusEnum;
 use App\Modules\Organization\Models\Setting;
-use App\Modules\Organization\Models\User;
 use App\Modules\Purchasing\Models\AccountingPayableOutbox;
 use App\Modules\Purchasing\Models\GoodsReceivedNoteLine;
 use App\Modules\Purchasing\Models\PurchaseOrder;
@@ -65,9 +65,9 @@ class SupplierInvoiceMatchingService
     public function createSupplierInvoice(
         array $headerData,
         array $linesData,
-        User $actor
+        TenantActorInterface $actor
     ): SupplierInvoice {
-        $tenantId = (int) $actor->tenant_id;
+        $tenantId = (int) $actor->getTenantId();
         $supplierId = (int) $headerData['supplier_id'];
         $storeId = (int) $headerData['store_id'];
         $rawInvoiceNumber = trim((string) $headerData['supplier_invoice_number']);
@@ -217,7 +217,7 @@ class SupplierInvoiceMatchingService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier_invoice.created',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: SupplierInvoice::class,
                 subjectId: $invoice->id,
                 description: "Supplier invoice #{$invoice->internal_invoice_number} ({$invoice->supplier_invoice_number}) recorded.",
@@ -245,7 +245,7 @@ class SupplierInvoiceMatchingService
     public function performThreeWayMatching(
         SupplierInvoice $invoice,
         array $matchesPlan,
-        User $actor
+        TenantActorInterface $actor
     ): SupplierInvoice {
         if ($invoice->isApprovedPayable() || $invoice->isCancelled()) {
             throw new DomainException("Invoice with status {$invoice->status->value} cannot be re-matched.");
@@ -377,7 +377,7 @@ class SupplierInvoiceMatchingService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier_invoice.matched',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: SupplierInvoice::class,
                 subjectId: $lockedInvoice->id,
                 description: "3-Way Match reconciliation completed for invoice #{$lockedInvoice->internal_invoice_number} (Status: {$lockedInvoice->status->value}).",
@@ -397,7 +397,7 @@ class SupplierInvoiceMatchingService
      */
     public function approveVariance(
         SupplierInvoice $invoice,
-        User $actor,
+        TenantActorInterface $actor,
         string $approvalNotes
     ): SupplierInvoice {
         if (! $invoice->isVarianceHold()) {
@@ -422,24 +422,24 @@ class SupplierInvoiceMatchingService
             // Tandai seluruh match varians sebagai disetujui
             $lockedInvoice->grnMatches()->update([
                 'is_variance_approved' => true,
-                'variance_approved_by_user_id' => $actor->id,
+                'variance_approved_by_user_id' => $actor->getId(),
                 'variance_approval_notes' => $approvalNotes,
             ]);
 
             // Lepaskan dari Variance Hold
             $lockedInvoice->status = SupplierInvoiceStatusEnum::Submitted;
             $lockedInvoice->matching_status = InvoiceMatchingStatusEnum::Matched;
-            $lockedInvoice->hold_approved_by_user_id = $actor->id;
+            $lockedInvoice->hold_approved_by_user_id = $actor->getId();
             $lockedInvoice->hold_approved_at = now();
             $lockedInvoice->save();
 
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier_invoice.variance_approved',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: SupplierInvoice::class,
                 subjectId: $lockedInvoice->id,
-                description: "Variance on invoice #{$lockedInvoice->internal_invoice_number} approved by {$actor->name}.",
+                description: "Variance on invoice #{$lockedInvoice->internal_invoice_number} approved by {$actor->getName()}.",
                 metadata: ['approval_notes' => $approvalNotes]
             );
 
@@ -454,7 +454,7 @@ class SupplierInvoiceMatchingService
      * 3. Evaluasi dan perbarui invoicing_status pada purchase_orders.
      * 4. Terbitkan rekaman kontrak outbox idempoten ke accounting_payable_outbox menuju M7.
      */
-    public function approvePayable(SupplierInvoice $invoice, User $actor): SupplierInvoice
+    public function approvePayable(SupplierInvoice $invoice, TenantActorInterface $actor): SupplierInvoice
     {
         if ($invoice->isApprovedPayable()) {
             throw new DomainException("Invoice #{$invoice->internal_invoice_number} is already in Approved Payable status.");
@@ -531,7 +531,7 @@ class SupplierInvoiceMatchingService
             // 3. Ubah status Faktur menjadi Approved Payable
             $lockedInvoice->status = SupplierInvoiceStatusEnum::ApprovedPayable;
             $lockedInvoice->approved_payable_at = now();
-            $lockedInvoice->approved_payable_by_user_id = $actor->id;
+            $lockedInvoice->approved_payable_by_user_id = $actor->getId();
             $lockedInvoice->save();
 
             // 4. Terbitkan Kontrak Integrasi Outbox M5 -> M7 (AT-17)
@@ -582,7 +582,7 @@ class SupplierInvoiceMatchingService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'supplier_invoice.approved_payable',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: SupplierInvoice::class,
                 subjectId: $lockedInvoice->id,
                 description: "Supplier invoice #{$lockedInvoice->internal_invoice_number} approved as payable (Approved Payable). AP outbox contract published to M7.",
@@ -600,20 +600,20 @@ class SupplierInvoiceMatchingService
     /**
      * Membatalkan faktur pemasok.
      */
-    public function cancelSupplierInvoice(SupplierInvoice $invoice, User $actor, string $reason): SupplierInvoice
+    public function cancelSupplierInvoice(SupplierInvoice $invoice, TenantActorInterface $actor, string $reason): SupplierInvoice
     {
         if ($invoice->isApprovedPayable()) {
             throw new DomainException('Invoices approved as payable cannot be cancelled directly.');
         }
 
         $invoice->status = SupplierInvoiceStatusEnum::Cancelled;
-        $invoice->notes = ($invoice->notes ? $invoice->notes."\n" : '')."Cancelled by {$actor->name}: {$reason}";
+        $invoice->notes = ($invoice->notes ? $invoice->notes."\n" : '')."Cancelled by {$actor->getName()}: {$reason}";
         $invoice->save();
 
         $this->auditTrailService->log(
             tenantId: (int) $invoice->tenant_id,
             action: 'supplier_invoice.cancelled',
-            userId: $actor->id,
+            userId: $actor->getId(),
             subjectType: SupplierInvoice::class,
             subjectId: $invoice->id,
             description: "Invoice #{$invoice->internal_invoice_number} cancelled.",

@@ -43,10 +43,13 @@ class GeneralLedgerInquiryService
             throw new DomainException('TenantContext tidak valid.');
         }
 
-        $account = ChartOfAccount::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $accountId)
-            ->firstOrFail();
+        $account = $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn (): ChartOfAccount => ChartOfAccount::where('tenant_id', $tenantId)
+                ->where('id', $accountId)
+                ->firstOrFail()
+        );
 
         $startStr = Carbon::parse($startDate)->toDateString();
         $endStr = Carbon::parse($endDate)->toDateString();
@@ -73,21 +76,22 @@ class GeneralLedgerInquiryService
             : bcsub(bc_num($priorCredit), bc_num($priorDebit), 2);
 
         // 2. Ambil mutasi dalam periode
-        $linesQuery = JournalLine::withoutTenantScope()
-            ->with(['journalEntry'])
-            ->where('tenant_id', $tenantId)
-            ->where('account_id', $accountId)
-            ->whereHas('journalEntry', function ($q) use ($startStr, $endStr) {
-                $q->where('status', 'POSTED')
-                    ->whereBetween('posting_date', [$startStr, $endStr]);
-            })
-            ->orderBy('id');
+        $rawLines = $this->tenantContext->runAs($tenantId, $this->tenantContext->getStoreId(), function () use ($tenantId, $accountId, $startStr, $endStr, $storeId) {
+            $linesQuery = JournalLine::with(['journalEntry'])
+                ->where('tenant_id', $tenantId)
+                ->where('account_id', $accountId)
+                ->whereHas('journalEntry', function ($q) use ($startStr, $endStr) {
+                    $q->where('status', 'POSTED')
+                        ->whereBetween('posting_date', [$startStr, $endStr]);
+                })
+                ->orderBy('id');
 
-        if ($storeId !== null) {
-            $linesQuery->where('store_id', $storeId);
-        }
+            if ($storeId !== null) {
+                $linesQuery->where('store_id', $storeId);
+            }
 
-        $rawLines = $linesQuery->get();
+            return $linesQuery->get();
+        });
 
         // 3. Kalkulasi running balance
         $currentBalance = $openingBalance;

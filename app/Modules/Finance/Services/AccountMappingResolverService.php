@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Finance\Exceptions\UnresolvableAccountMappingException;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\PostingRuleLine;
@@ -24,11 +25,14 @@ class AccountMappingResolverService
     {
         // 1. Jika sudah ada account_id terpasang pada baris aturan
         if ($line->account_id !== null) {
-            $account = ChartOfAccount::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
-                ->where('id', $line->account_id)
-                ->where('is_active', true)
-                ->first();
+            $account = app(TenantContext::class)->runAs(
+                $tenantId,
+                app(TenantContext::class)->getStoreId(),
+                fn () => ChartOfAccount::where('tenant_id', $tenantId)
+                    ->where('id', $line->account_id)
+                    ->where('is_active', true)
+                    ->first()
+            );
 
             if ($account && $account->is_postable) {
                 return $account->id;

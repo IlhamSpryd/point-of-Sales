@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\StoreProductAssortment;
 use Illuminate\Database\Eloquent\Collection;
@@ -29,7 +30,7 @@ class StoreAssortmentService
         ?int $variantId = null,
         ?float $priceOverride = null
     ): StoreProductAssortment {
-        return DB::transaction(function () use (
+        return app(TenantContext::class)->runAs($tenantId, $storeId, fn () => DB::transaction(function () use (
             $tenantId,
             $storeId,
             $productId,
@@ -38,7 +39,7 @@ class StoreAssortmentService
             $priceOverride
         ) {
             /** @var StoreProductAssortment $assortment */
-            $assortment = StoreProductAssortment::withoutGlobalScopes()->updateOrCreate(
+            $assortment = StoreProductAssortment::updateOrCreate(
                 [
                     'tenant_id' => $tenantId,
                     'store_id' => $storeId,
@@ -53,7 +54,7 @@ class StoreAssortmentService
             );
 
             return $assortment;
-        });
+        }));
     }
 
     /**
@@ -65,24 +66,24 @@ class StoreAssortmentService
         int $productId,
         ?int $variantId = null
     ): bool {
-        // Cek record spesifik di store_product_assortments
-        $assortment = StoreProductAssortment::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('store_id', $storeId)
-            ->where('product_id', $productId)
-            ->where('product_variant_id', $variantId)
-            ->first();
+        return app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $storeId, $productId, $variantId): bool {
+            // Cek record spesifik di store_product_assortments
+            $assortment = StoreProductAssortment::where('tenant_id', $tenantId)
+                ->where('store_id', $storeId)
+                ->where('product_id', $productId)
+                ->where('product_variant_id', $variantId)
+                ->first();
 
-        if ($assortment !== null) {
-            return (bool) $assortment->is_available;
-        }
+            if ($assortment !== null) {
+                return (bool) $assortment->is_available;
+            }
 
-        // Jika tidak ada record spesifik assortment, cek apakah produk induk aktif
-        return Product::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $productId)
-            ->where('is_active', true)
-            ->exists();
+            // Jika tidak ada record spesifik assortment, cek apakah produk induk aktif
+            return Product::where('tenant_id', $tenantId)
+                ->where('id', $productId)
+                ->where('is_active', true)
+                ->exists();
+        });
     }
 
     /**
@@ -95,29 +96,30 @@ class StoreAssortmentService
         int $storeId,
         ?string $search = null
     ): Collection {
-        $query = Product::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            // Exclude produk yang eksplisit dinonaktifkan pada cabang ini
-            ->whereNotExists(function ($subQuery) use ($tenantId, $storeId) {
-                $subQuery->select(DB::raw(1))
-                    ->from('store_product_assortments')
-                    ->whereColumn('store_product_assortments.product_id', 'products.id')
-                    ->where('store_product_assortments.tenant_id', $tenantId)
-                    ->where('store_product_assortments.store_id', $storeId)
-                    ->whereNull('store_product_assortments.product_variant_id')
-                    ->where('store_product_assortments.is_available', false);
-            });
+        return app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $storeId, $search): Collection {
+            $query = Product::where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                // Exclude produk yang eksplisit dinonaktifkan pada cabang ini
+                ->whereNotExists(function ($subQuery) use ($tenantId, $storeId) {
+                    $subQuery->select(DB::raw(1))
+                        ->from('store_product_assortments')
+                        ->whereColumn('store_product_assortments.product_id', 'products.id')
+                        ->where('store_product_assortments.tenant_id', $tenantId)
+                        ->where('store_product_assortments.store_id', $storeId)
+                        ->whereNull('store_product_assortments.product_variant_id')
+                        ->where('store_product_assortments.is_available', false);
+                });
 
-        if ($search !== null && trim($search) !== '') {
-            $term = '%'.trim($search).'%';
-            $query->where(function ($q) use ($term) {
-                $q->where('product_name', 'like', $term)
-                    ->orWhere('product_code', 'like', $term)
-                    ->orWhere('barcode', 'like', $term);
-            });
-        }
+            if ($search !== null && trim($search) !== '') {
+                $term = '%'.trim($search).'%';
+                $query->where(function ($q) use ($term) {
+                    $q->where('product_name', 'like', $term)
+                        ->orWhere('product_code', 'like', $term)
+                        ->orWhere('barcode', 'like', $term);
+                });
+            }
 
-        return $query->orderBy('product_name', 'asc')->get();
+            return $query->orderBy('product_name', 'asc')->get();
+        });
     }
 }

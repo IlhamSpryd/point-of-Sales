@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\ProductUnitConversion;
 use InvalidArgumentException;
 use RuntimeException;
@@ -99,17 +100,18 @@ class UnitConversionService
         }
 
         // Ambil seluruh aturan konversi yang relevan untuk tenant (dan produk jika ada)
-        $query = ProductUnitConversion::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId);
+        $conversions = app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($tenantId, $productId) {
+            $query = ProductUnitConversion::where('tenant_id', $tenantId);
 
-        if ($productId !== null) {
-            $query->where(function ($q) use ($productId) {
-                $q->where('product_id', $productId)
-                    ->orWhereNull('product_id');
-            });
-        }
+            if ($productId !== null) {
+                $query->where(function ($q) use ($productId) {
+                    $q->where('product_id', $productId)
+                        ->orWhereNull('product_id');
+                });
+            }
 
-        $conversions = $query->get();
+            return $query->get();
+        });
 
         // 1. Cek langsung (Direct Match)
         foreach ($conversions as $conv) {

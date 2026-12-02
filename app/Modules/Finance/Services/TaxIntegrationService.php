@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Finance\Contracts\TaxCalculationServiceInterface;
 use App\Modules\Finance\Contracts\TaxIntegrationServiceInterface;
 use App\Modules\Finance\Contracts\TaxProviderAdapterInterface;
@@ -72,129 +73,129 @@ class TaxIntegrationService implements TaxIntegrationServiceInterface
             throw new InvalidArgumentException('Idempotency key must not be empty.');
         }
 
-        // 1. Perlindungan Idempotensi: Cek apakah submission dengan idempotency key ini sudah pernah diproses
-        $existing = TaxSubmission::withoutGlobalScopes()
-            ->where('tenant_id', $document->tenantId)
-            ->where('idempotency_key', $idempotencyKey)
-            ->first();
+        return app(TenantContext::class)->runAs($document->tenantId, app(TenantContext::class)->getStoreId(), function () use ($document, $idempotencyKey, $providerName, $companyId, $options): TaxSubmissionResultDto {
+            // 1. Perlindungan Idempotensi: Cek apakah submission dengan idempotency key ini sudah pernah diproses
+            $existing = TaxSubmission::where('tenant_id', $document->tenantId)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
 
-        if ($existing && $existing->status !== 'FAILED') {
-            return new TaxSubmissionResultDto(
-                providerName: $existing->provider_name,
-                submissionReference: $existing->submission_reference,
-                status: $existing->status,
-                taxInvoiceSerialNumber: $existing->tax_invoice_serial_number,
-                rawPayloadHash: $existing->raw_payload_hash,
-                requestLog: $existing->request_payload_masked ?? [],
-                responseLog: $existing->response_payload_masked ?? [],
-                errorMessage: $existing->last_error,
-                submittedAt: $existing->submitted_at?->toIso8601String()
-            );
-        }
-
-        $adapter = $this->getAdapter($providerName);
-
-        try {
-            // 2. Eksekusi pengajuan melalui provider adapter
-            $result = $adapter->submitInvoice($document, $options);
-
-            // 3. Sensor data sensitif (PII & Credentials) pada request & response payload
-            $maskedRequest = $this->maskSensitivePayload($result->requestLog);
-            $maskedResponse = $this->maskSensitivePayload($result->responseLog);
-
-            // 4. Catat atau perbarui riwayat pengajuan faktur pajak ke database
-            if ($existing) {
-                $existing->update([
-                    'provider_name' => $adapter->getProviderName(),
-                    'submission_reference' => $result->submissionReference,
-                    'tax_invoice_serial_number' => $result->taxInvoiceSerialNumber,
-                    'status' => $result->status,
-                    'raw_payload_hash' => $result->rawPayloadHash,
-                    'request_payload_masked' => $maskedRequest,
-                    'response_payload_masked' => $maskedResponse,
-                    'retry_count' => $existing->retry_count + 1,
-                    'last_error' => $result->errorMessage,
-                    'submitted_at' => now(),
-                ]);
-            } else {
-                TaxSubmission::withoutGlobalScopes()->create([
-                    'tenant_id' => $document->tenantId,
-                    'company_id' => $companyId,
-                    'provider_name' => $adapter->getProviderName(),
-                    'idempotency_key' => $idempotencyKey,
-                    'submission_reference' => $result->submissionReference,
-                    'invoice_id' => $document->invoiceId,
-                    'invoice_number' => $document->invoiceNumber,
-                    'tax_invoice_serial_number' => $result->taxInvoiceSerialNumber,
-                    'status' => $result->status,
-                    'raw_payload_hash' => $result->rawPayloadHash,
-                    'request_payload_masked' => $maskedRequest,
-                    'response_payload_masked' => $maskedResponse,
-                    'retry_count' => 0,
-                    'last_error' => $result->errorMessage,
-                    'submitted_at' => now(),
-                ]);
+            if ($existing && $existing->status !== 'FAILED') {
+                return new TaxSubmissionResultDto(
+                    providerName: $existing->provider_name,
+                    submissionReference: $existing->submission_reference,
+                    status: $existing->status,
+                    taxInvoiceSerialNumber: $existing->tax_invoice_serial_number,
+                    rawPayloadHash: $existing->raw_payload_hash,
+                    requestLog: $existing->request_payload_masked ?? [],
+                    responseLog: $existing->response_payload_masked ?? [],
+                    errorMessage: $existing->last_error,
+                    submittedAt: $existing->submitted_at?->toIso8601String()
+                );
             }
 
-            return new TaxSubmissionResultDto(
-                providerName: $result->providerName,
-                submissionReference: $result->submissionReference,
-                status: $result->status,
-                taxInvoiceSerialNumber: $result->taxInvoiceSerialNumber,
-                rawPayloadHash: $result->rawPayloadHash,
-                requestLog: $maskedRequest,
-                responseLog: $maskedResponse,
-                errorMessage: $result->errorMessage,
-                submittedAt: now()->toIso8601String()
-            );
-        } catch (Throwable $e) {
-            // Catat kegagalan ke database untuk audit trail & mekanisme retry
-            $rawHash = hash('sha256', $document->invoiceNumber.':'.$idempotencyKey);
-            $failedReference = 'ERR-TAX-'.now()->format('Ymd').'-'.uniqid();
+            $adapter = $this->getAdapter($providerName);
 
-            $maskedRequest = $this->maskSensitivePayload([
-                'invoice_number' => $document->invoiceNumber,
-                'counterparty_tax_id' => $document->counterpartyTaxId,
-                'counterparty_name' => $document->counterpartyName,
-            ]);
+            try {
+                // 2. Eksekusi pengajuan melalui provider adapter
+                $result = $adapter->submitInvoice($document, $options);
 
-            if ($existing) {
-                $existing->update([
-                    'retry_count' => $existing->retry_count + 1,
-                    'last_error' => $e->getMessage(),
-                    'response_payload_masked' => ['error' => $e->getMessage()],
-                    'updated_at' => now(),
-                ]);
-            } else {
-                TaxSubmission::withoutGlobalScopes()->create([
-                    'tenant_id' => $document->tenantId,
-                    'company_id' => $companyId,
-                    'provider_name' => $adapter->getProviderName(),
-                    'idempotency_key' => $idempotencyKey,
-                    'submission_reference' => $failedReference,
-                    'invoice_id' => $document->invoiceId,
+                // 3. Sensor data sensitif (PII & Credentials) pada request & response payload
+                $maskedRequest = $this->maskSensitivePayload($result->requestLog);
+                $maskedResponse = $this->maskSensitivePayload($result->responseLog);
+
+                // 4. Catat atau perbarui riwayat pengajuan faktur pajak ke database
+                if ($existing) {
+                    $existing->update([
+                        'provider_name' => $adapter->getProviderName(),
+                        'submission_reference' => $result->submissionReference,
+                        'tax_invoice_serial_number' => $result->taxInvoiceSerialNumber,
+                        'status' => $result->status,
+                        'raw_payload_hash' => $result->rawPayloadHash,
+                        'request_payload_masked' => $maskedRequest,
+                        'response_payload_masked' => $maskedResponse,
+                        'retry_count' => $existing->retry_count + 1,
+                        'last_error' => $result->errorMessage,
+                        'submitted_at' => now(),
+                    ]);
+                } else {
+                    TaxSubmission::create([
+                        'tenant_id' => $document->tenantId,
+                        'company_id' => $companyId,
+                        'provider_name' => $adapter->getProviderName(),
+                        'idempotency_key' => $idempotencyKey,
+                        'submission_reference' => $result->submissionReference,
+                        'invoice_id' => $document->invoiceId,
+                        'invoice_number' => $document->invoiceNumber,
+                        'tax_invoice_serial_number' => $result->taxInvoiceSerialNumber,
+                        'status' => $result->status,
+                        'raw_payload_hash' => $result->rawPayloadHash,
+                        'request_payload_masked' => $maskedRequest,
+                        'response_payload_masked' => $maskedResponse,
+                        'retry_count' => 0,
+                        'last_error' => $result->errorMessage,
+                        'submitted_at' => now(),
+                    ]);
+                }
+
+                return new TaxSubmissionResultDto(
+                    providerName: $result->providerName,
+                    submissionReference: $result->submissionReference,
+                    status: $result->status,
+                    taxInvoiceSerialNumber: $result->taxInvoiceSerialNumber,
+                    rawPayloadHash: $result->rawPayloadHash,
+                    requestLog: $maskedRequest,
+                    responseLog: $maskedResponse,
+                    errorMessage: $result->errorMessage,
+                    submittedAt: now()->toIso8601String()
+                );
+            } catch (Throwable $e) {
+                // Catat kegagalan ke database untuk audit trail & mekanisme retry
+                $rawHash = hash('sha256', $document->invoiceNumber.':'.$idempotencyKey);
+                $failedReference = 'ERR-TAX-'.now()->format('Ymd').'-'.uniqid();
+
+                $maskedRequest = $this->maskSensitivePayload([
                     'invoice_number' => $document->invoiceNumber,
-                    'tax_invoice_serial_number' => $document->taxInvoiceSerialNumber,
-                    'status' => 'FAILED',
-                    'raw_payload_hash' => $rawHash,
-                    'request_payload_masked' => $maskedRequest,
-                    'response_payload_masked' => ['error' => $e->getMessage()],
-                    'retry_count' => 1,
-                    'last_error' => $e->getMessage(),
-                    'submitted_at' => now(),
+                    'counterparty_tax_id' => $document->counterpartyTaxId,
+                    'counterparty_name' => $document->counterpartyName,
                 ]);
-            }
 
-            throw $e;
-        }
+                if ($existing) {
+                    $existing->update([
+                        'retry_count' => $existing->retry_count + 1,
+                        'last_error' => $e->getMessage(),
+                        'response_payload_masked' => ['error' => $e->getMessage()],
+                        'updated_at' => now(),
+                    ]);
+                } else {
+                    TaxSubmission::create([
+                        'tenant_id' => $document->tenantId,
+                        'company_id' => $companyId,
+                        'provider_name' => $adapter->getProviderName(),
+                        'idempotency_key' => $idempotencyKey,
+                        'submission_reference' => $failedReference,
+                        'invoice_id' => $document->invoiceId,
+                        'invoice_number' => $document->invoiceNumber,
+                        'tax_invoice_serial_number' => $document->taxInvoiceSerialNumber,
+                        'status' => 'FAILED',
+                        'raw_payload_hash' => $rawHash,
+                        'request_payload_masked' => $maskedRequest,
+                        'response_payload_masked' => ['error' => $e->getMessage()],
+                        'retry_count' => 1,
+                        'last_error' => $e->getMessage(),
+                        'submitted_at' => now(),
+                    ]);
+                }
+
+                throw $e;
+            }
+        });
     }
 
     public function getSubmissionStatus(int $tenantId, string $submissionReference): TaxSubmissionResultDto
     {
-        $submission = TaxSubmission::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        $submission = app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), fn () => TaxSubmission::where('tenant_id', $tenantId)
             ->where('submission_reference', $submissionReference)
-            ->first();
+            ->first());
 
         if (! $submission) {
             throw new DomainException("Tax submission reference '{$submissionReference}' not found.");
@@ -225,14 +226,15 @@ class TaxIntegrationService implements TaxIntegrationServiceInterface
         $adapter = $this->getAdapter($providerName);
         $result = $adapter->cancelInvoice($taxInvoiceSerialNumber, $reason);
 
-        TaxSubmission::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('tax_invoice_serial_number', $taxInvoiceSerialNumber)
-            ->update([
-                'status' => 'CANCELLED',
-                'last_error' => "Cancelled: {$reason}",
-                'updated_at' => now(),
-            ]);
+        app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($tenantId, $taxInvoiceSerialNumber, $reason): void {
+            TaxSubmission::where('tenant_id', $tenantId)
+                ->where('tax_invoice_serial_number', $taxInvoiceSerialNumber)
+                ->update([
+                    'status' => 'CANCELLED',
+                    'last_error' => "Cancelled: {$reason}",
+                    'updated_at' => now(),
+                ]);
+        });
 
         return $result;
     }

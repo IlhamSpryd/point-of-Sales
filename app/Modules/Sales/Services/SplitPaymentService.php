@@ -65,6 +65,7 @@ class SplitPaymentService
             throw new DomainException('Payment legs cannot be empty.');
         }
 
+        // @tenant-bypass: auth_lookup
         $user = User::withoutGlobalScopes()->find($userId);
         if (! $user) {
             throw new DomainException('Processing cashier was not found.');
@@ -73,12 +74,11 @@ class SplitPaymentService
         $tenantId = (int) ($order->tenant_id ?? $this->tenantContext->getTenantId() ?? $user->tenant_id);
         $storeId = (int) ($order->store_id ?? $this->tenantContext->getStoreId() ?? $user->store_id);
 
-        return DB::transaction(function () use (
+        return $this->tenantContext->runAs($tenantId, $storeId, fn () => DB::transaction(function () use (
             $order, $legs, $userId, $tenantId, $storeId, $shiftId, $deviceId, $idempotencyKey
         ) {
             // 1. Kunci Order secara pesimis (lockForUpdate)
-            $lockedOrder = Order::withoutGlobalScopes()
-                ->where('id', $order->id)
+            $lockedOrder = Order::where('id', $order->id)
                 ->lockForUpdate()
                 ->first();
 
@@ -97,8 +97,7 @@ class SplitPaymentService
             // 2. Validasi Sesi Shift Kasir Aktif (T-POS-01)
             $activeShift = null;
             if ($shiftId !== null) {
-                $activeShift = Shift::withoutGlobalScopes()
-                    ->where('id', $shiftId)
+                $activeShift = Shift::where('id', $shiftId)
                     ->lockForUpdate()
                     ->first();
             } else {
@@ -263,6 +262,6 @@ class SplitPaymentService
                 'total_change' => $sumChange,
                 'net_paid' => $netTenderBalance,
             ];
-        });
+        }));
     }
 }

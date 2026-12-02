@@ -6,8 +6,8 @@ namespace App\Modules\Catalog\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -25,6 +25,7 @@ class ShelfLabel extends Model
 {
     use AssignsTenant, ScopedToTenant;
     use HasStoreRelation;
+    use HasUserRelation;
 
     public const STATUS_PENDING = 'SHELF_LABEL_PENDING_PRINT';
 
@@ -67,11 +68,8 @@ class ShelfLabel extends Model
         return $this->belongsTo(ProductVariant::class, 'product_variant_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function printedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'printed_by_user_id');
+        return $this->belongsToUser('printed_by_user_id');
     }
 }

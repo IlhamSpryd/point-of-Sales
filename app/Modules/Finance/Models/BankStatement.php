@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,6 +29,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class BankStatement extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'bank_statements';
@@ -70,11 +71,8 @@ class BankStatement extends Model
         return $this->hasMany(BankStatementLine::class, 'bank_statement_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function importedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'imported_by_user_id');
+        return $this->belongsToUser('imported_by_user_id');
     }
 }

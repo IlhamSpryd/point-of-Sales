@@ -68,12 +68,15 @@ class StoreProductAssortmentController extends Controller
         $productId = (int) $validated['product_id'];
         $variantId = ! empty($validated['product_variant_id']) ? (int) $validated['product_variant_id'] : null;
 
-        $assortment = StoreProductAssortment::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('store_id', $storeId)
-            ->where('product_id', $productId)
-            ->when($variantId, fn ($q) => $q->where('product_variant_id', $variantId), fn ($q) => $q->whereNull('product_variant_id'))
-            ->first();
+        $assortment = app(TenantContext::class)->runAs(
+            $tenantId,
+            $storeId,
+            fn (): ?StoreProductAssortment => StoreProductAssortment::where('tenant_id', $tenantId)
+                ->where('store_id', $storeId)
+                ->where('product_id', $productId)
+                ->when($variantId, fn ($q) => $q->where('product_variant_id', $variantId), fn ($q) => $q->whereNull('product_variant_id'))
+                ->first()
+        );
 
         $oldValues = $assortment ? $assortment->toArray() : null;
 

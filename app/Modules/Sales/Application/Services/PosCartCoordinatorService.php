@@ -330,15 +330,18 @@ class PosCartCoordinatorService
         $scaleData = $this->barcodeService->parseScaleBarcode($code);
         if ($scaleData !== null) {
             $itemCode = $scaleData['item_code'];
-            $scaleProduct = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('is_active', true)
-                ->where(function ($q) use ($itemCode) {
-                    $q->where('product_code', $itemCode)
-                        ->orWhere('product_code', 'PLU-'.$itemCode)
-                        ->orWhere('barcode', 'like', "%{$itemCode}%");
-                })
-                ->first();
+            $scaleProduct = app(TenantContext::class)->runAs(
+                $tenantId,
+                $storeId,
+                fn (): ?Product => Product::where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->where(function ($q) use ($itemCode) {
+                        $q->where('product_code', $itemCode)
+                            ->orWhere('product_code', 'PLU-'.$itemCode)
+                            ->orWhere('barcode', 'like', "%{$itemCode}%");
+                    })
+                    ->first()
+            );
 
             if ($scaleProduct) {
                 if (! $this->priceResolver->isAvailableInStore($scaleProduct, $storeId)) {

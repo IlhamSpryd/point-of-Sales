@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Purchasing\Services;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\PoReceivingStatusEnum;
 use App\Enums\PurchaseOrderStatusEnum;
 use App\Enums\PurchaseRequestFulfillmentStatusEnum;
@@ -12,7 +13,6 @@ use App\Enums\ReorderSuggestionStatusEnum;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\StockBalance;
-use App\Modules\Organization\Models\User;
 use App\Modules\Purchasing\Models\PurchaseOrderLine;
 use App\Modules\Purchasing\Models\PurchaseRequest;
 use App\Modules\Purchasing\Models\PurchaseRequestLine;
@@ -364,7 +364,7 @@ class ReorderSuggestionService
         int $tenantId,
         int $storeId,
         array $suggestionIds,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $requiredDate = null
     ): PurchaseRequest {
         if (empty($suggestionIds)) {
@@ -430,7 +430,7 @@ class ReorderSuggestionService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'reorder.converted_to_pr',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: PurchaseRequest::class,
                 subjectId: $pr->id,
                 description: "Converted {$suggestions->count()} reorder suggestions to draft PR #{$pr->pr_number}.",
@@ -448,7 +448,7 @@ class ReorderSuggestionService
     /**
      * Dismiss reorder suggestion with explicit reason.
      */
-    public function dismissSuggestion(ReorderSuggestion $suggestion, string $reason, User $actor): ReorderSuggestion
+    public function dismissSuggestion(ReorderSuggestion $suggestion, string $reason, TenantActorInterface $actor): ReorderSuggestion
     {
         if ($suggestion->status !== ReorderSuggestionStatusEnum::Open) {
             throw new DomainException("Only reorder suggestions with 'open' status can be dismissed.");
@@ -467,7 +467,7 @@ class ReorderSuggestionService
         $this->auditTrailService->log(
             tenantId: (int) $suggestion->tenant_id,
             action: 'reorder.dismissed',
-            userId: $actor->id,
+            userId: $actor->getId(),
             subjectType: ReorderSuggestion::class,
             subjectId: $suggestion->id,
             description: "Reorder suggestion #{$suggestion->id} dismissed: {$reason}",

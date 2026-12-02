@@ -6,10 +6,10 @@ namespace App\Modules\Pricing\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Customers\Models\CustomerGroup;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -48,6 +48,7 @@ class PriceList extends Model
     use HasFactory;
 
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
     use SoftDeletes;
 
@@ -105,12 +106,9 @@ class PriceList extends Model
         return $this->belongsTo(CustomerGroup::class, 'customer_group_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
     /**

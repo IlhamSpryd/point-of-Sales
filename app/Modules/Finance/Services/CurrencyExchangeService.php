@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Finance\Models\Currency;
 use App\Modules\Finance\Models\ExchangeRate;
 use DomainException;
@@ -19,10 +20,9 @@ class CurrencyExchangeService
      */
     public function getBaseCurrency(int $tenantId): string
     {
-        return Currency::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), fn (): string => Currency::where('tenant_id', $tenantId)
             ->where('is_base', true)
-            ->value('code') ?? 'IDR';
+            ->value('code') ?? 'IDR');
     }
 
     /**
@@ -39,33 +39,33 @@ class CurrencyExchangeService
 
         $date = $effectiveDate ?? now()->toDateString();
 
-        // 1. Cek kurs langsung (Direct Rate)
-        $directRate = ExchangeRate::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('from_currency', $from)
-            ->where('to_currency', $to)
-            ->where('effective_date', '<=', $date)
-            ->orderByDesc('effective_date')
-            ->value('rate');
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($tenantId, $from, $to, $date): string {
+            // 1. Cek kurs langsung (Direct Rate)
+            $directRate = ExchangeRate::where('tenant_id', $tenantId)
+                ->where('from_currency', $from)
+                ->where('to_currency', $to)
+                ->where('effective_date', '<=', $date)
+                ->orderByDesc('effective_date')
+                ->value('rate');
 
-        if ($directRate !== null) {
-            return bcadd((string) $directRate, '0', 6);
-        }
+            if ($directRate !== null) {
+                return bcadd((string) $directRate, '0', 6);
+            }
 
-        // 2. Cek kurs terbalik (Inverse Rate)
-        $inverseRate = ExchangeRate::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('from_currency', $to)
-            ->where('to_currency', $from)
-            ->where('effective_date', '<=', $date)
-            ->orderByDesc('effective_date')
-            ->value('rate');
+            // 2. Cek kurs terbalik (Inverse Rate)
+            $inverseRate = ExchangeRate::where('tenant_id', $tenantId)
+                ->where('from_currency', $to)
+                ->where('to_currency', $from)
+                ->where('effective_date', '<=', $date)
+                ->orderByDesc('effective_date')
+                ->value('rate');
 
-        if ($inverseRate !== null && bccomp((string) $inverseRate, '0', 6) > 0) {
-            return bcdiv('1', (string) $inverseRate, 6);
-        }
+            if ($inverseRate !== null && bccomp((string) $inverseRate, '0', 6) > 0) {
+                return bcdiv('1', (string) $inverseRate, 6);
+            }
 
-        throw new DomainException("FIN-M7-FX: Kurs valas tidak ditemukan untuk pasangan {$from}/{$to} pada tanggal {$date} untuk tenant #{$tenantId}.");
+            throw new DomainException("FIN-M7-FX: Kurs valas tidak ditemukan untuk pasangan {$from}/{$to} pada tanggal {$date} untuk tenant #{$tenantId}.");
+        });
     }
 
     /**
@@ -90,7 +90,7 @@ class CurrencyExchangeService
 
         $inverseRate = bcdiv('1', $rateStr, 6);
 
-        return ExchangeRate::withoutTenantScope()->updateOrCreate(
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), fn (): ExchangeRate => ExchangeRate::updateOrCreate(
             [
                 'tenant_id' => $tenantId,
                 'from_currency' => $from,
@@ -102,7 +102,7 @@ class CurrencyExchangeService
                 'inverse_rate' => $inverseRate,
                 'rate_source' => $source,
             ]
-        );
+        ));
     }
 
     /**

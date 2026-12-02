@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Pricing\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use App\Modules\Pricing\Enums\StoreCreditLedgerTypeEnum;
 use App\Modules\Pricing\Enums\StoreCreditStatusEnum;
 use App\Modules\Pricing\Models\StoreCreditAccount;
@@ -32,7 +32,7 @@ class StoreCreditService
         ?int $storeId = null,
         ?string $referenceType = null,
         ?int $referenceId = null,
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): StoreCreditLedger {
         $tenantId = (int) ($customer->tenant_id ?? $this->tenantContext->requireTenantId());
@@ -51,7 +51,7 @@ class StoreCreditService
             ? $entryType
             : StoreCreditLedgerTypeEnum::from($entryType);
 
-        return DB::transaction(function () use (
+        return $this->tenantContext->runAs($tenantId, $storeId ?? $this->tenantContext->getStoreId(), fn () => DB::transaction(function () use (
             $tenantId,
             $customer,
             $issueAmount,
@@ -63,8 +63,7 @@ class StoreCreditService
             $idempotencyKey
         ) {
             // Lock or create account
-            $account = StoreCreditAccount::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $account = StoreCreditAccount::where('tenant_id', $tenantId)
                 ->where('customer_id', $customer->id)
                 ->lockForUpdate()
                 ->first();
@@ -77,8 +76,7 @@ class StoreCreditService
                     'status' => StoreCreditStatusEnum::ACTIVE,
                 ]);
 
-                $account = StoreCreditAccount::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $account = StoreCreditAccount::where('tenant_id', $tenantId)
                     ->where('id', $account->id)
                     ->lockForUpdate()
                     ->firstOrFail();
@@ -99,10 +97,10 @@ class StoreCreditService
                 'reference_type' => $referenceType ?: 'MANUAL_DEPOSIT',
                 'reference_id' => $referenceId,
                 'idempotency_key' => $idempotencyKey ?: 'sc_issue:'.$account->id.':'.(string) Str::uuid(),
-                'actor_user_id' => $actor?->id,
+                'actor_user_id' => $actor?->getId(),
                 'created_at' => Carbon::now(),
             ]);
-        });
+        }));
     }
 
     /**
@@ -115,7 +113,7 @@ class StoreCreditService
         ?int $storeId = null,
         ?string $referenceType = null,
         ?int $referenceId = null,
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): StoreCreditLedger {
         $tenantId = (int) ($customer->tenant_id ?? $this->tenantContext->requireTenantId());
@@ -134,7 +132,7 @@ class StoreCreditService
             ? $entryType
             : StoreCreditLedgerTypeEnum::from($entryType);
 
-        return DB::transaction(function () use (
+        return $this->tenantContext->runAs($tenantId, $storeId ?? $this->tenantContext->getStoreId(), fn () => DB::transaction(function () use (
             $tenantId,
             $customer,
             $redeemAmount,
@@ -146,8 +144,7 @@ class StoreCreditService
             $idempotencyKey
         ) {
             /** @var StoreCreditAccount|null $account */
-            $account = StoreCreditAccount::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $account = StoreCreditAccount::where('tenant_id', $tenantId)
                 ->where('customer_id', $customer->id)
                 ->lockForUpdate()
                 ->first();
@@ -175,10 +172,10 @@ class StoreCreditService
                 'reference_type' => $referenceType ?: 'ORDER_PAYMENT',
                 'reference_id' => $referenceId,
                 'idempotency_key' => $idempotencyKey ?: 'sc_redeem:'.$account->id.':'.(string) Str::uuid(),
-                'actor_user_id' => $actor?->id,
+                'actor_user_id' => $actor?->getId(),
                 'created_at' => Carbon::now(),
             ]);
-        });
+        }));
     }
 
     /**
@@ -188,10 +185,13 @@ class StoreCreditService
     {
         $tenantId = (int) ($customer->tenant_id ?? $this->tenantContext->requireTenantId());
 
-        $account = StoreCreditAccount::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('customer_id', $customer->id)
-            ->first();
+        $account = $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn (): ?StoreCreditAccount => StoreCreditAccount::where('tenant_id', $tenantId)
+                ->where('customer_id', $customer->id)
+                ->first()
+        );
 
         return $account ? (string) $account->current_balance : '0.00';
     }

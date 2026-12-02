@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\Enums\AccountSubtypeEnum;
 use App\Modules\Finance\Enums\AccountTypeEnum;
 use App\Modules\Finance\Enums\NormalBalanceEnum;
 use App\Modules\Finance\Exceptions\UnresolvableAccountMappingException;
 use App\Modules\Finance\Models\ChartOfAccount;
-use App\Modules\Organization\Models\User;
 use DomainException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +24,7 @@ class ChartOfAccountService
     /**
      * @param  array<string, mixed>  $data
      */
-    public function createAccount(array $data, ?User $actor = null): ChartOfAccount
+    public function createAccount(array $data, ?TenantActorInterface $actor = null): ChartOfAccount
     {
         $tenantId = $this->tenantContext->getTenantId();
         if ($tenantId === null) {
@@ -62,7 +62,7 @@ class ChartOfAccountService
                 'allow_manual_journal' => $data['allow_manual_journal'] ?? true,
                 'is_reconcilable' => $data['is_reconcilable'] ?? false,
                 'is_active' => $data['is_active'] ?? true,
-                'created_by' => $actor?->id,
+                'created_by' => $actor?->getId(),
             ]);
         });
     }
@@ -70,7 +70,7 @@ class ChartOfAccountService
     /**
      * @param  array<string, mixed>  $data
      */
-    public function updateAccount(int $id, array $data, ?User $actor = null): ChartOfAccount
+    public function updateAccount(int $id, array $data, ?TenantActorInterface $actor = null): ChartOfAccount
     {
         $tenantId = $this->tenantContext->getTenantId();
         if ($tenantId === null) {
@@ -129,14 +129,14 @@ class ChartOfAccountService
                 $account->is_active = (bool) $data['is_active'];
             }
 
-            $account->updated_by = $actor?->id;
+            $account->updated_by = $actor?->getId();
             $account->save();
 
             return $account;
         });
     }
 
-    public function deactivateAccount(int $id, ?User $actor = null): ChartOfAccount
+    public function deactivateAccount(int $id, ?TenantActorInterface $actor = null): ChartOfAccount
     {
         return $this->updateAccount($id, ['is_active' => false], $actor);
     }
@@ -148,11 +148,14 @@ class ChartOfAccountService
             throw new DomainException('TenantContext tidak valid.');
         }
 
-        $account = ChartOfAccount::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('system_account_key', $key)
-            ->where('is_active', true)
-            ->first();
+        $account = $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn (): ?ChartOfAccount => ChartOfAccount::where('tenant_id', $tenantId)
+                ->where('system_account_key', $key)
+                ->where('is_active', true)
+                ->first()
+        );
 
         if (! $account) {
             throw UnresolvableAccountMappingException::forSystemKey($key);
@@ -167,12 +170,18 @@ class ChartOfAccountService
     public function getAccountTree(?int $tenantId = null): Collection
     {
         $tenantId = $tenantId ?? $this->tenantContext->getTenantId();
+        if ($tenantId === null) {
+            throw new DomainException('TenantContext tidak valid.');
+        }
 
-        return ChartOfAccount::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->whereNull('parent_id')
-            ->with(['children' => fn ($q) => $q->orderBy('account_code')])
-            ->orderBy('account_code')
-            ->get();
+        return $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn (): Collection => ChartOfAccount::where('tenant_id', $tenantId)
+                ->whereNull('parent_id')
+                ->with(['children' => fn ($q) => $q->orderBy('account_code')])
+                ->orderBy('account_code')
+                ->get()
+        );
     }
 }

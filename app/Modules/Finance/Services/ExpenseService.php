@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\FinancialEventDto;
 use App\Modules\Finance\Enums\CashBankTransactionStatusEnum;
 use App\Modules\Finance\Enums\CashBankTransactionTypeEnum;
@@ -17,7 +19,6 @@ use App\Modules\Finance\Models\ExpenseAttachment;
 use App\Modules\Finance\Models\ExpenseCategory;
 use App\Modules\Finance\Models\ExpenseLine;
 use App\Modules\Finance\Models\TaxCode;
-use App\Modules\Organization\Models\User;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -40,15 +41,13 @@ class ExpenseService
      *
      * @param  array<string, mixed>  $data
      */
-    public function createDraft(array $data, User $actor): Expense
+    public function createDraft(array $data, TenantActorInterface $actor): Expense
     {
-        $tenantId = $actor->tenant_id;
+        $tenantId = $actor->getTenantId();
 
-        return DB::transaction(function () use ($tenantId, $data, $actor) {
+        return app(TenantContext::class)->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($tenantId, $data, $actor) {
             $categoryId = (int) ($data['category_id'] ?? 0);
-            // @tenant-bypass: maintenance
-            $category = ExpenseCategory::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $category = ExpenseCategory::where('tenant_id', $tenantId)
                 ->where('id', $categoryId)
                 ->firstOrFail();
 
@@ -77,8 +76,7 @@ class ExpenseService
                 $lineTaxAmount = '0.00';
 
                 if ($taxCodeId) {
-                    // @tenant-bypass: maintenance
-                    $taxCode = TaxCode::withoutTenantScope()->where('tenant_id', $tenantId)->find($taxCodeId);
+                    $taxCode = TaxCode::where('tenant_id', $tenantId)->find($taxCodeId);
                     if ($taxCode) {
                         $taxResult = $this->taxConfigService->calculateTax($taxCode, $lineAmount, $dateStr);
                         $lineTaxAmount = $taxResult['tax_amount'];
@@ -99,8 +97,7 @@ class ExpenseService
 
             $totalAmount = bcadd($subtotal, $totalTax, 2);
 
-            // @tenant-bypass: maintenance
-            $expense = Expense::withoutTenantScope()->create([
+            $expense = Expense::create([
                 'tenant_id' => $tenantId,
                 'store_id' => ! empty($data['store_id']) ? (int) $data['store_id'] : null,
                 'category_id' => $category->id,
@@ -111,12 +108,11 @@ class ExpenseService
                 'total_amount' => $totalAmount,
                 'description' => $data['description'] ?? null,
                 'status' => ExpenseStatusEnum::DRAFT,
-                'submitted_by_user_id' => $actor->id,
+                'submitted_by_user_id' => $actor->getId(),
             ]);
 
             foreach ($processedLines as $pline) {
-                // @tenant-bypass: maintenance
-                ExpenseLine::withoutTenantScope()->create([
+                ExpenseLine::create([
                     'tenant_id' => $tenantId,
                     'expense_id' => $expense->id,
                     'line_number' => $pline['line_number'],
@@ -128,7 +124,7 @@ class ExpenseService
             }
 
             return $expense->load('lines', 'category');
-        });
+        }));
     }
 
     /**
@@ -136,7 +132,7 @@ class ExpenseService
      *
      * @param  array<string, mixed>  $data
      */
-    public function updateDraft(Expense $expense, array $data, User $actor): Expense
+    public function updateDraft(Expense $expense, array $data, TenantActorInterface $actor): Expense
     {
         if ($expense->status !== ExpenseStatusEnum::DRAFT) {
             throw new DomainException("Hanya beban berstatus DRAFT yang dapat diperbarui. Status saat ini: {$expense->status->value}.");
@@ -144,11 +140,9 @@ class ExpenseService
 
         $tenantId = $expense->tenant_id;
 
-        return DB::transaction(function () use ($tenantId, $expense, $data) {
+        return app(TenantContext::class)->runAs((int) $tenantId, $expense->store_id, fn () => DB::transaction(function () use ($tenantId, $expense, $data) {
             if (! empty($data['category_id'])) {
-                // @tenant-bypass: maintenance
-                $category = ExpenseCategory::withoutTenantScope()
-                    ->where('tenant_id', $tenantId)
+                $category = ExpenseCategory::where('tenant_id', $tenantId)
                     ->where('id', (int) $data['category_id'])
                     ->firstOrFail();
                 $expense->category_id = $category->id;
@@ -181,8 +175,7 @@ class ExpenseService
                     $lineTaxAmount = '0.00';
 
                     if ($taxCodeId) {
-                        // @tenant-bypass: maintenance
-                        $taxCode = TaxCode::withoutTenantScope()->where('tenant_id', $tenantId)->find($taxCodeId);
+                        $taxCode = TaxCode::where('tenant_id', $tenantId)->find($taxCodeId);
                         if ($taxCode) {
                             $taxResult = $this->taxConfigService->calculateTax($taxCode, $lineAmount, $dateStr);
                             $lineTaxAmount = $taxResult['tax_amount'];
@@ -192,8 +185,7 @@ class ExpenseService
                     $subtotal = bcadd($subtotal, $lineAmount, 2);
                     $totalTax = bcadd(bc_num($totalTax), bc_num($lineTaxAmount), 2);
 
-                    // @tenant-bypass: maintenance
-                    ExpenseLine::withoutTenantScope()->create([
+                    ExpenseLine::create([
                         'tenant_id' => $tenantId,
                         'expense_id' => $expense->id,
                         'line_number' => $lineNumber++,
@@ -212,13 +204,13 @@ class ExpenseService
             $expense->save();
 
             return $expense->fresh(['lines', 'category']) ?? $expense;
-        });
+        }));
     }
 
     /**
      * Menghapus draft beban.
      */
-    public function deleteDraft(Expense $expense, User $actor): bool
+    public function deleteDraft(Expense $expense, TenantActorInterface $actor): bool
     {
         if ($expense->status !== ExpenseStatusEnum::DRAFT) {
             throw new DomainException("Hanya beban berstatus DRAFT yang dapat dihapus. Status saat ini: {$expense->status->value}.");
@@ -235,14 +227,14 @@ class ExpenseService
     /**
      * Mengajukan beban untuk persetujuan (DRAFT -> SUBMITTED).
      */
-    public function submit(Expense $expense, User $actor): Expense
+    public function submit(Expense $expense, TenantActorInterface $actor): Expense
     {
         if ($expense->status !== ExpenseStatusEnum::DRAFT) {
             throw new DomainException("Hanya beban berstatus DRAFT yang dapat diajukan. Status saat ini: {$expense->status->value}.");
         }
 
         $expense->status = ExpenseStatusEnum::SUBMITTED;
-        $expense->submitted_by_user_id = $actor->id;
+        $expense->submitted_by_user_id = $actor->getId();
         $expense->submitted_at = now();
         $expense->save();
 
@@ -254,27 +246,26 @@ class ExpenseService
      * Menerapkan Separation of Duties (SoD): Pengaju dilarang menyetujui bebannya sendiri.
      * Memposting jurnal akrual (PR-EXP-01): Debit Beban, Debit PPN Masukan, Kredit Beban Akrual.
      */
-    public function approve(Expense $expense, User $actor, ?string $notes = null): Expense
+    public function approve(Expense $expense, TenantActorInterface $actor, ?string $notes = null): Expense
     {
         if ($expense->status !== ExpenseStatusEnum::SUBMITTED) {
             throw new DomainException("Hanya beban berstatus SUBMITTED yang dapat disetujui. Status saat ini: {$expense->status->value}.");
         }
 
         // SoD Enforce
-        if ($expense->submitted_by_user_id === $actor->id) {
+        if ($expense->submitted_by_user_id === $actor->getId()) {
             throw new DomainException('FIN-M7-06: Pelanggaran Separation of Duties (SoD) - Pengaju beban tidak dapat menyetujui bebannya sendiri.');
         }
 
-        return DB::transaction(function () use ($expense, $actor, $notes) {
+        return app(TenantContext::class)->runAs((int) $expense->tenant_id, $expense->store_id, fn () => DB::transaction(function () use ($expense, $actor, $notes) {
             $tenantId = $expense->tenant_id;
             $dateStr = $expense->expense_date instanceof CarbonInterface ? $expense->expense_date->toDateString() : (string) $expense->expense_date;
 
             // Catat log persetujuan
-            // @tenant-bypass: maintenance
-            ExpenseApproval::withoutTenantScope()->create([
+            ExpenseApproval::create([
                 'tenant_id' => $tenantId,
                 'expense_id' => $expense->id,
-                'approver_user_id' => $actor->id,
+                'approver_user_id' => $actor->getId(),
                 'action' => 'APPROVED',
                 'notes' => $notes,
             ]);
@@ -308,7 +299,7 @@ class ExpenseService
                     'expense_number' => $expense->expense_number,
                     'tax_code_id' => $firstTaxCodeId,
                 ],
-                userId: $actor->id
+                userId: $actor->getId()
             );
 
             $journal = $this->postingEngineService->postEvent($eventDto);
@@ -330,25 +321,25 @@ class ExpenseService
             }
 
             $expense->status = ExpenseStatusEnum::APPROVED;
-            $expense->approved_by_user_id = $actor->id;
+            $expense->approved_by_user_id = $actor->getId();
             $expense->approved_at = now();
             $expense->accrual_journal_id = $journal->id;
             $expense->save();
 
             return $expense->fresh(['lines', 'category', 'accrualJournal']) ?? $expense;
-        });
+        }));
     }
 
     /**
      * Menolak pengajuan beban (SUBMITTED -> REJECTED).
      */
-    public function reject(Expense $expense, User $actor, string $reason): Expense
+    public function reject(Expense $expense, TenantActorInterface $actor, string $reason): Expense
     {
         if ($expense->status !== ExpenseStatusEnum::SUBMITTED) {
             throw new DomainException("Hanya beban berstatus SUBMITTED yang dapat ditolak. Status saat ini: {$expense->status->value}.");
         }
 
-        if ($expense->submitted_by_user_id === $actor->id) {
+        if ($expense->submitted_by_user_id === $actor->getId()) {
             throw new DomainException('FIN-M7-06: Pelanggaran Separation of Duties (SoD) - Pengaju beban tidak dapat menolak bebannya sendiri.');
         }
 
@@ -356,12 +347,11 @@ class ExpenseService
             throw new DomainException('Alasan penolakan beban wajib diisi.');
         }
 
-        return DB::transaction(function () use ($expense, $actor, $reason) {
-            // @tenant-bypass: maintenance
-            ExpenseApproval::withoutTenantScope()->create([
+        return app(TenantContext::class)->runAs((int) $expense->tenant_id, $expense->store_id, fn () => DB::transaction(function () use ($expense, $actor, $reason) {
+            ExpenseApproval::create([
                 'tenant_id' => $expense->tenant_id,
                 'expense_id' => $expense->id,
-                'approver_user_id' => $actor->id,
+                'approver_user_id' => $actor->getId(),
                 'action' => 'REJECTED',
                 'notes' => $reason,
             ]);
@@ -371,7 +361,7 @@ class ExpenseService
             $expense->save();
 
             return $expense;
-        });
+        }));
     }
 
     /**
@@ -383,7 +373,7 @@ class ExpenseService
         Expense $expense,
         CashBankAccount $paymentAccount,
         CarbonInterface|string $date,
-        User $actor
+        TenantActorInterface $actor
     ): Expense {
         if ($expense->status !== ExpenseStatusEnum::APPROVED) {
             throw new DomainException("Hanya beban berstatus APPROVED yang dapat dibayarkan. Status saat ini: {$expense->status->value}.");
@@ -396,13 +386,11 @@ class ExpenseService
         $dateStr = $date instanceof CarbonInterface ? $date->toDateString() : Carbon::parse($date)->toDateString();
         $amount = (string) $expense->total_amount;
 
-        return DB::transaction(function () use ($expense, $paymentAccount, $dateStr, $amount, $actor) {
+        return app(TenantContext::class)->runAs((int) $expense->tenant_id, $expense->store_id, fn () => DB::transaction(function () use ($expense, $paymentAccount, $dateStr, $amount, $actor) {
             $tenantId = $expense->tenant_id;
 
             // Kunci akun kas/bank dan periksa saldo
-            // @tenant-bypass: maintenance
-            $lockedAccount = CashBankAccount::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $lockedAccount = CashBankAccount::where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($paymentAccount->id);
 
@@ -417,8 +405,7 @@ class ExpenseService
 
             // Catat mutasi di cash_bank_transactions
             $txnNumber = 'CBT-EXP-'.$lockedAccount->id.'-'.date('Ymd').'-'.Str::upper(Str::random(4));
-            // @tenant-bypass: maintenance
-            $cbt = CashBankTransaction::withoutTenantScope()->create([
+            $cbt = CashBankTransaction::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $expense->store_id ?? $lockedAccount->store_id,
                 'cash_bank_account_id' => $lockedAccount->id,
@@ -451,7 +438,7 @@ class ExpenseService
                     'cash_bank_account_id' => $lockedAccount->id,
                     'source_cash_bank_id' => $lockedAccount->id,
                 ],
-                userId: $actor->id
+                userId: $actor->getId()
             );
 
             $journal = $this->postingEngineService->postEvent($eventDto);
@@ -468,7 +455,7 @@ class ExpenseService
             $expense->save();
 
             return $expense->fresh(['lines', 'category', 'cashBankAccount', 'cashBankTransaction', 'paymentJournal']) ?? $expense;
-        });
+        }));
     }
 
     /**
@@ -476,13 +463,13 @@ class ExpenseService
      * Membalikkan seluruh jurnal yang sudah terbentuk (akrual dan/atau pembayaran) secara atomik.
      * Mengembalikan saldo kas/bank jika pembayaran sudah pernah dilakukan.
      */
-    public function void(Expense $expense, User $actor, string $reason): Expense
+    public function void(Expense $expense, TenantActorInterface $actor, string $reason): Expense
     {
         if (in_array($expense->status, [ExpenseStatusEnum::DRAFT, ExpenseStatusEnum::REJECTED, ExpenseStatusEnum::VOIDED], true)) {
             throw new DomainException("Beban dengan status {$expense->status->value} tidak dapat dibatalkan (void).");
         }
 
-        return DB::transaction(function () use ($expense, $actor, $reason) {
+        return app(TenantContext::class)->runAs((int) $expense->tenant_id, $expense->store_id, fn () => DB::transaction(function () use ($expense, $actor, $reason) {
             $now = now();
             $tenantId = $expense->tenant_id;
 
@@ -499,9 +486,7 @@ class ExpenseService
                 }
 
                 // Kembalikan saldo kas/bank
-                // @tenant-bypass: maintenance
-                $lockedAccount = CashBankAccount::withoutTenantScope()
-                    ->where('tenant_id', $tenantId)
+                $lockedAccount = CashBankAccount::where('tenant_id', $tenantId)
                     ->lockForUpdate()
                     ->findOrFail($expense->cash_bank_account_id);
 
@@ -513,8 +498,7 @@ class ExpenseService
                 $lockedAccount->save();
 
                 // Catat mutasi pembalik di CBT
-                // @tenant-bypass: maintenance
-                CashBankTransaction::withoutTenantScope()->create([
+                CashBankTransaction::create([
                     'tenant_id' => $tenantId,
                     'store_id' => $expense->store_id ?? $lockedAccount->store_id,
                     'cash_bank_account_id' => $lockedAccount->id,
@@ -548,7 +532,7 @@ class ExpenseService
             $expense->save();
 
             return $expense->fresh() ?? $expense;
-        });
+        }));
     }
 
     /**
@@ -556,16 +540,15 @@ class ExpenseService
      *
      * @param  array<string, mixed>  $fileData
      */
-    public function addAttachment(Expense $expense, array $fileData, User $actor): ExpenseAttachment
+    public function addAttachment(Expense $expense, array $fileData, TenantActorInterface $actor): ExpenseAttachment
     {
-        // @tenant-bypass: maintenance
-        return ExpenseAttachment::withoutTenantScope()->create([
+        return app(TenantContext::class)->runAs((int) $expense->tenant_id, $expense->store_id, fn () => ExpenseAttachment::create([
             'tenant_id' => $expense->tenant_id,
             'expense_id' => $expense->id,
             'file_path' => $fileData['file_path'],
             'file_name' => $fileData['file_name'],
             'file_size' => (int) ($fileData['file_size'] ?? 0),
             'mime_type' => $fileData['mime_type'] ?? null,
-        ]);
+        ]));
     }
 }

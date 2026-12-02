@@ -6,8 +6,8 @@ namespace App\Modules\Catalog\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -32,6 +32,7 @@ class ProductCostHistory extends Model
     use HasFactory;
 
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     public const UPDATED_AT = null;
@@ -112,11 +113,8 @@ class ProductCostHistory extends Model
         return $this->belongsTo(Product::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function changer(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'changed_by');
+        return $this->belongsToUser('changed_by');
     }
 }

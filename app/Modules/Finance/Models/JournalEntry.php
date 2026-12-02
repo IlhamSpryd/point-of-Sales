@@ -7,10 +7,10 @@ namespace App\Modules\Finance\Models;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\BelongsToCompany;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Finance\Enums\JournalStatusEnum;
 use App\Modules\Finance\Enums\JournalTypeEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -51,6 +51,7 @@ class JournalEntry extends Model
     use AssignsTenant;
     use BelongsToCompany;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'journal_entries';
@@ -138,28 +139,19 @@ class JournalEntry extends Model
         return $this->hasMany(JournalLine::class, 'journal_entry_id')->orderBy('line_number');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function postedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'posted_by_user_id');
+        return $this->belongsToUser('posted_by_user_id');
     }
 
     public function isPosted(): bool

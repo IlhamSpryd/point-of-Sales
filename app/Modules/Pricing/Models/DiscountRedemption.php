@@ -6,10 +6,10 @@ namespace App\Modules\Pricing\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Models\Order;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -34,6 +34,7 @@ class DiscountRedemption extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -88,11 +89,8 @@ class DiscountRedemption extends Model
         return $this->belongsTo(Customer::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function redeemedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'redeemed_by_user_id');
+        return $this->belongsToUser('redeemed_by_user_id');
     }
 }

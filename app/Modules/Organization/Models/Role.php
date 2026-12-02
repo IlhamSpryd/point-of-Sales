@@ -75,6 +75,7 @@ class Role extends Model
                 $slug = strtoupper(substr((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $model->name), 0, 8));
                 if ($slug !== '') {
                     $candidate = 'ROL-'.$slug;
+                    // @tenant-bypass: maintenance
                     $exists = static::withoutTenantScope()
                         ->where('tenant_id', $model->tenant_id)
                         ->where('role_code', $candidate)

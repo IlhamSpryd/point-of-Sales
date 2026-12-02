@@ -31,30 +31,36 @@ class ShelfLabelBatchService
         ?float $oldPrice = null,
         ?float $newPrice = null
     ): ShelfLabel {
-        $product = Product::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $productId)
-            ->first();
+        [$product, $resolvedNewPrice, $resolvedOldPrice] = $this->tenantContext->runAs(
+            $tenantId,
+            $storeId,
+            function () use ($tenantId, $productId, $variantId, $oldPrice, $newPrice): array {
+                $product = Product::where('tenant_id', $tenantId)
+                    ->where('id', $productId)
+                    ->first();
 
-        if (! $product) {
-            throw new DomainException('Produk tidak ditemukan.');
-        }
+                if (! $product) {
+                    throw new DomainException('Produk tidak ditemukan.');
+                }
 
-        $resolvedNewPrice = $newPrice ?? (float) $product->product_price;
-        $resolvedOldPrice = $oldPrice ?? $resolvedNewPrice;
+                $resolvedNewPrice = $newPrice ?? (float) $product->product_price;
+                $resolvedOldPrice = $oldPrice ?? $resolvedNewPrice;
 
-        if ($variantId !== null) {
-            $variant = ProductVariant::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('product_id', $productId)
-                ->where('id', $variantId)
-                ->first();
+                if ($variantId !== null) {
+                    $variant = ProductVariant::where('tenant_id', $tenantId)
+                        ->where('product_id', $productId)
+                        ->where('id', $variantId)
+                        ->first();
 
-            $variantPrice = $variant ? ($variant->price_override ?? $variant->price ?? null) : null;
-            if ($variantPrice !== null) {
-                $resolvedNewPrice = $newPrice ?? (float) $variantPrice;
+                    $variantPrice = $variant ? ($variant->price_override ?? $variant->price ?? null) : null;
+                    if ($variantPrice !== null) {
+                        $resolvedNewPrice = $newPrice ?? (float) $variantPrice;
+                    }
+                }
+
+                return [$product, $resolvedNewPrice, $resolvedOldPrice];
             }
-        }
+        );
 
         return DB::transaction(function () use (
             $tenantId, $storeId, $productId, $variantId, $resolvedOldPrice, $resolvedNewPrice

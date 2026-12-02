@@ -98,6 +98,7 @@ class WhatsAppNotificationService
     public function processOutboxItem(int $outboxId): bool
     {
         // Klaim atomik mencegah double-send antar concurrent workers
+        // @tenant-bypass: background_job
         $claimed = WhatsAppMessageOutbox::withoutTenantScope()
             ->where('id', $outboxId)
             ->whereIn('status', [WhatsAppMessageOutbox::STATUS_PENDING, WhatsAppMessageOutbox::STATUS_FAILED])
@@ -112,6 +113,7 @@ class WhatsAppNotificationService
         }
 
         /** @var WhatsAppMessageOutbox|null $outbox */
+        // @tenant-bypass: background_job
         $outbox = WhatsAppMessageOutbox::withoutTenantScope()->find($outboxId);
         if ($outbox === null) {
             return false;

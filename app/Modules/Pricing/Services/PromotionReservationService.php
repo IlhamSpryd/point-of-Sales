@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Pricing\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Pricing\Enums\VoucherStatusEnum;
 use App\Modules\Pricing\Models\PromotionReservation;
 use App\Modules\Pricing\Models\Voucher;
@@ -35,7 +36,7 @@ class PromotionReservationService
         ?int $customerId = null,
         float $reservedAmount = 0.0
     ): PromotionReservation {
-        return DB::transaction(function () use (
+        return app(TenantContext::class)->runAs($tenantId, $storeId, fn () => DB::transaction(function () use (
             $tenantId,
             $storeId,
             $voucherId,
@@ -44,8 +45,7 @@ class PromotionReservationService
             $reservedAmount
         ) {
             // Bersihkan reservasi lama yang sudah expired untuk voucher ini
-            PromotionReservation::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            PromotionReservation::where('tenant_id', $tenantId)
                 ->where('voucher_id', $voucherId)
                 ->where('status', 'RESERVED')
                 ->where('expires_at', '<', Carbon::now())
@@ -53,8 +53,7 @@ class PromotionReservationService
 
             // Kunci baris voucher secara pesimis (lockForUpdate)
             /** @var Voucher|null $voucher */
-            $voucher = Voucher::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $voucher = Voucher::where('tenant_id', $tenantId)
                 ->where('id', $voucherId)
                 ->lockForUpdate()
                 ->first();
@@ -73,8 +72,7 @@ class PromotionReservationService
             }
 
             // Hitung total reservasi aktif yang masih menahan kuota
-            $activeReservations = PromotionReservation::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $activeReservations = PromotionReservation::where('tenant_id', $tenantId)
                 ->where('voucher_id', $voucherId)
                 ->where('status', 'RESERVED')
                 ->where('expires_at', '>=', Carbon::now())
@@ -90,8 +88,7 @@ class PromotionReservationService
 
             // Batas per pelanggan jika ditentukan
             if ($customerId !== null && (int) $voucher->max_uses_per_customer > 0) {
-                $customerUsed = PromotionReservation::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $customerUsed = PromotionReservation::where('tenant_id', $tenantId)
                     ->where('voucher_id', $voucherId)
                     ->where('customer_id', $customerId)
                     ->whereIn('status', ['COMMITTED', 'RESERVED'])
@@ -108,7 +105,7 @@ class PromotionReservationService
 
             // Buat entri reservasi kuota baru
             /** @var PromotionReservation $reservation */
-            $reservation = PromotionReservation::withoutGlobalScopes()->create([
+            $reservation = PromotionReservation::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $storeId,
                 'voucher_id' => $voucherId,
@@ -120,7 +117,7 @@ class PromotionReservationService
             ]);
 
             return $reservation;
-        });
+        }));
     }
 
     /**
@@ -132,6 +129,7 @@ class PromotionReservationService
     {
         DB::transaction(function () use ($reservationId, $orderId) {
             /** @var PromotionReservation|null $reservation */
+            // @tenant-bypass: background_job
             $reservation = PromotionReservation::withoutGlobalScopes()
                 ->where('id', $reservationId)
                 ->lockForUpdate()
@@ -151,9 +149,10 @@ class PromotionReservationService
 
             // Naikkan hitungan used_count pada voucher
             if ($reservation->voucher_id) {
-                Voucher::withoutGlobalScopes()
-                    ->where('id', $reservation->voucher_id)
-                    ->increment('used_count');
+                app(TenantContext::class)->runAs((int) $reservation->tenant_id, $reservation->store_id, function () use ($reservation) {
+                    Voucher::where('id', $reservation->voucher_id)
+                        ->increment('used_count');
+                });
             }
         });
     }
@@ -163,6 +162,7 @@ class PromotionReservationService
      */
     public function releaseReservation(int $reservationId): void
     {
+        // @tenant-bypass: background_job
         PromotionReservation::withoutGlobalScopes()
             ->where('id', $reservationId)
             ->where('status', 'RESERVED')

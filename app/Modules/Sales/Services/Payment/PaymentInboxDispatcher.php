@@ -41,10 +41,13 @@ class PaymentInboxDispatcher
         callable $processor
     ): array {
         // 1. Check if this exact webhook has already been recorded
-        $existing = PaymentInbox::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('idempotency_key', $idempotencyKey)
-            ->first();
+        $existing = $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn (): ?PaymentInbox => PaymentInbox::where('tenant_id', $tenantId)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first()
+        );
 
         $inboxEntry = null;
 
@@ -85,15 +88,19 @@ class PaymentInboxDispatcher
         // 2. Record to payment_inbox if not retrying an existing entry
         if (! $inboxEntry) {
             try {
-                $inboxEntry = PaymentInbox::withoutGlobalScopes()->create([
-                    'tenant_id' => $tenantId,
-                    'provider' => $provider,
-                    'idempotency_key' => $idempotencyKey,
-                    'event_type' => $eventType,
-                    'payload' => $payload,
-                    'status' => 'processing',
-                    'processed_at' => null,
-                ]);
+                $inboxEntry = $this->tenantContext->runAs(
+                    $tenantId,
+                    $this->tenantContext->getStoreId(),
+                    fn (): PaymentInbox => PaymentInbox::create([
+                        'tenant_id' => $tenantId,
+                        'provider' => $provider,
+                        'idempotency_key' => $idempotencyKey,
+                        'event_type' => $eventType,
+                        'payload' => $payload,
+                        'status' => 'processing',
+                        'processed_at' => null,
+                    ])
+                );
             } catch (QueryException $e) {
                 // MySQL error 1062 / 23000: Duplicate entry under concurrent race
                 if ($e->getCode() === '23000' || str_contains($e->getMessage(), '1062')) {

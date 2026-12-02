@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -33,6 +33,7 @@ class ArPaymentAllocation extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $fillable = [
@@ -85,19 +86,13 @@ class ArPaymentAllocation extends Model
         return $this->belongsTo(Payment::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function allocatedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'allocated_by_user_id');
+        return $this->belongsToUser('allocated_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function reversedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'reversed_by_user_id');
+        return $this->belongsToUser('reversed_by_user_id');
     }
 }

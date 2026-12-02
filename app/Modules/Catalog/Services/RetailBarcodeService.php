@@ -166,23 +166,25 @@ class RetailBarcodeService
             throw new InvalidArgumentException('Barcode tidak boleh kosong.');
         }
 
-        // 1. Cari di ProductVariant terlebih dahulu (spesifik ukuran / warna ritel)
-        $variant = ProductVariant::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('barcode', $cleanBarcode)
-            ->with(['product'])
-            ->first();
-
-        $product = null;
-        if ($variant && $variant->product instanceof Product) {
-            $product = $variant->product;
-        } else {
-            // 2. Jika bukan varian, cari langsung di tabel Products
-            $product = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+        [$variant, $product] = $this->tenantContext->runAs($tenantId, $storeId, function () use ($tenantId, $cleanBarcode): array {
+            // 1. Cari di ProductVariant terlebih dahulu (spesifik ukuran / warna ritel)
+            $variant = ProductVariant::where('tenant_id', $tenantId)
                 ->where('barcode', $cleanBarcode)
+                ->with(['product'])
                 ->first();
-        }
+
+            $product = null;
+            if ($variant && $variant->product instanceof Product) {
+                $product = $variant->product;
+            } else {
+                // 2. Jika bukan varian, cari langsung di tabel Products
+                $product = Product::where('tenant_id', $tenantId)
+                    ->where('barcode', $cleanBarcode)
+                    ->first();
+            }
+
+            return [$variant, $product];
+        });
 
         if (! $product instanceof Product) {
             throw new DomainException("Barcode {$cleanBarcode} tidak terdaftar dalam katalog produk.");

@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Workforce\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\User;
 use App\Modules\Workforce\Enums\AttendanceSourceEnum;
 use App\Modules\Workforce\Enums\AttendanceStatusEnum;
 use Carbon\CarbonInterface;
@@ -46,13 +47,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Employee|null $employee
  * @property-read WorkSchedule|null $workSchedule
  * @property-read Device|null $device
- * @property-read User|null $correctedBy
+ * @property-read TenantActorInterface|null $correctedBy
  * @property-read Collection<int, AttendanceBreak> $breaks
  */
 class AttendanceRecord extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'attendance_records';
@@ -122,12 +124,9 @@ class AttendanceRecord extends Model
         return $this->belongsTo(Device::class, 'device_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function correctedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'corrected_by_user_id');
+        return $this->belongsToUser('corrected_by_user_id');
     }
 
     /**

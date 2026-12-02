@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Purchasing\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\ApprovalStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -33,6 +33,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 class PurchaseApprovalRequest extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'purchase_approval_requests';
@@ -77,20 +78,14 @@ class PurchaseApprovalRequest extends Model
         return $this->belongsTo(PurchaseApprovalRule::class, 'rule_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function submittedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'submitted_by_user_id');
+        return $this->belongsToUser('submitted_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
     /**

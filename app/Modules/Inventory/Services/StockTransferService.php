@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Inventory\Services;
 
+use App\Core\Context\TenantContext;
 use App\Enums\IngredientStockMovementTypeEnum;
 use App\Enums\StockMovementType;
 use App\Enums\StockTransferDiscrepancyResolutionEnum;
@@ -74,76 +75,72 @@ class StockTransferService
             throw new InvalidArgumentException('Origin branch (from_store_id) cannot be the same as destination branch (to_store_id).');
         }
 
-        // @tenant-bypass: maintenance
-        $fromStore = Store::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $fromStoreId)
-            ->first();
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($tenantId, $fromStoreId, $toStoreId, $data, $userId) {
+            $fromStore = Store::where('tenant_id', $tenantId)
+                ->where('id', $fromStoreId)
+                ->first();
 
-        // @tenant-bypass: maintenance
-        $toStore = Store::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $toStoreId)
-            ->first();
+            $toStore = Store::where('tenant_id', $tenantId)
+                ->where('id', $toStoreId)
+                ->first();
 
-        if (! $fromStore || ! $toStore) {
-            throw new InvalidArgumentException("Origin branch #{$fromStoreId} or destination branch #{$toStoreId} was not found for this tenant.");
-        }
-
-        if (empty($data['items'])) {
-            throw new InvalidArgumentException('Stock transfer document must contain at least 1 item.');
-        }
-
-        $shipIdempotencyKey = $data['ship_idempotency_key'] ?? (string) Str::uuid();
-
-        // Idempotency check
-        // @tenant-bypass: maintenance
-        $existing = StockTransfer::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('ship_idempotency_key', $shipIdempotencyKey)
-            ->first();
-
-        if ($existing) {
-            return $existing->load('items');
-        }
-
-        return DB::transaction(function () use ($tenantId, $fromStoreId, $toStoreId, $data, $userId, $shipIdempotencyKey) {
-            $transferNumber = $data['transfer_number'] ?? $this->generateTransferNumber($tenantId, $fromStoreId, $toStoreId);
-
-            $transfer = StockTransfer::create([
-                'tenant_id' => $tenantId,
-                'from_store_id' => $fromStoreId,
-                'to_store_id' => $toStoreId,
-                'from_warehouse_id' => $data['from_warehouse_id'] ?? null,
-                'to_warehouse_id' => $data['to_warehouse_id'] ?? null,
-                'transfer_number' => $transferNumber,
-                'ship_idempotency_key' => $shipIdempotencyKey,
-                'status' => StockTransferStatusEnum::Draft,
-                'created_by' => $userId,
-                'notes' => $data['notes'] ?? null,
-            ]);
-
-            foreach ($data['items'] as $itemData) {
-                $this->validateAndCreateItem($transfer, $itemData);
+            if (! $fromStore || ! $toStore) {
+                throw new InvalidArgumentException("Origin branch #{$fromStoreId} or destination branch #{$toStoreId} was not found for this tenant.");
             }
 
-            $this->auditTrailService->log(
-                tenantId: $tenantId,
-                action: 'inventory.stock_transfer.created',
-                userId: $userId,
-                storeId: $fromStoreId,
-                subjectType: StockTransfer::class,
-                subjectId: (int) $transfer->id,
-                description: "Stock transfer draft #{$transfer->transfer_number} created from branch #{$fromStoreId} to branch #{$toStoreId}.",
-                metadata: [
-                    'transfer_number' => $transfer->transfer_number,
+            if (empty($data['items'])) {
+                throw new InvalidArgumentException('Stock transfer document must contain at least 1 item.');
+            }
+
+            $shipIdempotencyKey = $data['ship_idempotency_key'] ?? (string) Str::uuid();
+
+            // Idempotency check
+            $existing = StockTransfer::where('tenant_id', $tenantId)
+                ->where('ship_idempotency_key', $shipIdempotencyKey)
+                ->first();
+
+            if ($existing) {
+                return $existing->load('items');
+            }
+
+            return DB::transaction(function () use ($tenantId, $fromStoreId, $toStoreId, $data, $userId, $shipIdempotencyKey) {
+                $transferNumber = $data['transfer_number'] ?? $this->generateTransferNumber($tenantId, $fromStoreId, $toStoreId);
+
+                $transfer = StockTransfer::create([
+                    'tenant_id' => $tenantId,
                     'from_store_id' => $fromStoreId,
                     'to_store_id' => $toStoreId,
-                    'items_count' => count($data['items']),
-                ]
-            );
+                    'from_warehouse_id' => $data['from_warehouse_id'] ?? null,
+                    'to_warehouse_id' => $data['to_warehouse_id'] ?? null,
+                    'transfer_number' => $transferNumber,
+                    'ship_idempotency_key' => $shipIdempotencyKey,
+                    'status' => StockTransferStatusEnum::Draft,
+                    'created_by' => $userId,
+                    'notes' => $data['notes'] ?? null,
+                ]);
 
-            return $transfer->load('items');
+                foreach ($data['items'] as $itemData) {
+                    $this->validateAndCreateItem($transfer, $itemData);
+                }
+
+                $this->auditTrailService->log(
+                    tenantId: $tenantId,
+                    action: 'inventory.stock_transfer.created',
+                    userId: $userId,
+                    storeId: $fromStoreId,
+                    subjectType: StockTransfer::class,
+                    subjectId: (int) $transfer->id,
+                    description: "Stock transfer draft #{$transfer->transfer_number} created from branch #{$fromStoreId} to branch #{$toStoreId}.",
+                    metadata: [
+                        'transfer_number' => $transfer->transfer_number,
+                        'from_store_id' => $fromStoreId,
+                        'to_store_id' => $toStoreId,
+                        'items_count' => count($data['items']),
+                    ]
+                );
+
+                return $transfer->load('items');
+            });
         });
     }
 
@@ -157,11 +154,9 @@ class StockTransferService
      */
     public function updateDraft(StockTransfer $transfer, array $data, int $userId): StockTransfer
     {
-        return DB::transaction(function () use ($transfer, $data, $userId) {
+        return app(TenantContext::class)->runAs((int) $transfer->tenant_id, app(TenantContext::class)->getStoreId(), fn () => DB::transaction(function () use ($transfer, $data, $userId) {
             /** @var StockTransfer $lockedTransfer */
-            // @tenant-bypass: maintenance
-            $lockedTransfer = StockTransfer::withoutGlobalScopes()
-                ->where('tenant_id', $transfer->tenant_id)
+            $lockedTransfer = StockTransfer::where('tenant_id', $transfer->tenant_id)
                 ->where('id', $transfer->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -196,7 +191,7 @@ class StockTransferService
             );
 
             return $lockedTransfer->fresh(['items']) ?? $lockedTransfer;
-        });
+        }));
     }
 
     /**
@@ -206,11 +201,9 @@ class StockTransferService
      */
     public function shipTransfer(StockTransfer $transfer, int $userId, ?array $shippedQuantities = null): StockTransfer
     {
-        return DB::transaction(function () use ($transfer, $userId, $shippedQuantities) {
+        return app(TenantContext::class)->runAs((int) $transfer->tenant_id, app(TenantContext::class)->getStoreId(), fn () => DB::transaction(function () use ($transfer, $userId, $shippedQuantities) {
             /** @var StockTransfer $lockedTransfer */
-            // @tenant-bypass: maintenance
-            $lockedTransfer = StockTransfer::withoutGlobalScopes()
-                ->where('tenant_id', $transfer->tenant_id)
+            $lockedTransfer = StockTransfer::where('tenant_id', $transfer->tenant_id)
                 ->where('id', $transfer->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -323,7 +316,7 @@ class StockTransferService
             app(InventoryAccountingService::class)->recordStockTransferShipped($lockedTransfer);
 
             return $lockedTransfer->fresh(['items']) ?? $lockedTransfer;
-        });
+        }));
     }
 
     /**
@@ -343,11 +336,9 @@ class StockTransferService
      */
     public function receiveTransfer(StockTransfer $transfer, array $receiptData, int $userId): StockTransfer
     {
-        return DB::transaction(function () use ($transfer, $receiptData, $userId) {
+        return app(TenantContext::class)->runAs((int) $transfer->tenant_id, app(TenantContext::class)->getStoreId(), fn () => DB::transaction(function () use ($transfer, $receiptData, $userId) {
             /** @var StockTransfer $lockedTransfer */
-            // @tenant-bypass: maintenance
-            $lockedTransfer = StockTransfer::withoutGlobalScopes()
-                ->where('tenant_id', $transfer->tenant_id)
+            $lockedTransfer = StockTransfer::where('tenant_id', $transfer->tenant_id)
                 ->where('id', $transfer->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -523,7 +514,7 @@ class StockTransferService
             app(InventoryAccountingService::class)->recordStockTransferReceived($lockedTransfer);
 
             return $lockedTransfer->fresh(['items.product', 'items.ingredient']) ?? $lockedTransfer;
-        });
+        }));
     }
 
     /**
@@ -532,11 +523,9 @@ class StockTransferService
      */
     public function cancelTransfer(StockTransfer $transfer, int $userId, ?string $reason = null): StockTransfer
     {
-        return DB::transaction(function () use ($transfer, $userId, $reason) {
+        return app(TenantContext::class)->runAs((int) $transfer->tenant_id, app(TenantContext::class)->getStoreId(), fn () => DB::transaction(function () use ($transfer, $userId, $reason) {
             /** @var StockTransfer $lockedTransfer */
-            // @tenant-bypass: maintenance
-            $lockedTransfer = StockTransfer::withoutGlobalScopes()
-                ->where('tenant_id', $transfer->tenant_id)
+            $lockedTransfer = StockTransfer::where('tenant_id', $transfer->tenant_id)
                 ->where('id', $transfer->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -602,7 +591,7 @@ class StockTransferService
             );
 
             return $lockedTransfer->fresh(['items']) ?? $lockedTransfer;
-        });
+        }));
     }
 
     // =========================================================================
@@ -629,11 +618,13 @@ class StockTransferService
                 throw new InvalidArgumentException('Items of type product must include product_id and leave ingredient_id empty.');
             }
 
-            // @tenant-bypass: maintenance
-            $product = Product::withoutGlobalScopes()
-                ->where('tenant_id', $transfer->tenant_id)
-                ->where('id', $productId)
-                ->first();
+            $product = app(TenantContext::class)->runAs(
+                (int) $transfer->tenant_id,
+                app(TenantContext::class)->getStoreId(),
+                fn () => Product::where('tenant_id', $transfer->tenant_id)
+                    ->where('id', $productId)
+                    ->first()
+            );
 
             if (! $product) {
                 throw new InvalidArgumentException("Product #{$productId} is invalid for this tenant.");
@@ -643,11 +634,13 @@ class StockTransferService
                 throw new InvalidArgumentException('Items of type ingredient must include ingredient_id and leave product_id empty.');
             }
 
-            // @tenant-bypass: maintenance
-            $ingredient = Ingredient::withoutGlobalScopes()
-                ->where('tenant_id', $transfer->tenant_id)
-                ->where('id', $ingredientId)
-                ->first();
+            $ingredient = app(TenantContext::class)->runAs(
+                (int) $transfer->tenant_id,
+                app(TenantContext::class)->getStoreId(),
+                fn () => Ingredient::where('tenant_id', $transfer->tenant_id)
+                    ->where('id', $ingredientId)
+                    ->first()
+            );
 
             if (! $ingredient) {
                 throw new InvalidArgumentException("Ingredient #{$ingredientId} is invalid for this tenant.");

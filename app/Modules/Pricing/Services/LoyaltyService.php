@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Pricing\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use App\Modules\Pricing\Models\LoyaltyTier;
 use Carbon\Carbon;
 use DomainException;
@@ -201,7 +201,7 @@ class LoyaltyService
         int|string $points,
         ?int $orderId = null,
         ?string $reference = null,
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): array {
         $earnedPoints = (int) $points;
@@ -230,7 +230,7 @@ class LoyaltyService
         int|string $points,
         ?int $orderId = null,
         ?string $reference = null,
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): array {
         $redeemPoints = (int) $points;
@@ -259,7 +259,7 @@ class LoyaltyService
         int|string $points,
         ?int $orderId = null,
         string $reason = '',
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): array {
         $reversePoints = (int) $points;
@@ -288,7 +288,7 @@ class LoyaltyService
         int|string $deltaPoints,
         string $type = 'adjustment',
         string $reason = '',
-        ?User $actor = null,
+        ?TenantActorInterface $actor = null,
         ?string $idempotencyKey = null
     ): array {
         $delta = (int) $deltaPoints;
@@ -323,7 +323,7 @@ class LoyaltyService
         int $pointsDelta,
         ?int $orderId,
         ?string $reference,
-        ?User $actor,
+        ?TenantActorInterface $actor,
         ?string $idempotencyKey
     ): array {
         $tenantId = $this->resolveAndValidateTenantId($customer);
@@ -387,7 +387,7 @@ class LoyaltyService
                 'points' => $pointsDelta,
                 'balance_after' => $newBalance,
                 'reference' => $idempotencyKey ?: $reference,
-                'created_by' => $actor?->id,
+                'created_by' => $actor?->getId(),
                 'created_at' => Carbon::now(),
             ]);
 

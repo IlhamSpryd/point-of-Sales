@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Customers\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Customers\Models\Customer;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -46,71 +47,72 @@ class CustomerRegistrationService
         $rawPhone = $data['phone'] ?? null;
         $normalizedPhone = $this->normalizePhoneNumber($rawPhone);
 
-        // Validasi keunikan nomor telepon untuk pelanggan aktif di tingkat tenant
-        if ($normalizedPhone !== null) {
-            $duplicateExists = Customer::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('phone', $normalizedPhone)
-                ->whereNull('deleted_at')
-                ->exists();
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($tenantId, $data, $normalizedPhone): Customer {
+            // Validasi keunikan nomor telepon untuk pelanggan aktif di tingkat tenant
+            if ($normalizedPhone !== null) {
+                $duplicateExists = Customer::where('tenant_id', $tenantId)
+                    ->where('phone', $normalizedPhone)
+                    ->whereNull('deleted_at')
+                    ->exists();
 
-            if ($duplicateExists) {
-                throw ValidationException::withMessages([
-                    'phone' => "Nomor telepon {$normalizedPhone} sudah terdaftar untuk pelanggan aktif pada tenant ini.",
-                ]);
+                if ($duplicateExists) {
+                    throw ValidationException::withMessages([
+                        'phone' => "Nomor telepon {$normalizedPhone} sudah terdaftar untuk pelanggan aktif pada tenant ini.",
+                    ]);
+                }
             }
-        }
 
-        $customerCode = ! empty($data['customer_code'])
-            ? (string) $data['customer_code']
-            : $this->generateCustomerCode($tenantId);
+            $customerCode = ! empty($data['customer_code'])
+                ? (string) $data['customer_code']
+                : $this->generateCustomerCode($tenantId);
 
-        try {
-            return DB::transaction(function () use ($tenantId, $data, $normalizedPhone, $customerCode) {
-                /** @var Customer $customer */
-                $customer = Customer::withoutGlobalScopes()->create([
-                    'tenant_id' => $tenantId,
-                    'customer_code' => $customerCode,
-                    'name' => $data['name'],
-                    'phone' => $normalizedPhone,
-                    'email' => $data['email'] ?? null,
-                    'customer_type' => $data['customer_type'] ?? 'INDIVIDUAL',
-                    'customer_group_id' => $data['customer_group_id'] ?? null,
-                    'company_name' => $data['company_name'] ?? null,
-                    'tax_id' => $data['tax_id'] ?? null,
-                    'default_store_id' => $data['default_store_id'] ?? null,
-                    'is_active' => true,
-                    'is_loyalty_eligible' => $data['is_loyalty_eligible'] ?? true,
-                    'date_of_birth' => $data['date_of_birth'] ?? null,
-                    'join_date' => Carbon::today(),
-                ]);
+            try {
+                return DB::transaction(function () use ($tenantId, $data, $normalizedPhone, $customerCode) {
+                    /** @var Customer $customer */
+                    $customer = Customer::create([
+                        'tenant_id' => $tenantId,
+                        'customer_code' => $customerCode,
+                        'name' => $data['name'],
+                        'phone' => $normalizedPhone,
+                        'email' => $data['email'] ?? null,
+                        'customer_type' => $data['customer_type'] ?? 'INDIVIDUAL',
+                        'customer_group_id' => $data['customer_group_id'] ?? null,
+                        'company_name' => $data['company_name'] ?? null,
+                        'tax_id' => $data['tax_id'] ?? null,
+                        'default_store_id' => $data['default_store_id'] ?? null,
+                        'is_active' => true,
+                        'is_loyalty_eligible' => $data['is_loyalty_eligible'] ?? true,
+                        'date_of_birth' => $data['date_of_birth'] ?? null,
+                        'join_date' => Carbon::today(),
+                    ]);
 
-                // Inisialisasi akun loyalitas jika eligible
-                if ($customer->is_loyalty_eligible) {
-                    \App\Modules\Pricing\Models\CustomerLoyaltyAccount::withoutGlobalScopes()->firstOrCreate(
-                        [
-                            'tenant_id' => $tenantId,
-                            'customer_id' => $customer->id,
-                        ],
-                        [
-                            'current_points' => 0,
-                            'lifetime_points_earned' => 0,
-                        ]
-                    );
+                    // Inisialisasi akun loyalitas jika eligible
+                    if ($customer->is_loyalty_eligible) {
+                        \App\Modules\Pricing\Models\CustomerLoyaltyAccount::firstOrCreate(
+                            [
+                                'tenant_id' => $tenantId,
+                                'customer_id' => $customer->id,
+                            ],
+                            [
+                                'current_points' => 0,
+                                'lifetime_points_earned' => 0,
+                            ]
+                        );
+                    }
+
+                    return $customer;
+                });
+            } catch (QueryException $e) {
+                // Tangkap benturan unique index database (customers_tenant_id_phone_active_unique)
+                if (str_contains($e->getMessage(), 'phone_active_unique') || str_contains($e->getMessage(), 'Duplicate entry')) {
+                    throw ValidationException::withMessages([
+                        'phone' => "Nomor telepon {$normalizedPhone} sudah terdaftar untuk pelanggan aktif pada tenant ini (Database Constraint).",
+                    ]);
                 }
 
-                return $customer;
-            });
-        } catch (QueryException $e) {
-            // Tangkap benturan unique index database (customers_tenant_id_phone_active_unique)
-            if (str_contains($e->getMessage(), 'phone_active_unique') || str_contains($e->getMessage(), 'Duplicate entry')) {
-                throw ValidationException::withMessages([
-                    'phone' => "Nomor telepon {$normalizedPhone} sudah terdaftar untuk pelanggan aktif pada tenant ini (Database Constraint).",
-                ]);
+                throw $e;
             }
-
-            throw $e;
-        }
+        });
     }
 
     /**
@@ -157,23 +159,25 @@ class CustomerRegistrationService
      */
     public function getOrCreateWalkInCustomer(int $tenantId, ?int $storeId = null): Customer
     {
-        /** @var Customer $walkIn */
-        $walkIn = Customer::withoutGlobalScopes()->firstOrCreate(
-            [
-                'tenant_id' => $tenantId,
-                'customer_code' => 'WALK-IN',
-            ],
-            [
-                'name' => 'Pelanggan Walk-In (Umum)',
-                'phone' => null,
-                'customer_type' => 'INDIVIDUAL',
-                'is_active' => true,
-                'is_loyalty_eligible' => false,
-                'default_store_id' => $storeId,
-            ]
-        );
+        return app(TenantContext::class)->runAs($tenantId, $storeId ?? app(TenantContext::class)->getStoreId(), function () use ($tenantId, $storeId): Customer {
+            /** @var Customer $walkIn */
+            $walkIn = Customer::firstOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'customer_code' => 'WALK-IN',
+                ],
+                [
+                    'name' => 'Pelanggan Walk-In (Umum)',
+                    'phone' => null,
+                    'customer_type' => 'INDIVIDUAL',
+                    'is_active' => true,
+                    'is_loyalty_eligible' => false,
+                    'default_store_id' => $storeId,
+                ]
+            );
 
-        return $walkIn;
+            return $walkIn;
+        });
     }
 
     /**

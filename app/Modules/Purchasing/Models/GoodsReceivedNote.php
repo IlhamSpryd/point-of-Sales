@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Purchasing\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\GrnStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -38,9 +39,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonInterface $updated_at
  * @property-read Supplier $supplier
  * @property-read PurchaseOrder $purchaseOrder
- * @property-read User $receivedBy
- * @property-read User|null $postedBy
- * @property-read User|null $reversedBy
+ * @property-read TenantActorInterface $receivedBy
+ * @property-read TenantActorInterface|null $postedBy
+ * @property-read TenantActorInterface|null $reversedBy
  * @property-read GoodsReceivedNote|null $reversalOf
  * @property-read Collection<int, GoodsReceivedNoteLine> $lines
  */
@@ -48,6 +49,7 @@ class GoodsReceivedNote extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'goods_received_notes';
@@ -100,28 +102,19 @@ class GoodsReceivedNote extends Model
         return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function receivedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'received_by_user_id');
+        return $this->belongsToUser('received_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function postedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'posted_by_user_id');
+        return $this->belongsToUser('posted_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function reversedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'reversed_by_user_id');
+        return $this->belongsToUser('reversed_by_user_id');
     }
 
     /**

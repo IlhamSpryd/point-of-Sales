@@ -253,13 +253,15 @@ class ExecutiveDashboardService
         }
         $unclosedShifts = (int) $shiftQuery->count();
 
-        $journalQuery = JournalEntry::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'draft');
-        if ($storeId !== null && Schema::hasColumn('journal_entries', 'store_id')) {
-            $journalQuery->where('store_id', $storeId);
-        }
-        $draftJournals = (int) $journalQuery->count();
+        $draftJournals = app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $storeId): int {
+            $journalQuery = JournalEntry::where('tenant_id', $tenantId)
+                ->where('status', 'draft');
+            if ($storeId !== null && Schema::hasColumn('journal_entries', 'store_id')) {
+                $journalQuery->where('store_id', $storeId);
+            }
+
+            return (int) $journalQuery->count();
+        });
 
         $isReconciled = ($unclosedShifts === 0 && $draftJournals === 0);
 

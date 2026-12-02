@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductAttributeValue;
 use App\Modules\Catalog\Models\ProductVariant;
@@ -42,7 +43,7 @@ class ProductVariantMatrixService
             throw new InvalidArgumentException('Daftar opsi atribut varian tidak boleh kosong.');
         }
 
-        return DB::transaction(function () use (
+        return app(TenantContext::class)->runAs($tenantId, null, fn () => DB::transaction(function () use (
             $tenantId,
             $productId,
             $attributeOptions,
@@ -50,8 +51,7 @@ class ProductVariantMatrixService
             $priceOverride,
             $costPrice
         ) {
-            $product = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $product = Product::where('tenant_id', $tenantId)
                 ->where('id', $productId)
                 ->lockForUpdate()
                 ->first();
@@ -72,8 +72,7 @@ class ProductVariantMatrixService
                     continue;
                 }
 
-                $values = ProductAttributeValue::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
+                $values = ProductAttributeValue::where('tenant_id', $tenantId)
                     ->where('attribute_id', $attributeId)
                     ->whereIn('id', $valueIds)
                     ->orderBy('sort_order', 'asc')
@@ -125,7 +124,7 @@ class ProductVariantMatrixService
                 $costStr = is_numeric((string) $rawCost) ? (string) $rawCost : '0.00';
                 $resolvedStandardCost = bcadd($costStr, '0', 2);
 
-                $variant = ProductVariant::withoutGlobalScopes()->create([
+                $variant = ProductVariant::create([
                     'tenant_id' => $tenantId,
                     'product_id' => $productId,
                     'variant_name' => $variantName,
@@ -140,7 +139,7 @@ class ProductVariantMatrixService
 
                 // Pasangkan ke relasi pivot product_variant_attribute_values
                 foreach ($combination as $val) {
-                    ProductVariantAttributeValue::withoutGlobalScopes()->create([
+                    ProductVariantAttributeValue::create([
                         'tenant_id' => $tenantId,
                         'variant_id' => $variant->id,
                         'attribute_id' => $val->attribute_id,
@@ -153,7 +152,7 @@ class ProductVariantMatrixService
             }
 
             return $createdVariants;
-        });
+        }));
     }
 
     /**
@@ -187,8 +186,7 @@ class ProductVariantMatrixService
         $currentSku = $sku;
         $attempt = 1;
 
-        while (ProductVariant::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        while (ProductVariant::where('tenant_id', $tenantId)
             ->where('sku', $currentSku)
             ->exists()
         ) {
@@ -208,8 +206,7 @@ class ProductVariantMatrixService
             $timestampPart = substr((string) time(), -6);
             $randomPart = str_pad((string) mt_rand(10, 99), 2, '0', STR_PAD_LEFT);
             $barcode = sprintf('899%04d%04d%02d%s', $tenantId % 10000, $productId % 10000, $index % 100, $randomPart);
-        } while (ProductVariant::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        } while (ProductVariant::where('tenant_id', $tenantId)
             ->where('barcode', $barcode)
             ->exists()
         );

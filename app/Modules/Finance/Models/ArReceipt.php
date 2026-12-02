@@ -6,9 +6,9 @@ namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -45,6 +45,7 @@ class ArReceipt extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'ar_receipts';
@@ -126,27 +127,18 @@ class ArReceipt extends Model
         return $this->hasMany(\App\Modules\Sales\Models\ArPaymentAllocation::class, 'ar_receipt_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function postedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'posted_by_user_id');
+        return $this->belongsToUser('posted_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function voidedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'voided_by_user_id');
+        return $this->belongsToUser('voided_by_user_id');
     }
 }

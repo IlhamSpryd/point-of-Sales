@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Workforce\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Approval;
-use App\Modules\Organization\Models\User;
 use App\Modules\Workforce\Enums\PayrollAdjustmentTypeEnum;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
@@ -28,11 +29,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Employee|null $employee
  * @property-read PayrollBatch|null $batch
  * @property-read Approval|null $approval
- * @property-read User|null $creator
+ * @property-read TenantActorInterface|null $creator
  */
 class PayrollAdjustment extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'payroll_adjustments';
@@ -80,11 +82,8 @@ class PayrollAdjustment extends Model
         return $this->belongsTo(Approval::class, 'approval_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 }

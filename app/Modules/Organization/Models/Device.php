@@ -95,6 +95,7 @@ class Device extends Model
     {
         static::creating(function (Device $device) {
             if (empty($device->device_code)) {
+                // @tenant-bypass: maintenance
                 $latest = static::withTrashed()->withoutGlobalScopes()->latest('id')->first();
                 $nextId = $latest ? $latest->id + 1 : 1;
                 $device->device_code = 'DEV-'.str_pad((string) $nextId, 3, '0', STR_PAD_LEFT);
@@ -183,6 +184,7 @@ class Device extends Model
      */
     public function resolveRouteBindingQuery($query, $value, $field = null)
     {
+        // @tenant-bypass: auth_lookup
         return $query->withoutGlobalScope(StoreScope::class)
             ->where($field ?? $this->getRouteKeyName(), $value);
     }

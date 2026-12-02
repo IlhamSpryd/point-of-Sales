@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Inventory\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\ProductCostHistory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -140,13 +141,13 @@ class InventoryCostingService
 
             // Jika produk ritel, rekam riwayat perubahan HPP append-only
             if ($itemType === 'product') {
-                ProductCostHistory::withoutGlobalScopes()->create([
+                app(TenantContext::class)->runAs($tenantId, $storeId, fn () => ProductCostHistory::create([
                     'tenant_id' => $tenantId,
                     'product_id' => $itemId,
                     'cost_price' => $calculation['new_average_cost'],
                     'effective_date' => Carbon::now(),
                     'created_by_user_id' => $userId,
-                ]);
+                ]));
 
                 // Update standard_cost pada produk master
                 DB::table('products')

@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Purchasing\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\ApprovalStatusEnum;
 use App\Enums\PurchaseRequestFulfillmentStatusEnum;
 use App\Enums\PurchaseRequestStatusEnum;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Organization\Models\Store;
-use App\Modules\Organization\Models\User;
 use App\Modules\Purchasing\Models\PurchaseRequest;
 use App\Modules\Purchasing\Models\PurchaseRequestLine;
 use App\Platform\Audit\AuditLoggerInterface;
@@ -35,9 +35,9 @@ class PurchaseRequestService
      * @param  array<string, mixed>  $headerData
      * @param  array<int, array<string, mixed>>  $linesData
      */
-    public function createPurchaseRequest(array $headerData, array $linesData, User $requester): PurchaseRequest
+    public function createPurchaseRequest(array $headerData, array $linesData, TenantActorInterface $requester): PurchaseRequest
     {
-        $tenantId = (int) $requester->tenant_id;
+        $tenantId = (int) $requester->getTenantId();
         $storeId = (int) ($headerData['store_id'] ?? $this->tenantContext->getStoreId());
 
         if ($storeId <= 0) {
@@ -74,7 +74,7 @@ class PurchaseRequestService
                 'tenant_id' => $tenantId,
                 'store_id' => $storeId,
                 'pr_number' => $prNumber,
-                'requested_by_user_id' => $requester->id,
+                'requested_by_user_id' => $requester->getId(),
                 'required_by_date' => $requiredByDate,
                 'status' => PurchaseRequestStatusEnum::Draft,
                 'fulfillment_status' => PurchaseRequestFulfillmentStatusEnum::Unfulfilled,
@@ -152,7 +152,7 @@ class PurchaseRequestService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'pr.created',
-                userId: $requester->id,
+                userId: $requester->getId(),
                 storeId: $storeId,
                 subjectType: PurchaseRequest::class,
                 subjectId: (int) $pr->id,
@@ -174,7 +174,7 @@ class PurchaseRequestService
      * @param  array<string, mixed>  $headerData
      * @param  array<int, array<string, mixed>>  $linesData
      */
-    public function updatePurchaseRequest(PurchaseRequest $pr, array $headerData, array $linesData, User $actor): PurchaseRequest
+    public function updatePurchaseRequest(PurchaseRequest $pr, array $headerData, array $linesData, TenantActorInterface $actor): PurchaseRequest
     {
         if (! $pr->isDraft()) {
             throw ValidationException::withMessages([
@@ -229,7 +229,7 @@ class PurchaseRequestService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'pr.updated',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: (int) $pr->store_id,
                 subjectType: PurchaseRequest::class,
                 subjectId: (int) $pr->id,
@@ -243,7 +243,7 @@ class PurchaseRequestService
     /**
      * Mengajukan PR ke alur persetujuan.
      */
-    public function submitPurchaseRequest(PurchaseRequest $pr, User $submitter): PurchaseRequest
+    public function submitPurchaseRequest(PurchaseRequest $pr, TenantActorInterface $submitter): PurchaseRequest
     {
         if (! $pr->isDraft()) {
             throw ValidationException::withMessages([
@@ -267,7 +267,7 @@ class PurchaseRequestService
             $this->auditTrailService->log(
                 tenantId: (int) $pr->tenant_id,
                 action: 'pr.submitted',
-                userId: $submitter->id,
+                userId: $submitter->getId(),
                 storeId: (int) $pr->store_id,
                 subjectType: PurchaseRequest::class,
                 subjectId: (int) $pr->id,
@@ -281,7 +281,7 @@ class PurchaseRequestService
     /**
      * Membatalkan PR sebelum ada keputusan final.
      */
-    public function cancelPurchaseRequest(PurchaseRequest $pr, User $actor, ?string $reason = null): PurchaseRequest
+    public function cancelPurchaseRequest(PurchaseRequest $pr, TenantActorInterface $actor, ?string $reason = null): PurchaseRequest
     {
         if (! $pr->canBeCancelled()) {
             throw ValidationException::withMessages([
@@ -307,7 +307,7 @@ class PurchaseRequestService
             $this->auditTrailService->log(
                 tenantId: (int) $pr->tenant_id,
                 action: 'pr.cancelled',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: (int) $pr->store_id,
                 subjectType: PurchaseRequest::class,
                 subjectId: (int) $pr->id,
@@ -322,7 +322,7 @@ class PurchaseRequestService
     /**
      * Membuka kembali PR yang ditolak agar dapat direvisi.
      */
-    public function reopenRejectedPurchaseRequest(PurchaseRequest $pr, User $actor): PurchaseRequest
+    public function reopenRejectedPurchaseRequest(PurchaseRequest $pr, TenantActorInterface $actor): PurchaseRequest
     {
         if ($pr->status !== PurchaseRequestStatusEnum::Rejected) {
             throw ValidationException::withMessages([
@@ -337,7 +337,7 @@ class PurchaseRequestService
             $this->auditTrailService->log(
                 tenantId: (int) $pr->tenant_id,
                 action: 'pr.reopened',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: (int) $pr->store_id,
                 subjectType: PurchaseRequest::class,
                 subjectId: (int) $pr->id,

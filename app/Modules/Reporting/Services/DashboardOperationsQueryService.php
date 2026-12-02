@@ -548,9 +548,14 @@ class DashboardOperationsQueryService
 
         $tenders = DB::table('payments')->where('tenant_id', $tenantId)->where('order_id', $orderId)->where('status', 'success')->get();
 
-        // Architectural Rule: use JournalEntry model without global scopes, never direct table queries!
-        $j = JournalEntry::withoutGlobalScopes()->where('tenant_id', $tenantId)
-            ->where(fn ($sub) => $sub->where('source_id', $orderId)->orWhere('source_number', $o->order_code))->with('lines.account')->first();
+        $j = $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn (): ?JournalEntry => JournalEntry::where('tenant_id', $tenantId)
+                ->where(fn ($sub) => $sub->where('source_id', $orderId)->orWhere('source_number', $o->order_code))
+                ->with('lines.account')
+                ->first()
+        );
 
         $journalData = null;
         if ($j) {

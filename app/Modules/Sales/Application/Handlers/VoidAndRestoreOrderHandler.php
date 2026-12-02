@@ -54,7 +54,7 @@ class VoidAndRestoreOrderHandler
         }
 
         $tenantContext->runAs((int) $order->tenant_id, $order->store_id, function () use ($order, $reason, $userId) {
-            $timeoutAttempts = PaymentAttempt::withoutGlobalScopes()
+            $timeoutAttempts = PaymentAttempt::allStores()
                 ->where('order_id', $order->id)
                 ->whereIn('status', [PaymentAttemptStatus::UnknownTimeout, PaymentAttemptStatus::PendingProvider])
                 ->get();
@@ -108,7 +108,7 @@ class VoidAndRestoreOrderHandler
             }
 
             DB::transaction(function () use ($order, $reason, $userId) {
-                $lockedOrder = Order::withoutGlobalScopes()->where('id', $order->id)->lockForUpdate()->first();
+                $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->first();
 
                 if (! $lockedOrder || $lockedOrder->order_status !== OrderStatus::Paid) {
                     throw new Exception('This order is no longer in Paid status (it may have been voided by another process).');
@@ -177,8 +177,7 @@ class VoidAndRestoreOrderHandler
                 );
                 $totalCashPaid = (int) $cashPayments->sum('amount');
                 if ($totalCashPaid > 0) {
-                    $openShift = \App\Modules\Sales\Models\Shift::withoutGlobalScopes()
-                        ->where('tenant_id', $lockedOrder->tenant_id)
+                    $openShift = \App\Modules\Sales\Models\Shift::where('tenant_id', $lockedOrder->tenant_id)
                         ->where('store_id', $lockedOrder->store_id)
                         ->where('status', 'open')
                         ->latest('id')

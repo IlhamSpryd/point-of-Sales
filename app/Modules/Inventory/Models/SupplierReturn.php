@@ -6,10 +6,10 @@ namespace App\Modules\Inventory\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\SupplierReturnStatusEnum;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -49,6 +49,7 @@ class SupplierReturn extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -103,32 +104,26 @@ class SupplierReturn extends Model
 
     /**
      * Pembuat draft dokumen.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
     /**
      * Pengesah / poster retur supplier.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function poster(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'posted_by');
+        return $this->belongsToUser('posted_by');
     }
 
     /**
      * Pelaku pembalikan (reversal).
-     *
-     * @return BelongsTo<User, $this>
      */
     public function reverser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'reversed_by');
+        return $this->belongsToUser('reversed_by');
     }
 
     public function isDraft(): bool

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Purchasing\Services;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\DamageDispositionEnum;
 use App\Enums\GrnStatusEnum;
 use App\Enums\PoReceivingStatusEnum;
@@ -11,7 +12,6 @@ use App\Enums\PurchaseOrderStatusEnum;
 use App\Enums\StockMovementType;
 use App\Modules\Finance\Services\InventoryAccountingService;
 use App\Modules\Inventory\Services\InventoryLedgerService;
-use App\Modules\Organization\Models\User;
 use App\Modules\Purchasing\Exceptions\OverReceiptToleranceExceededException;
 use App\Modules\Purchasing\Models\GoodsReceivedNote;
 use App\Modules\Purchasing\Models\GoodsReceivedNoteLine;
@@ -63,7 +63,7 @@ class GoodsReceivedNoteService
         PurchaseOrder $po,
         array $headerData,
         array $linesData,
-        User $actor
+        TenantActorInterface $actor
     ): GoodsReceivedNote {
         $tenantId = (int) $po->tenant_id;
         $storeId = (int) $po->store_id;
@@ -104,7 +104,7 @@ class GoodsReceivedNoteService
                 'supplier_delivery_note_no' => $headerData['supplier_delivery_note_no'] ?? null,
                 'status' => GrnStatusEnum::Draft,
                 'received_at' => $headerData['received_at'] ?? now(),
-                'received_by_user_id' => $actor->id,
+                'received_by_user_id' => $actor->getId(),
                 'notes' => $headerData['notes'] ?? null,
             ]);
 
@@ -200,7 +200,7 @@ class GoodsReceivedNoteService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'grn.created',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: GoodsReceivedNote::class,
                 subjectId: $grn->id,
                 description: "Draft GRN #{$grn->grn_number} created for PO #{$po->po_number}.",
@@ -242,7 +242,7 @@ class GoodsReceivedNoteService
         GoodsReceivedNote $grn,
         array $headerData,
         array $linesData,
-        User $actor
+        TenantActorInterface $actor
     ): GoodsReceivedNote {
         if (! $grn->isDraft()) {
             throw ValidationException::withMessages([
@@ -339,7 +339,7 @@ class GoodsReceivedNoteService
             $this->auditTrailService->log(
                 tenantId: (int) $grn->tenant_id,
                 action: 'grn.updated',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: GoodsReceivedNote::class,
                 subjectId: $grn->id,
                 description: "Draft GRN #{$grn->grn_number} updated.",
@@ -358,7 +358,7 @@ class GoodsReceivedNoteService
      * 4. Perbarui akumulator PO dan hitung ulang receiving_status PO.
      * 5. Tandai GRN sebagai posted.
      */
-    public function postGrn(GoodsReceivedNote $grn, User $actor, ?string $idempotencyKey = null): GoodsReceivedNote
+    public function postGrn(GoodsReceivedNote $grn, TenantActorInterface $actor, ?string $idempotencyKey = null): GoodsReceivedNote
     {
         // Penanganan idempotensi cepat
         if ($grn->isPosted()) {
@@ -441,7 +441,7 @@ class GoodsReceivedNoteService
                         'unit_cost' => (string) $grnLine->effective_unit_cost,
                         'reason' => "Penerimaan barang GRN #{$lockedGrn->grn_number} atas PO #{$po->po_number}",
                         'idempotency_key' => "grn:post:{$tenantId}:{$lockedGrn->id}:{$grnLine->id}",
-                        'user_id' => $actor->id,
+                        'user_id' => $actor->getId(),
                     ];
 
                     $eligibleGrnLines[] = $grnLine;
@@ -511,7 +511,7 @@ class GoodsReceivedNoteService
             // Langkah 7: Tandai GRN sebagai Posted
             $lockedGrn->status = GrnStatusEnum::Posted;
             $lockedGrn->posted_at = now();
-            $lockedGrn->posted_by_user_id = $actor->id;
+            $lockedGrn->posted_by_user_id = $actor->getId();
             if ($idempotencyKey !== null) {
                 $lockedGrn->idempotency_key = $idempotencyKey;
             }
@@ -523,7 +523,7 @@ class GoodsReceivedNoteService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'grn.posted',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: GoodsReceivedNote::class,
                 subjectId: $lockedGrn->id,
                 description: "GRN #{$lockedGrn->grn_number} successfully posted. Inbound stock recorded to inventory.",
@@ -546,7 +546,7 @@ class GoodsReceivedNoteService
      * Membuat mutasi pembalik keluar di M4, merestorasi akumulator PO,
      * dan mengubah status GRN menjadi reversed.
      */
-    public function reverseGrn(GoodsReceivedNote $grn, User $actor, string $reversalReason): GoodsReceivedNote
+    public function reverseGrn(GoodsReceivedNote $grn, TenantActorInterface $actor, string $reversalReason): GoodsReceivedNote
     {
         if (! $grn->isPosted()) {
             throw new DomainException('Only posted GRNs can be reversed.');
@@ -603,7 +603,7 @@ class GoodsReceivedNoteService
                         'unit_cost' => (string) $grnLine->effective_unit_cost,
                         'reason' => "Pembalikan GRN #{$lockedGrn->grn_number}: {$reversalReason}",
                         'idempotency_key' => "grn:reverse:{$tenantId}:{$lockedGrn->id}:{$grnLine->id}",
-                        'user_id' => $actor->id,
+                        'user_id' => $actor->getId(),
                     ];
                 }
             }
@@ -665,14 +665,14 @@ class GoodsReceivedNoteService
             // Tandai GRN sebagai reversed
             $lockedGrn->status = GrnStatusEnum::Reversed;
             $lockedGrn->reversed_at = now();
-            $lockedGrn->reversed_by_user_id = $actor->id;
+            $lockedGrn->reversed_by_user_id = $actor->getId();
             $lockedGrn->reversal_reason = $reversalReason;
             $lockedGrn->save();
 
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'grn.reversed',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 subjectType: GoodsReceivedNote::class,
                 subjectId: $lockedGrn->id,
                 description: "GRN #{$lockedGrn->grn_number} reversed. Reversal stock deduction recorded to inventory.",
@@ -692,7 +692,7 @@ class GoodsReceivedNoteService
     /**
      * Membatalkan draf GRN.
      */
-    public function cancelDraftGrn(GoodsReceivedNote $grn, User $actor, string $reason): GoodsReceivedNote
+    public function cancelDraftGrn(GoodsReceivedNote $grn, TenantActorInterface $actor, string $reason): GoodsReceivedNote
     {
         if (! $grn->isDraft()) {
             throw ValidationException::withMessages([
@@ -701,13 +701,13 @@ class GoodsReceivedNoteService
         }
 
         $grn->status = GrnStatusEnum::Cancelled;
-        $grn->notes = ($grn->notes ? $grn->notes."\n" : '')."Cancelled by {$actor->name}: {$reason}";
+        $grn->notes = ($grn->notes ? $grn->notes."\n" : '')."Cancelled by {$actor->getName()}: {$reason}";
         $grn->save();
 
         $this->auditTrailService->log(
             tenantId: (int) $grn->tenant_id,
             action: 'grn.cancelled',
-            userId: $actor->id,
+            userId: $actor->getId(),
             subjectType: GoodsReceivedNote::class,
             subjectId: $grn->id,
             description: "Draft GRN #{$grn->grn_number} cancelled.",

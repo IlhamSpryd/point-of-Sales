@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Contracts;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\FinancialEventDto;
 use App\Modules\Finance\DataTransferObjects\ManualJournalDto;
 use App\Modules\Finance\Models\JournalEntry;
-use App\Modules\Organization\Models\User;
 
 interface PostingEngineContract
 {
@@ -19,10 +19,10 @@ interface PostingEngineContract
     /**
      * Memposting jurnal penyesuaian manual yang telah divalidasi dan disetujui.
      */
-    public function postManualJournal(ManualJournalDto $dto, User $actor): JournalEntry;
+    public function postManualJournal(ManualJournalDto $dto, TenantActorInterface $actor): JournalEntry;
 
     /**
      * Membalik (reversal) jurnal yang telah diposting dengan jurnal pembalik simetris.
      */
-    public function reverseJournal(JournalEntry $original, string $reason, User $actor, ?string $reversalDate = null): JournalEntry;
+    public function reverseJournal(JournalEntry $original, string $reason, TenantActorInterface $actor, ?string $reversalDate = null): JournalEntry;
 }

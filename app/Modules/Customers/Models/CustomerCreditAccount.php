@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Enums\CreditStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -36,6 +36,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class CustomerCreditAccount extends Model
 {
     use AssignsTenant, ScopedToTenant;
+    use HasUserRelation;
 
     protected $table = 'customer_credit_accounts';
 
@@ -76,12 +77,9 @@ class CustomerCreditAccount extends Model
         return $this->belongsTo(Customer::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function updatedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'updated_by_user_id');
+        return $this->belongsToUser('updated_by_user_id');
     }
 
     /**

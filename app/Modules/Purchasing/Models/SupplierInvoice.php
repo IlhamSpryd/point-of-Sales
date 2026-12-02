@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Purchasing\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\BelongsToCompany;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\InvoiceMatchingStatusEnum;
 use App\Enums\InvoiceSettlementStatusEnum;
 use App\Enums\SupplierInvoiceStatusEnum;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -55,8 +56,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonInterface $updated_at
  * @property-read Supplier $supplier
  * @property-read PurchaseOrder|null $purchaseOrder
- * @property-read User|null $approvedPayableBy
- * @property-read User|null $holdApprovedBy
+ * @property-read TenantActorInterface|null $approvedPayableBy
+ * @property-read TenantActorInterface|null $holdApprovedBy
  * @property-read Collection<int, SupplierInvoiceLine> $lines
  * @property-read Collection<int, SupplierInvoiceGrnMatch> $grnMatches
  * @property numeric-string $paid_amount
@@ -67,6 +68,7 @@ class SupplierInvoice extends Model
     use AssignsTenant;
     use BelongsToCompany;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'supplier_invoices';
@@ -157,20 +159,14 @@ class SupplierInvoice extends Model
         return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approvedPayableBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_payable_by_user_id');
+        return $this->belongsToUser('approved_payable_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function holdApprovedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'hold_approved_by_user_id');
+        return $this->belongsToUser('hold_approved_by_user_id');
     }
 
     /**

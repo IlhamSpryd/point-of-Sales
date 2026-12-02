@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Workforce\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\BelongsToCompany;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use App\Modules\Workforce\Enums\PayrollBatchStatusEnum;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -42,13 +43,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  * @property-read PayrollPeriod|null $period
- * @property-read User|null $creator
- * @property-read User|null $approver
+ * @property-read TenantActorInterface|null $creator
+ * @property-read TenantActorInterface|null $approver
  */
 class PayrollBatch extends Model
 {
     use AssignsTenant;
     use BelongsToCompany;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'payroll_batches';
@@ -108,20 +110,14 @@ class PayrollBatch extends Model
         return $this->belongsTo(PayrollPeriod::class, 'payroll_period_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approver(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approved_by_user_id');
+        return $this->belongsToUser('approved_by_user_id');
     }
 
     /**

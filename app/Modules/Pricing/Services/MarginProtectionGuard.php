@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Pricing\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Organization\Models\User;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
@@ -85,11 +86,14 @@ class MarginProtectionGuard
         }
 
         // Cari user di tenant yang memiliki role supervisor/manager/owner/branch manager dengan PIN cocok
-        $supervisors = User::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereHas('role', fn ($r) => $r->whereIn('name', ['Owner', 'Manager', 'Branch Manager', 'Supervisor']))
-            ->whereNotNull('pin_hash')
-            ->get();
+        $supervisors = app(TenantContext::class)->runAs(
+            $tenantId,
+            app(TenantContext::class)->getStoreId(),
+            fn () => User::where('tenant_id', $tenantId)
+                ->whereHas('role', fn ($r) => $r->whereIn('name', ['Owner', 'Manager', 'Branch Manager', 'Supervisor']))
+                ->whereNotNull('pin_hash')
+                ->get()
+        );
 
         foreach ($supervisors as $supervisor) {
             if ($supervisor->pin_hash && Hash::check($pin, (string) $supervisor->pin_hash)) {

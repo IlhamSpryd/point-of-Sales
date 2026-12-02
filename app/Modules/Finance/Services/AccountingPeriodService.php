@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\JournalLineDto;
 use App\Modules\Finance\Enums\AccountingPeriodStatusEnum;
 use App\Modules\Finance\Enums\AccountTypeEnum;
@@ -19,7 +20,6 @@ use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\JournalEntry;
 use App\Modules\Finance\Models\PeriodClosingChecklist;
 use App\Modules\Finance\Models\PeriodClosingLog;
-use App\Modules\Organization\Models\User;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -44,7 +44,7 @@ class AccountingPeriodService
             throw new DomainException('TenantContext tidak valid.');
         }
 
-        return DB::transaction(function () use ($fiscalYear, $startMonth, $tenantId) {
+        return $this->tenantContext->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($fiscalYear, $startMonth, $tenantId) {
             /** @var Collection<int, AccountingPeriod> $periods */
             $periods = new Collection;
 
@@ -57,7 +57,7 @@ class AccountingPeriodService
                 $periodNumber = $i + 1;
                 $periodCode = sprintf('%04d-%02d', $fiscalYear, $periodNumber);
 
-                $period = AccountingPeriod::withoutTenantScope()->firstOrCreate( // @tenant-bypass: maintenance
+                $period = AccountingPeriod::firstOrCreate(
                     [
                         'tenant_id' => $tenantId,
                         'period_code' => $periodCode,
@@ -76,7 +76,7 @@ class AccountingPeriodService
             }
 
             return $periods;
-        });
+        }));
     }
 
     public function resolvePeriodForDate(string|CarbonInterface $date, ?int $tenantId = null): AccountingPeriod
@@ -88,12 +88,11 @@ class AccountingPeriodService
 
         $dateStr = $date instanceof CarbonInterface ? $date->toDateString() : Carbon::parse($date)->toDateString();
 
-        $period = AccountingPeriod::withoutTenantScope() // @tenant-bypass: maintenance
-            ->where('tenant_id', $tenantId)
+        $period = $this->tenantContext->runAs((int) $tenantId, null, fn () => AccountingPeriod::where('tenant_id', $tenantId)
             ->where('start_date', '<=', $dateStr)
             ->where('end_date', '>=', $dateStr)
             ->where('is_adjustment_period', false)
-            ->first();
+            ->first());
 
         if (! $period) {
             throw ClosedAccountingPeriodException::forDate($dateStr);
@@ -111,12 +110,11 @@ class AccountingPeriodService
 
         $dateStr = $date instanceof CarbonInterface ? $date->toDateString() : Carbon::parse($date)->toDateString();
 
-        $period = AccountingPeriod::withoutTenantScope() // @tenant-bypass: maintenance
-            ->where('tenant_id', $tenantId)
+        $period = $this->tenantContext->runAs((int) $tenantId, null, fn () => AccountingPeriod::where('tenant_id', $tenantId)
             ->where('start_date', '<=', $dateStr)
             ->where('end_date', '>=', $dateStr)
             ->where('is_adjustment_period', false)
-            ->first();
+            ->first());
 
         if (! $period) {
             throw PeriodClosedException::forDate($dateStr);
@@ -134,7 +132,7 @@ class AccountingPeriodService
      *
      * @return array<string, array<string, mixed>>
      */
-    public function evaluateClosingGates(int|AccountingPeriod $period, ?User $actor = null): array
+    public function evaluateClosingGates(int|AccountingPeriod $period, ?TenantActorInterface $actor = null): array
     {
         $period = $this->resolveAuthorizedPeriod($period, $actor);
         $tenantId = (int) $period->tenant_id;
@@ -395,28 +393,30 @@ class AccountingPeriodService
         ];
 
         // Persist checklists
-        foreach ($results as $gate) {
-            PeriodClosingChecklist::withoutTenantScope()->updateOrCreate( // @tenant-bypass: maintenance
-                [
-                    'tenant_id' => $tenantId,
-                    'accounting_period_id' => $period->id,
-                    'gate_code' => $gate['gate_code'],
-                ],
-                [
-                    'gate_name' => $gate['gate_name'],
-                    'status' => $gate['status'],
-                    'discrepancy_amount' => $gate['discrepancy_amount'],
-                    'diagnostics_json' => $gate['diagnostics'],
-                    'checked_at' => now(),
-                    'checked_by_user_id' => $actor?->id,
-                ]
-            );
-        }
+        $this->tenantContext->runAs($tenantId, null, function () use ($results, $tenantId, $period, $actor) {
+            foreach ($results as $gate) {
+                PeriodClosingChecklist::updateOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'accounting_period_id' => $period->id,
+                        'gate_code' => $gate['gate_code'],
+                    ],
+                    [
+                        'gate_name' => $gate['gate_name'],
+                        'status' => $gate['status'],
+                        'discrepancy_amount' => $gate['discrepancy_amount'],
+                        'diagnostics_json' => $gate['diagnostics'],
+                        'checked_at' => now(),
+                        'checked_by_user_id' => $actor?->getId(),
+                    ]
+                );
+            }
+        });
 
         return $results;
     }
 
-    public function closePeriod(int|AccountingPeriod $period, User $actor): AccountingPeriod
+    public function closePeriod(int|AccountingPeriod $period, TenantActorInterface $actor): AccountingPeriod
     {
         $period = $this->resolveAuthorizedPeriod($period, $actor);
         $tenantId = (int) $period->tenant_id;
@@ -428,9 +428,8 @@ class AccountingPeriodService
             throw ReconciliationGateFailedException::withFailedGates($period->period_code, $failedGates);
         }
 
-        return DB::transaction(function () use ($period, $actor, $tenantId) {
-            $lockedPeriod = AccountingPeriod::withoutTenantScope() // @tenant-bypass: maintenance
-                ->where('id', $period->id)
+        return $this->tenantContext->runAs($tenantId, null, fn () => DB::transaction(function () use ($period, $actor, $tenantId) {
+            $lockedPeriod = AccountingPeriod::where('id', $period->id)
                 ->where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -438,7 +437,7 @@ class AccountingPeriodService
             $prevStatus = $lockedPeriod->status->value;
             $lockedPeriod->status = AccountingPeriodStatusEnum::CLOSED;
             $lockedPeriod->closed_at = now();
-            $lockedPeriod->closed_by_user_id = $actor->id;
+            $lockedPeriod->closed_by_user_id = $actor->getId();
             $lockedPeriod->save();
 
             // 1. Finalize account_period_balances
@@ -451,12 +450,12 @@ class AccountingPeriodService
             $this->recordClosingLog($tenantId, (int) $lockedPeriod->id, 'HARD_CLOSE', $actor, "All 7 reconciliation gates passed. Period {$lockedPeriod->period_code} successfully closed.", $prevStatus, AccountingPeriodStatusEnum::CLOSED->value);
 
             return $lockedPeriod;
-        });
+        }));
     }
 
-    private function resolveAuthorizedPeriod(int|AccountingPeriod $period, ?User $actor = null): AccountingPeriod
+    private function resolveAuthorizedPeriod(int|AccountingPeriod $period, ?TenantActorInterface $actor = null): AccountingPeriod
     {
-        $expectedTenantId = $actor !== null ? (int) $actor->tenant_id : (int) $this->tenantContext->requireTenantId();
+        $expectedTenantId = $actor !== null ? (int) $actor->getTenantId() : (int) $this->tenantContext->requireTenantId();
         $activeTenantId = $this->tenantContext->getTenantId();
         $targetId = $period instanceof AccountingPeriod ? $period->id : $period;
 
@@ -476,22 +475,22 @@ class AccountingPeriodService
         );
     }
 
-    public function softClosePeriod(int $periodId, User $actor): AccountingPeriod
+    public function softClosePeriod(int $periodId, TenantActorInterface $actor): AccountingPeriod
     {
         return $this->transitionPeriodStatus($periodId, AccountingPeriodStatusEnum::SOFT_CLOSED, 'SOFT_CLOSE', $actor);
     }
 
-    public function hardClosePeriod(int $periodId, User $actor): AccountingPeriod
+    public function hardClosePeriod(int $periodId, TenantActorInterface $actor): AccountingPeriod
     {
         return $this->closePeriod($periodId, $actor);
     }
 
-    public function lockPeriod(int $periodId, User $actor): AccountingPeriod
+    public function lockPeriod(int $periodId, TenantActorInterface $actor): AccountingPeriod
     {
         return $this->transitionPeriodStatus($periodId, AccountingPeriodStatusEnum::LOCKED, 'LOCK', $actor);
     }
 
-    public function reopenPeriod(int $periodId, string $reason, User $actor): AccountingPeriod
+    public function reopenPeriod(int $periodId, string $reason, TenantActorInterface $actor): AccountingPeriod
     {
         $tenantId = $this->tenantContext->getTenantId();
         if ($tenantId === null) {
@@ -515,7 +514,7 @@ class AccountingPeriodService
             $prevStatus = $period->status->value;
             $period->status = AccountingPeriodStatusEnum::OPEN;
             $period->reopened_at = now();
-            $period->reopened_by_user_id = $actor->id;
+            $period->reopened_by_user_id = $actor->getId();
             $period->reopen_reason = $reason;
             $period->save();
 
@@ -535,16 +534,15 @@ class AccountingPeriodService
      *     next_fiscal_year: int
      * }
      */
-    public function runYearEndClose(int $fiscalYear, User $actor, ?int $tenantId = null): array
+    public function runYearEndClose(int $fiscalYear, TenantActorInterface $actor, ?int $tenantId = null): array
     {
         $tenantId = $tenantId ?? $this->tenantContext->getTenantId();
         if ($tenantId === null) {
             throw new DomainException('TenantContext tidak valid.');
         }
 
-        return DB::transaction(function () use ($fiscalYear, $actor, $tenantId) {
-            $periods = AccountingPeriod::withoutTenantScope() // @tenant-bypass: maintenance
-                ->where('tenant_id', $tenantId)
+        return $this->tenantContext->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($fiscalYear, $actor, $tenantId) {
+            $periods = AccountingPeriod::where('tenant_id', $tenantId)
                 ->where('fiscal_year', $fiscalYear)
                 ->where('is_adjustment_period', false)
                 ->orderBy('period_number')
@@ -566,8 +564,7 @@ class AccountingPeriodService
             $lastPeriod = $periods->last();
             $idempotencyKey = "year_end_close:{$tenantId}:{$fiscalYear}";
 
-            $existingJournal = JournalEntry::withoutTenantScope() // @tenant-bypass: maintenance
-                ->where('tenant_id', $tenantId)
+            $existingJournal = JournalEntry::where('tenant_id', $tenantId)
                 ->where('idempotency_key', $idempotencyKey)
                 ->first();
 
@@ -581,8 +578,7 @@ class AccountingPeriodService
             }
 
             // Temukan akun RETAINED_EARNINGS (Kode 3200)
-            $retainedEarningsAccount = ChartOfAccount::withoutTenantScope() // @tenant-bypass: maintenance
-                ->where('tenant_id', $tenantId)
+            $retainedEarningsAccount = ChartOfAccount::where('tenant_id', $tenantId)
                 ->where(function ($q) {
                     $q->where('account_code', '3200')
                         ->orWhere('system_account_key', 'RETAINED_EARNINGS');
@@ -739,7 +735,7 @@ class AccountingPeriodService
                 'tenant_id' => $tenantId,
                 'accounting_period_id' => $lastPeriod->id,
                 'action' => 'YEAR_END_CLOSE',
-                'user_id' => $actor->id,
+                'user_id' => $actor->getId(),
                 'reason' => "Year-end closing completed for fiscal year {$fiscalYear}. Balances rolled forward to {$nextFiscalYear}.",
                 'previous_status' => $lastPeriod->status->value,
                 'new_status' => $lastPeriod->status->value,
@@ -751,107 +747,106 @@ class AccountingPeriodService
                 'retained_earnings_amount' => $retainedEarningsDiff,
                 'next_fiscal_year' => $nextFiscalYear,
             ];
-        });
+        }));
     }
 
     public function finalizeAccountPeriodBalances(AccountingPeriod $period): void
     {
-        $tenantId = $period->tenant_id;
-        $accounts = ChartOfAccount::withoutTenantScope() // @tenant-bypass: maintenance
-            ->where('tenant_id', $tenantId)
-            ->where('is_postable', true)
-            ->get();
+        $tenantId = (int) $period->tenant_id;
+        $this->tenantContext->runAs($tenantId, null, function () use ($period, $tenantId) {
+            $accounts = ChartOfAccount::where('tenant_id', $tenantId)
+                ->where('is_postable', true)
+                ->get();
 
-        $prevPeriod = AccountingPeriod::withoutTenantScope() // @tenant-bypass: maintenance
-            ->where('tenant_id', $tenantId)
-            ->where('id', '<', $period->id)
-            ->where('is_adjustment_period', false)
-            ->orderBy('id', 'desc')
-            ->first();
-
-        foreach ($accounts as $account) {
-            $openingDebit = '0.00';
-            $openingCredit = '0.00';
-
-            if ($prevPeriod) {
-                $prevBalance = AccountPeriodBalance::withoutTenantScope() // @tenant-bypass: maintenance
-                    ->where('tenant_id', $tenantId)
-                    ->where('accounting_period_id', $prevPeriod->id)
-                    ->where('account_id', $account->id)
-                    ->where('store_scope_key', 0)
-                    ->first();
-
-                if ($prevBalance) {
-                    $isPermanent = in_array($account->account_type, [
-                        AccountTypeEnum::ASSET,
-                        AccountTypeEnum::LIABILITY,
-                        AccountTypeEnum::EQUITY,
-                    ], true);
-
-                    // Akun nominal di-reset 0 di awal tahun fiskal baru
-                    if ($prevPeriod->fiscal_year !== $period->fiscal_year && ! $isPermanent) {
-                        $openingDebit = '0.00';
-                        $openingCredit = '0.00';
-                    } else {
-                        $openingDebit = (string) $prevBalance->closing_debit;
-                        $openingCredit = (string) $prevBalance->closing_credit;
-                    }
-                }
-            }
-
-            $movements = DB::table('journal_lines')
-                ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-                ->where('journal_entries.tenant_id', $tenantId)
-                ->where('journal_entries.status', 'POSTED')
-                ->where('journal_entries.posting_date', '>=', $period->start_date->toDateString())
-                ->where('journal_entries.posting_date', '<=', $period->end_date->toDateString())
-                ->where('journal_lines.account_id', $account->id)
-                ->selectRaw('COALESCE(SUM(journal_lines.debit_amount), 0) as period_debit, COALESCE(SUM(journal_lines.credit_amount), 0) as period_credit')
+            $prevPeriod = AccountingPeriod::where('tenant_id', $tenantId)
+                ->where('end_date', '<', $period->start_date->toDateString())
+                ->where('is_adjustment_period', false)
+                ->orderByDesc('end_date')
                 ->first();
 
-            $periodDebit = (string) ($movements->period_debit ?? '0.00');
-            $periodCredit = (string) ($movements->period_credit ?? '0.00');
-            $netMovement = bcsub(bc_num($periodDebit), bc_num($periodCredit), 2);
+            foreach ($accounts as $account) {
+                $openingDebit = '0.00';
+                $openingCredit = '0.00';
 
-            if ($account->normal_balance === NormalBalanceEnum::DEBIT) {
-                $net = bcsub(bcadd(bc_num($openingDebit), bc_num($periodDebit), 2), bcadd(bc_num($openingCredit), bc_num($periodCredit), 2), 2);
-                if (bccomp($net, '0.00', 2) >= 0) {
-                    $closingDebit = $net;
-                    $closingCredit = '0.00';
-                } else {
-                    $closingDebit = '0.00';
-                    $closingCredit = bcmul($net, '-1', 2);
+                if ($prevPeriod) {
+                    $prevBalance = AccountPeriodBalance::where('tenant_id', $tenantId)
+                        ->where('accounting_period_id', $prevPeriod->id)
+                        ->where('account_id', $account->id)
+                        ->where('store_scope_key', 0)
+                        ->first();
+
+                    if ($prevBalance) {
+                        $isPermanent = in_array($account->account_type, [
+                            AccountTypeEnum::ASSET,
+                            AccountTypeEnum::LIABILITY,
+                            AccountTypeEnum::EQUITY,
+                        ], true);
+
+                        // Akun nominal di-reset 0 di awal tahun fiskal baru
+                        if ($prevPeriod->fiscal_year !== $period->fiscal_year && ! $isPermanent) {
+                            $openingDebit = '0.00';
+                            $openingCredit = '0.00';
+                        } else {
+                            $openingDebit = (string) $prevBalance->closing_debit;
+                            $openingCredit = (string) $prevBalance->closing_credit;
+                        }
+                    }
                 }
-            } else {
-                $net = bcsub(bcadd(bc_num($openingCredit), bc_num($periodCredit), 2), bcadd(bc_num($openingDebit), bc_num($periodDebit), 2), 2);
-                if (bccomp($net, '0.00', 2) >= 0) {
-                    $closingCredit = $net;
-                    $closingDebit = '0.00';
+
+                $movements = DB::table('journal_lines')
+                    ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+                    ->where('journal_entries.tenant_id', $tenantId)
+                    ->where('journal_entries.status', 'POSTED')
+                    ->where('journal_entries.posting_date', '>=', $period->start_date->toDateString())
+                    ->where('journal_entries.posting_date', '<=', $period->end_date->toDateString())
+                    ->where('journal_lines.account_id', $account->id)
+                    ->selectRaw('COALESCE(SUM(journal_lines.debit_amount), 0) as period_debit, COALESCE(SUM(journal_lines.credit_amount), 0) as period_credit')
+                    ->first();
+
+                $periodDebit = (string) ($movements->period_debit ?? '0.00');
+                $periodCredit = (string) ($movements->period_credit ?? '0.00');
+                $netMovement = bcsub(bc_num($periodDebit), bc_num($periodCredit), 2);
+
+                if ($account->normal_balance === NormalBalanceEnum::DEBIT) {
+                    $net = bcsub(bcadd(bc_num($openingDebit), bc_num($periodDebit), 2), bcadd(bc_num($openingCredit), bc_num($periodCredit), 2), 2);
+                    if (bccomp($net, '0.00', 2) >= 0) {
+                        $closingDebit = $net;
+                        $closingCredit = '0.00';
+                    } else {
+                        $closingDebit = '0.00';
+                        $closingCredit = bcmul($net, '-1', 2);
+                    }
                 } else {
-                    $closingCredit = '0.00';
-                    $closingDebit = bcmul($net, '-1', 2);
+                    $net = bcsub(bcadd(bc_num($openingCredit), bc_num($periodCredit), 2), bcadd(bc_num($openingDebit), bc_num($periodDebit), 2), 2);
+                    if (bccomp($net, '0.00', 2) >= 0) {
+                        $closingCredit = $net;
+                        $closingDebit = '0.00';
+                    } else {
+                        $closingCredit = '0.00';
+                        $closingDebit = bcmul($net, '-1', 2);
+                    }
                 }
+
+                AccountPeriodBalance::updateOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'accounting_period_id' => $period->id,
+                        'account_id' => $account->id,
+                        'store_scope_key' => 0,
+                    ],
+                    [
+                        'store_id' => null,
+                        'opening_debit' => $openingDebit,
+                        'opening_credit' => $openingCredit,
+                        'period_debit' => $periodDebit,
+                        'period_credit' => $periodCredit,
+                        'closing_debit' => $closingDebit,
+                        'closing_credit' => $closingCredit,
+                        'net_movement' => $netMovement,
+                    ]
+                );
             }
-
-            AccountPeriodBalance::withoutTenantScope()->updateOrCreate( // @tenant-bypass: maintenance
-                [
-                    'tenant_id' => $tenantId,
-                    'accounting_period_id' => $period->id,
-                    'account_id' => $account->id,
-                    'store_scope_key' => 0,
-                ],
-                [
-                    'store_id' => null,
-                    'opening_debit' => $openingDebit,
-                    'opening_credit' => $openingCredit,
-                    'period_debit' => $periodDebit,
-                    'period_credit' => $periodCredit,
-                    'closing_debit' => $closingDebit,
-                    'closing_credit' => $closingCredit,
-                    'net_movement' => $netMovement,
-                ]
-            );
-        }
+        });
     }
 
     public function snapshotInventoryValuation(AccountingPeriod $period): void
@@ -906,51 +901,52 @@ class AccountingPeriodService
 
     protected function rollForwardPermanentAccounts(AccountingPeriod $sourcePeriod, AccountingPeriod $targetPeriod): void
     {
-        $tenantId = $sourcePeriod->tenant_id;
-        $balances = AccountPeriodBalance::withoutTenantScope() // @tenant-bypass: maintenance
-            ->where('tenant_id', $tenantId)
-            ->where('accounting_period_id', $sourcePeriod->id)
-            ->where('store_scope_key', 0)
-            ->get();
+        $tenantId = (int) $sourcePeriod->tenant_id;
+        $this->tenantContext->runAs($tenantId, null, function () use ($sourcePeriod, $targetPeriod, $tenantId) {
+            $balances = AccountPeriodBalance::where('tenant_id', $tenantId)
+                ->where('accounting_period_id', $sourcePeriod->id)
+                ->where('store_scope_key', 0)
+                ->get();
 
-        foreach ($balances as $b) {
-            $account = ChartOfAccount::withoutTenantScope()->find($b->account_id); // @tenant-bypass: maintenance
-            if (! $account) {
-                continue;
+            foreach ($balances as $b) {
+                $account = ChartOfAccount::find($b->account_id);
+                if (! $account) {
+                    continue;
+                }
+
+                $isPermanent = in_array($account->account_type, [
+                    AccountTypeEnum::ASSET,
+                    AccountTypeEnum::LIABILITY,
+                    AccountTypeEnum::EQUITY,
+                ], true);
+
+                if (! $isPermanent) {
+                    continue;
+                }
+
+                AccountPeriodBalance::updateOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'accounting_period_id' => $targetPeriod->id,
+                        'account_id' => $account->id,
+                        'store_scope_key' => 0,
+                    ],
+                    [
+                        'store_id' => null,
+                        'opening_debit' => $b->closing_debit,
+                        'opening_credit' => $b->closing_credit,
+                        'period_debit' => '0.00',
+                        'period_credit' => '0.00',
+                        'closing_debit' => $b->closing_debit,
+                        'closing_credit' => $b->closing_credit,
+                        'net_movement' => '0.00',
+                    ]
+                );
             }
-
-            $isPermanent = in_array($account->account_type, [
-                AccountTypeEnum::ASSET,
-                AccountTypeEnum::LIABILITY,
-                AccountTypeEnum::EQUITY,
-            ], true);
-
-            if (! $isPermanent) {
-                continue;
-            }
-
-            AccountPeriodBalance::withoutTenantScope()->updateOrCreate( // @tenant-bypass: maintenance
-                [
-                    'tenant_id' => $tenantId,
-                    'accounting_period_id' => $targetPeriod->id,
-                    'account_id' => $account->id,
-                    'store_scope_key' => 0,
-                ],
-                [
-                    'store_id' => null,
-                    'opening_debit' => $b->closing_debit,
-                    'opening_credit' => $b->closing_credit,
-                    'period_debit' => '0.00',
-                    'period_credit' => '0.00',
-                    'closing_debit' => $b->closing_debit,
-                    'closing_credit' => $b->closing_credit,
-                    'net_movement' => '0.00',
-                ]
-            );
-        }
+        });
     }
 
-    protected function transitionPeriodStatus(int $periodId, AccountingPeriodStatusEnum $newStatus, string $action, User $actor): AccountingPeriod
+    protected function transitionPeriodStatus(int $periodId, AccountingPeriodStatusEnum $newStatus, string $action, TenantActorInterface $actor): AccountingPeriod
     {
         $tenantId = $this->tenantContext->getTenantId();
         if ($tenantId === null) {
@@ -967,7 +963,7 @@ class AccountingPeriodService
             $period->status = $newStatus;
             if (in_array($newStatus, [AccountingPeriodStatusEnum::CLOSED, AccountingPeriodStatusEnum::LOCKED], true)) {
                 $period->closed_at = now();
-                $period->closed_by_user_id = $actor->id;
+                $period->closed_by_user_id = $actor->getId();
             }
             $period->save();
 
@@ -977,13 +973,13 @@ class AccountingPeriodService
         });
     }
 
-    private function recordClosingLog(int $tenantId, int $periodId, string $action, User $actor, string $reason, string $previousStatus, string $newStatus): void
+    private function recordClosingLog(int $tenantId, int $periodId, string $action, TenantActorInterface $actor, string $reason, string $previousStatus, string $newStatus): void
     {
         PeriodClosingLog::create([
             'tenant_id' => $tenantId,
             'accounting_period_id' => $periodId,
             'action' => $action,
-            'user_id' => $actor->id,
+            'user_id' => $actor->getId(),
             'reason' => $reason,
             'previous_status' => $previousStatus,
             'new_status' => $newStatus,

@@ -3,12 +3,12 @@
 namespace App\Modules\Reporting\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Enums\OrderStatus;
-use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Contracts\CatalogLookupInterface;
 use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\IngredientRestockForecast;
-use App\Modules\Organization\Models\Store;
-use App\Modules\Organization\Models\User;
+use App\Modules\Organization\Contracts\OrganizationLookupInterface;
 use App\Modules\Reporting\Services\Analytics\RestockPredictionService;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\OrderItem;
@@ -21,6 +21,11 @@ use Illuminate\Support\Facades\Schema;
 
 class DashboardService
 {
+    public function __construct(
+        protected CatalogLookupInterface $catalogLookup,
+        protected OrganizationLookupInterface $orgLookup
+    ) {}
+
     /**
      * Indonesian month abbreviations for display.
      */
@@ -110,7 +115,8 @@ class DashboardService
 
             $totalEarnings = (float) $kpi->total_earnings;
             $totalOrders = (int) $kpi->total_orders;
-            $productsCount = Product::where('is_active', true)->count();
+            $catalogCounts = $this->catalogLookup->getActiveAndLowStockProductCounts();
+            $productsCount = $catalogCounts['active_count'];
 
             $earningsDeltaPercent = (float) $kpi->last_month_earnings > 0
                 ? round((((float) $kpi->this_month_earnings - (float) $kpi->last_month_earnings) / (float) $kpi->last_month_earnings) * 100, 1)
@@ -119,7 +125,7 @@ class DashboardService
                 ? round((((int) $kpi->this_month_orders - (int) $kpi->last_month_orders) / (int) $kpi->last_month_orders) * 100, 1)
                 : null;
 
-            $lowStockCount = Product::where('is_active', true)->where('stock', '<=', 10)->count();
+            $lowStockCount = $catalogCounts['low_stock_count'];
             $lowStockPercent = $productsCount > 0 ? min(100, round(($lowStockCount / $productsCount) * 100)) : 0;
 
             $soldThisMonth = (int) ((clone $orderItemQuery)->whereHas('order', function ($query) use ($thisMonth, $thisYear, $paidStatuses) {
@@ -511,7 +517,7 @@ class DashboardService
                 default => 'Good evening',
             };
 
-            $userName = $user instanceof User ? $user->name : 'Owner';
+            $userName = $user instanceof TenantActorInterface ? $user->getName() : 'Owner';
             // First name
             $nameParts = explode(' ', trim($userName));
             $firstName = $nameParts[0] !== '' ? $nameParts[0] : 'Owner';
@@ -582,12 +588,12 @@ class DashboardService
             ->take(4)
             ->get();
 
-        $activeStore = ! $isAllStores ? Store::find($activeStoreId) : null;
+        $activeStore = ! $isAllStores && $activeStoreId !== null ? $this->orgLookup->getStoreSummary((int) $activeStoreId) : null;
         $activeStoreName = 'All Branches';
         $activeStoreBadge = 'Consolidated';
         if (! $isAllStores) {
-            $activeStoreName = $activeStore ? $activeStore->name : 'Main Branch';
-            $activeStoreBadge = $activeStore && $activeStore->code ? $activeStore->code : 'Active';
+            $activeStoreName = $activeStore ? $activeStore['name'] : 'Main Branch';
+            $activeStoreBadge = $activeStore && $activeStore['code'] ? $activeStore['code'] : 'Active';
         }
         $metrics['activeStoreName'] = $activeStoreName;
         $metrics['activeStoreBadge'] = $activeStoreBadge;

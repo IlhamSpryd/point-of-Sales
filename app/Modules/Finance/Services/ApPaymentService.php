@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Enums\InvoiceSettlementStatusEnum;
 use App\Modules\Finance\DataTransferObjects\FinancialEventDto;
 use App\Modules\Finance\Enums\ApEntryTypeEnum;
@@ -129,11 +130,9 @@ class ApPaymentService
     {
         $tenantId = (int) $payment->tenant_id;
 
-        return DB::transaction(function () use ($payment, $allocationsData, $actor, $tenantId) {
+        return app(TenantContext::class)->runAs($tenantId, $payment->store_id, fn () => DB::transaction(function () use ($payment, $allocationsData, $actor, $tenantId) {
             /** @var ApPayment $lockedPayment */
-            // @tenant-bypass: maintenance
-            $lockedPayment = ApPayment::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $lockedPayment = ApPayment::where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($payment->id);
 
@@ -150,9 +149,7 @@ class ApPaymentService
             sort($invoiceIds);
 
             // 2. Lock invoices to be allocated
-            // @tenant-bypass: maintenance
-            $invoices = SupplierInvoice::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $invoices = SupplierInvoice::where('tenant_id', $tenantId)
                 ->whereIn('id', $invoiceIds)
                 ->orderBy('id', 'asc')
                 ->lockForUpdate()
@@ -200,8 +197,7 @@ class ApPaymentService
                 $invoice->save();
 
                 // Catat ApPaymentAllocation
-                // @tenant-bypass: maintenance
-                ApPaymentAllocation::withoutTenantScope()->create([
+                ApPaymentAllocation::create([
                     'tenant_id' => $tenantId,
                     'store_id' => $lockedPayment->store_id,
                     'ap_payment_id' => $lockedPayment->id,
@@ -225,9 +221,7 @@ class ApPaymentService
             $unappliedPrepayment = bcsub((string) $lockedPayment->total_payment_amount, $totalAllocated, 2);
 
             // 5. Kunci dan perbarui running balance subledger AP (PAYMENT_DEBIT)
-            // @tenant-bypass: maintenance
-            $latestEntry = ApLedgerEntry::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $latestEntry = ApLedgerEntry::where('tenant_id', $tenantId)
                 ->where('supplier_id', $lockedPayment->supplier_id)
                 ->orderByDesc('id')
                 ->lockForUpdate()
@@ -236,8 +230,7 @@ class ApPaymentService
             $prevBalance = $latestEntry ? (string) $latestEntry->running_balance : '0.00';
             $newBalance = bcsub($prevBalance, $totalAllocated, 2);
 
-            // @tenant-bypass: maintenance
-            $ledgerEntry = ApLedgerEntry::withoutTenantScope()->create([
+            $ledgerEntry = ApLedgerEntry::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $lockedPayment->store_id,
                 'supplier_id' => $lockedPayment->supplier_id,
@@ -255,9 +248,7 @@ class ApPaymentService
 
             // 6. Mutasi Kas & Bank (DISBURSEMENT)
             /** @var CashBankAccount $account */
-            // @tenant-bypass: maintenance
-            $account = CashBankAccount::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $account = CashBankAccount::where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($lockedPayment->cash_bank_account_id);
 
@@ -265,8 +256,7 @@ class ApPaymentService
             $account->current_balance = $newAccountBalance;
             $account->save();
 
-            // @tenant-bypass: maintenance
-            $cashBankTxn = CashBankTransaction::withoutTenantScope()->create([
+            $cashBankTxn = CashBankTransaction::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $lockedPayment->store_id,
                 'cash_bank_account_id' => $account->id,
@@ -325,7 +315,7 @@ class ApPaymentService
             $cashBankTxn->save();
 
             return $lockedPayment->fresh(['allocations', 'journalEntry']) ?? $lockedPayment;
-        });
+        }));
     }
 
     /**
@@ -335,11 +325,9 @@ class ApPaymentService
     {
         $tenantId = (int) $payment->tenant_id;
 
-        return DB::transaction(function () use ($payment, $reason, $actor, $tenantId) {
+        return app(TenantContext::class)->runAs($tenantId, $payment->store_id, fn () => DB::transaction(function () use ($payment, $reason, $actor, $tenantId) {
             /** @var ApPayment $lockedPayment */
-            // @tenant-bypass: maintenance
-            $lockedPayment = ApPayment::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $lockedPayment = ApPayment::where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($payment->id);
 
@@ -348,9 +336,7 @@ class ApPaymentService
             }
 
             // Check cash/bank reconciliation
-            // @tenant-bypass: maintenance
-            $cbt = CashBankTransaction::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $cbt = CashBankTransaction::where('tenant_id', $tenantId)
                 ->where('idempotency_key', "cbt:appay:{$tenantId}:{$lockedPayment->id}")
                 ->first();
 
@@ -362,9 +348,7 @@ class ApPaymentService
             $allocations = $lockedPayment->allocations()->get();
             foreach ($allocations as $alloc) {
                 /** @var SupplierInvoice|null $invoice */
-                // @tenant-bypass: maintenance
-                $invoice = SupplierInvoice::withoutTenantScope()
-                    ->where('tenant_id', $tenantId)
+                $invoice = SupplierInvoice::where('tenant_id', $tenantId)
                     ->lockForUpdate()
                     ->find($alloc->supplier_invoice_id);
 
@@ -384,9 +368,7 @@ class ApPaymentService
             // 2. Reverse Jurnal GL
             if ($lockedPayment->journal_entry_id) {
                 /** @var JournalEntry|null $originalJournal */
-                // @tenant-bypass: maintenance
-                $originalJournal = JournalEntry::withoutTenantScope()
-                    ->where('tenant_id', $tenantId)
+                $originalJournal = JournalEntry::where('tenant_id', $tenantId)
                     ->find($lockedPayment->journal_entry_id);
 
                 if ($originalJournal) {
@@ -401,9 +383,7 @@ class ApPaymentService
 
             // 3. Kembalikan saldo Kas & Bank
             /** @var CashBankAccount $account */
-            // @tenant-bypass: maintenance
-            $account = CashBankAccount::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $account = CashBankAccount::where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($lockedPayment->cash_bank_account_id);
 
@@ -419,9 +399,7 @@ class ApPaymentService
             }
 
             // 4. Catat REVERSAL di ap_ledger_entries
-            // @tenant-bypass: maintenance
-            $latestEntry = ApLedgerEntry::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+            $latestEntry = ApLedgerEntry::where('tenant_id', $tenantId)
                 ->where('supplier_id', $lockedPayment->supplier_id)
                 ->orderByDesc('id')
                 ->lockForUpdate()
@@ -430,8 +408,7 @@ class ApPaymentService
             $prevBalance = $latestEntry ? (string) $latestEntry->running_balance : '0.00';
             $newBalance = bcadd($prevBalance, (string) $lockedPayment->allocated_amount, 2);
 
-            // @tenant-bypass: maintenance
-            ApLedgerEntry::withoutTenantScope()->create([
+            ApLedgerEntry::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $lockedPayment->store_id,
                 'supplier_id' => $lockedPayment->supplier_id,
@@ -455,6 +432,6 @@ class ApPaymentService
             $lockedPayment->save();
 
             return $lockedPayment->fresh() ?? $lockedPayment;
-        });
+        }));
     }
 }

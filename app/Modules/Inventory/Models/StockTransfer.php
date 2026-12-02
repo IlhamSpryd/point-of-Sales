@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Inventory\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\StockTransferStatusEnum;
 use App\Modules\Organization\Models\Store;
-use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Models\Warehouse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -47,6 +47,7 @@ class StockTransfer extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'stock_transfers';
@@ -132,42 +133,34 @@ class StockTransfer extends Model
 
     /**
      * Pengguna pembuat dokumen transfer.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function creator(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by');
+        return $this->belongsToUser('created_by');
     }
 
     /**
      * Petugas pengirim transfer (ship).
-     *
-     * @return BelongsTo<User, $this>
      */
     public function shipper(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'shipped_by');
+        return $this->belongsToUser('shipped_by');
     }
 
     /**
      * Petugas penerima transfer (receive).
-     *
-     * @return BelongsTo<User, $this>
      */
     public function receiver(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'received_by');
+        return $this->belongsToUser('received_by');
     }
 
     /**
      * Petugas pembatal transfer.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function canceller(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'cancelled_by');
+        return $this->belongsToUser('cancelled_by');
     }
 
     /**

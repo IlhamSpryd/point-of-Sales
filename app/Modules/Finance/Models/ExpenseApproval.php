@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class ExpenseApproval extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'expense_approvals';
@@ -44,11 +45,8 @@ class ExpenseApproval extends Model
         return $this->belongsTo(Expense::class, 'expense_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function approver(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approver_user_id');
+        return $this->belongsToUser('approver_user_id');
     }
 }

@@ -4,6 +4,7 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\FulfillmentChannel;
@@ -13,7 +14,6 @@ use App\Enums\ShippingDispatchStatus;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Inventory\Models\Modifier;
-use App\Modules\Organization\Models\User;
 use App\Modules\Pricing\Models\Discount;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -46,6 +46,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 class OrderItem extends Model
 {
     use AssignsStore, AssignsTenant;
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -155,12 +156,10 @@ class OrderItem extends Model
 
     /**
      * Relasi (BelongsTo): Pengguna (barista/dapur) yang memproses pesanan ini.
-     *
-     * @return BelongsTo<User, $this>
      */
     public function processedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'processed_by');
+        return $this->belongsToUser('processed_by');
     }
 
     /**

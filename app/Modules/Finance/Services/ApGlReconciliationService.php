@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Enums\SupplierInvoiceStatusEnum;
 use App\Modules\Finance\Models\ApLedgerEntry;
 use App\Modules\Finance\Models\JournalLine;
@@ -29,17 +30,17 @@ class ApGlReconciliationService
     {
         $asOf = $asOfDate ? Carbon::parse($asOfDate)->startOfDay() : now()->startOfDay();
 
-        // @tenant-bypass: cross_tenant_reconciliation
-        $query = SupplierInvoice::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('status', SupplierInvoiceStatusEnum::ApprovedPayable)
-            ->where('outstanding_amount', '>', 0);
+        $invoices = app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $storeId) {
+            $query = SupplierInvoice::where('tenant_id', $tenantId)
+                ->where('status', SupplierInvoiceStatusEnum::ApprovedPayable)
+                ->where('outstanding_amount', '>', 0);
 
-        if ($storeId !== null) {
-            $query->where('store_id', $storeId);
-        }
+            if ($storeId !== null) {
+                $query->where('store_id', $storeId);
+            }
 
-        $invoices = $query->with('supplier')->get();
+            return $query->with('supplier')->get();
+        });
 
         $agingBySupplier = [];
         $totalCurrent = '0.00';
@@ -51,7 +52,8 @@ class ApGlReconciliationService
 
         foreach ($invoices as $inv) {
             $suppId = $inv->supplier_id;
-            $suppName = $inv->supplier?->name ?? "Supplier #{$suppId}";
+            $supplier = $inv->getRelationValue('supplier');
+            $suppName = $supplier instanceof Supplier ? $supplier->name : "Supplier #{$suppId}";
 
             if (! isset($agingBySupplier[$suppId])) {
                 $agingBySupplier[$suppId] = [
@@ -115,59 +117,51 @@ class ApGlReconciliationService
      */
     public function reconcileApToGl(int $tenantId, ?string $asOfDate = null): array
     {
-        // 1. Total dari Faktur Pemasok (Supplier Invoices)
-        // @tenant-bypass: cross_tenant_reconciliation
-        $invoiceTotal = (string) (SupplierInvoice::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('status', SupplierInvoiceStatusEnum::ApprovedPayable)
-            ->sum('outstanding_amount') ?? '0.00');
-        $invoiceTotal = bcadd($invoiceTotal, '0', 2);
+        return app(TenantContext::class)->runAs($tenantId, null, function () use ($tenantId) {
+            // 1. Total dari Faktur Pemasok (Supplier Invoices)
+            $invoiceTotal = (string) (SupplierInvoice::where('tenant_id', $tenantId)
+                ->where('status', SupplierInvoiceStatusEnum::ApprovedPayable)
+                ->sum('outstanding_amount') ?? '0.00');
+            $invoiceTotal = bcadd($invoiceTotal, '0', 2);
 
-        // 2. Total dari Subledger AP (ap_ledger_entries)
-        // @tenant-bypass: cross_tenant_reconciliation
-        $subledgerCredit = (string) (ApLedgerEntry::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->sum('credit_amount') ?? '0.00');
-        // @tenant-bypass: cross_tenant_reconciliation
-        $subledgerDebit = (string) (ApLedgerEntry::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->sum('debit_amount') ?? '0.00');
-        $subledgerTotal = bcsub($subledgerCredit, $subledgerDebit, 2);
+            // 2. Total dari Subledger AP (ap_ledger_entries)
+            $subledgerCredit = (string) (ApLedgerEntry::where('tenant_id', $tenantId)
+                ->sum('credit_amount') ?? '0.00');
+            $subledgerDebit = (string) (ApLedgerEntry::where('tenant_id', $tenantId)
+                ->sum('debit_amount') ?? '0.00');
+            $subledgerTotal = bcsub($subledgerCredit, $subledgerDebit, 2);
 
-        // 3. Saldo Akun Kontrol AP di General Ledger
-        $apAccount = $this->coaService->getAccountBySystemKey('AP_CONTROL', $tenantId);
+            // 3. Saldo Akun Kontrol AP di General Ledger
+            $apAccount = $this->coaService->getAccountBySystemKey('AP_CONTROL', $tenantId);
 
-        // @tenant-bypass: cross_tenant_reconciliation
-        $glCredit = (string) (JournalLine::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('account_id', $apAccount->id)
-            ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
-            ->sum('credit_amount') ?? '0.00');
+            $glCredit = (string) (JournalLine::where('tenant_id', $tenantId)
+                ->where('account_id', $apAccount->id)
+                ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
+                ->sum('credit_amount') ?? '0.00');
 
-        // @tenant-bypass: cross_tenant_reconciliation
-        $glDebit = (string) (JournalLine::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('account_id', $apAccount->id)
-            ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
-            ->sum('debit_amount') ?? '0.00');
+            $glDebit = (string) (JournalLine::where('tenant_id', $tenantId)
+                ->where('account_id', $apAccount->id)
+                ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
+                ->sum('debit_amount') ?? '0.00');
 
-        $glTotal = bcsub($glCredit, $glDebit, 2);
+            $glTotal = bcsub($glCredit, $glDebit, 2);
 
-        // 4. Hitung selisih
-        $diffSubledgerVsInvoices = bcsub($subledgerTotal, $invoiceTotal, 2);
-        $diffSubledgerVsGl = bcsub($subledgerTotal, $glTotal, 2);
+            // 4. Hitung selisih
+            $diffSubledgerVsInvoices = bcsub($subledgerTotal, $invoiceTotal, 2);
+            $diffSubledgerVsGl = bcsub($subledgerTotal, $glTotal, 2);
 
-        $isReconciled = (bccomp($diffSubledgerVsInvoices, '0.00', 2) === 0)
-            && (bccomp($diffSubledgerVsGl, '0.00', 2) === 0);
+            $isReconciled = (bccomp($diffSubledgerVsInvoices, '0.00', 2) === 0)
+                && (bccomp($diffSubledgerVsGl, '0.00', 2) === 0);
 
-        return [
-            'is_reconciled' => $isReconciled,
-            'supplier_invoices_outstanding' => $invoiceTotal,
-            'ap_subledger_balance' => $subledgerTotal,
-            'gl_ap_control_balance' => $glTotal,
-            'diff_subledger_vs_invoices' => $diffSubledgerVsInvoices,
-            'diff_subledger_vs_gl' => $diffSubledgerVsGl,
-        ];
+            return [
+                'is_reconciled' => $isReconciled,
+                'supplier_invoices_outstanding' => $invoiceTotal,
+                'ap_subledger_balance' => $subledgerTotal,
+                'gl_ap_control_balance' => $glTotal,
+                'diff_subledger_vs_invoices' => $diffSubledgerVsInvoices,
+                'diff_subledger_vs_gl' => $diffSubledgerVsGl,
+            ];
+        });
     }
 
     /**
@@ -178,71 +172,64 @@ class ApGlReconciliationService
      */
     public function reconcileGrnClearing(int $tenantId): array
     {
-        // 1. Akun GR_IR_CLEARING di GL
-        $grIrAccount = $this->coaService->getAccountBySystemKey('GR_IR_CLEARING', $tenantId);
+        return app(TenantContext::class)->runAs($tenantId, null, function () use ($tenantId) {
+            // 1. Akun GR_IR_CLEARING di GL
+            $grIrAccount = $this->coaService->getAccountBySystemKey('GR_IR_CLEARING', $tenantId);
 
-        // @tenant-bypass: cross_tenant_reconciliation
-        $glCredit = (string) (JournalLine::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('account_id', $grIrAccount->id)
-            ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
-            ->sum('credit_amount') ?? '0.00');
+            $glCredit = (string) (JournalLine::where('tenant_id', $tenantId)
+                ->where('account_id', $grIrAccount->id)
+                ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
+                ->sum('credit_amount') ?? '0.00');
 
-        // @tenant-bypass: cross_tenant_reconciliation
-        $glDebit = (string) (JournalLine::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('account_id', $grIrAccount->id)
-            ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
-            ->sum('debit_amount') ?? '0.00');
+            $glDebit = (string) (JournalLine::where('tenant_id', $tenantId)
+                ->where('account_id', $grIrAccount->id)
+                ->whereHas('journalEntry', fn ($q) => $q->where('status', 'POSTED'))
+                ->sum('debit_amount') ?? '0.00');
 
-        $glGrIrBalance = bcsub($glCredit, $glDebit, 2);
+            $glGrIrBalance = bcsub($glCredit, $glDebit, 2);
 
-        // 2. Hitung nilai GRN posted yang belum difakturkan secara operasional
-        // Baris GRN yang sudah diposting
-        // @tenant-bypass: cross_tenant_reconciliation
-        $grnLines = GoodsReceivedNoteLine::withoutTenantScope()
-            ->with('purchaseOrderLine')
-            ->where('tenant_id', $tenantId)
-            ->whereHas('goodsReceivedNote', fn ($q) => $q->where('status', 'posted'))
-            ->get();
-
-        $totalOperationalUnbilledGrn = '0.00';
-        foreach ($grnLines as $gl) {
-            $receivedQty = (string) ($gl->accepted_qty ?? $gl->received_qty ?? '0');
-            $cost = '0.0000';
-            if (! empty($gl->effective_unit_cost) && bccomp((string) $gl->effective_unit_cost, '0.0000', 4) > 0) {
-                $cost = (string) $gl->effective_unit_cost;
-            } elseif (! empty($gl->unit_cost_snapshot) && bccomp((string) $gl->unit_cost_snapshot, '0.0000', 4) > 0) {
-                $cost = (string) $gl->unit_cost_snapshot;
-            } elseif ($gl->purchaseOrderLine && ! empty($gl->purchaseOrderLine->unit_price)) {
-                $cost = (string) $gl->purchaseOrderLine->unit_price;
-            }
-
-            $grnLineTotal = bcmul($receivedQty, $cost, 2);
-
-            // Cek matched qty pada supplier_invoice_grn_matches
-            // @tenant-bypass: cross_tenant_reconciliation
-            $matchedQty = (string) (SupplierInvoiceGrnMatch::withoutTenantScope()
+            // 2. Hitung nilai GRN posted yang belum difakturkan secara operasional
+            $grnLines = GoodsReceivedNoteLine::with('purchaseOrderLine')
                 ->where('tenant_id', $tenantId)
-                ->where('goods_received_note_line_id', $gl->id)
-                ->whereHas('supplierInvoice', fn ($q) => $q->where('status', SupplierInvoiceStatusEnum::ApprovedPayable))
-                ->sum('matched_qty') ?? '0');
+                ->whereHas('goodsReceivedNote', fn ($q) => $q->where('status', 'posted'))
+                ->get();
 
-            $matchedValue = bcmul($matchedQty, $cost, 2);
-            $unmatchedValue = bcsub($grnLineTotal, $matchedValue, 2);
+            $totalOperationalUnbilledGrn = '0.00';
+            foreach ($grnLines as $gl) {
+                $receivedQty = (string) ($gl->accepted_qty ?? $gl->received_qty ?? '0');
+                $cost = '0.0000';
+                if (! empty($gl->effective_unit_cost) && bccomp((string) $gl->effective_unit_cost, '0.0000', 4) > 0) {
+                    $cost = (string) $gl->effective_unit_cost;
+                } elseif (! empty($gl->unit_cost_snapshot) && bccomp((string) $gl->unit_cost_snapshot, '0.0000', 4) > 0) {
+                    $cost = (string) $gl->unit_cost_snapshot;
+                } elseif ($gl->purchaseOrderLine && ! empty($gl->purchaseOrderLine->unit_price)) {
+                    $cost = (string) $gl->purchaseOrderLine->unit_price;
+                }
 
-            if (bccomp($unmatchedValue, '0.00', 2) > 0) {
-                $totalOperationalUnbilledGrn = bcadd($totalOperationalUnbilledGrn, $unmatchedValue, 2);
+                $grnLineTotal = bcmul($receivedQty, $cost, 2);
+
+                // Cek matched qty pada supplier_invoice_grn_matches
+                $matchedQty = (string) (SupplierInvoiceGrnMatch::where('tenant_id', $tenantId)
+                    ->where('goods_received_note_line_id', $gl->id)
+                    ->whereHas('supplierInvoice', fn ($q) => $q->where('status', SupplierInvoiceStatusEnum::ApprovedPayable))
+                    ->sum('matched_qty') ?? '0');
+
+                $matchedValue = bcmul($matchedQty, $cost, 2);
+                $unmatchedValue = bcsub($grnLineTotal, $matchedValue, 2);
+
+                if (bccomp($unmatchedValue, '0.00', 2) > 0) {
+                    $totalOperationalUnbilledGrn = bcadd($totalOperationalUnbilledGrn, $unmatchedValue, 2);
+                }
             }
-        }
 
-        $diff = bcsub($totalOperationalUnbilledGrn, $glGrIrBalance, 2);
+            $diff = bcsub($totalOperationalUnbilledGrn, $glGrIrBalance, 2);
 
-        return [
-            'is_reconciled' => (bccomp($diff, '0.00', 2) === 0),
-            'operational_unbilled_grn_amount' => $totalOperationalUnbilledGrn,
-            'gl_gr_ir_clearing_balance' => $glGrIrBalance,
-            'difference' => $diff,
-        ];
+            return [
+                'is_reconciled' => (bccomp($diff, '0.00', 2) === 0),
+                'operational_unbilled_grn_amount' => $totalOperationalUnbilledGrn,
+                'gl_gr_ir_clearing_balance' => $glGrIrBalance,
+                'difference' => $diff,
+            ];
+        });
     }
 }

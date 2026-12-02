@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Pricing\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\DataTransferObjects\PriceResolutionContextDto;
 use App\Modules\Catalog\DataTransferObjects\ResolvedPriceDto;
 use App\Modules\Catalog\Models\Product;
@@ -60,254 +61,242 @@ class CatalogPriceResolverService
         $loyaltyTierId = $context->loyaltyTierId;
         $now = $context->transactionDate ? Carbon::parse($context->transactionDate) : now();
 
-        // 1. Ambil Produk Master untuk base price
-        /** @var Product|null $product */
-        // @tenant-bypass: maintenance
-        $product = $context->product ?? Product::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->find($productId);
+        return app(TenantContext::class)->runAs($tenantId, $storeIdInt, function () use ($context, $tenantId, $productId, $variantId, $uomId, $quantity, $storeIdInt, $customerId, $customerGroupId, $channel, $loyaltyTierId, $now) {
+            // 1. Ambil Produk Master untuk base price
+            /** @var Product|null $product */
+            $product = $context->product ?? Product::where('tenant_id', $tenantId)
+                ->find($productId);
 
-        $baseUnitPrice = 0.0;
-        if ($product !== null) {
-            $baseUnitPrice = (float) ($product->product_price ?? $product->price ?? 0.0);
-        }
-
-        // Ambil Varian jika spesifik
-        $variant = null;
-        if ($variantId !== null) {
-            // @tenant-bypass: maintenance
-            $variant = ProductVariant::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('product_id', $productId)
-                ->find($variantId);
-        }
-
-        // 0. Prioritas 0 — Harga Khusus / Terbuka / Timbangan Digital (Custom / Open Price)
-        if ($context->customPrice !== null) {
-            return new ResolvedPriceDto(
-                unitPrice: (float) $context->customPrice,
-                baseUnitPrice: (float) $context->customPrice,
-                pricingSource: ResolvedPriceDto::SOURCE_OPEN_PRICE,
-                meta: ['tier' => 0, 'custom_price' => true]
-            );
-        }
-
-        // Resolusi Customer Group jika customerId ada namun customerGroupId belum dioper
-        if ($customerId !== null && $customerGroupId === null) {
-            $cgCacheKey = "cg_{$tenantId}_{$customerId}";
-            if (! array_key_exists($cgCacheKey, $this->runtimeCache)) {
-                $segmentReader = app(CustomerSegmentReaderInterface::class);
-                $this->runtimeCache[$cgCacheKey] = $segmentReader->getCustomerGroupId($tenantId, $customerId);
+            $baseUnitPrice = 0.0;
+            if ($product !== null) {
+                $baseUnitPrice = (float) ($product->product_price ?? $product->price ?? 0.0);
             }
-            $customerGroupId = $this->runtimeCache[$cgCacheKey];
-        }
 
-        // -------------------------------------------------------------
-        // PRIORITAS 1: Kontrak Harga Khusus Pelanggan (CUSTOMER_CONTRACT)
-        // -------------------------------------------------------------
-        if ($customerId !== null) {
-            $cKey = "cpls_{$tenantId}_{$customerId}";
-            if (! isset($this->runtimeCache[$cKey])) {
-                // @tenant-bypass: maintenance
-                $this->runtimeCache[$cKey] = PriceList::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('customer_id', $customerId)
-                    ->where('is_active', true)
-                    ->where(function ($q) {
-                        $q->where('target_type', PriceList::TARGET_CUSTOMER_CONTRACT)
-                            ->orWhere('type', 'customer_specific');
-                    })
-                    ->where(fn ($q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $now))
-                    ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $now))
-                    ->orderBy('priority', 'asc')
-                    ->orderBy('id', 'asc')
-                    ->get();
+            // Ambil Varian jika spesifik
+            $variant = null;
+            if ($variantId !== null) {
+                $variant = ProductVariant::where('tenant_id', $tenantId)
+                    ->where('product_id', $productId)
+                    ->find($variantId);
             }
-            $contractPls = $this->runtimeCache[$cKey];
 
-            if ($contractPls->isNotEmpty()) {
-                $match = $this->findBestMatchingItemAcrossPriceLists($tenantId, $contractPls, $productId, $variantId, $quantity, $uomId, $baseUnitPrice);
-                if ($match !== null) {
-                    [$item, $priceList, $resolvedUnit] = $match;
-
-                    return new ResolvedPriceDto(
-                        unitPrice: $resolvedUnit,
-                        baseUnitPrice: $baseUnitPrice,
-                        priceListId: (int) $priceList->id,
-                        priceListItemId: (int) $item->id,
-                        pricingSource: ResolvedPriceDto::SOURCE_CUSTOMER_CONTRACT,
-                        allowPromoStacking: (bool) $priceList->allow_promo_stacking,
-                        discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
-                        meta: ['tier' => 1, 'price_list_name' => $priceList->name]
-                    );
-                }
-            }
-        }
-
-        // -------------------------------------------------------------
-        // PRIORITAS 2: Harga Grup Pelanggan (CUSTOMER_GROUP)
-        // -------------------------------------------------------------
-        if ($customerGroupId !== null) {
-            $gKey = "gpls_{$tenantId}_{$customerGroupId}";
-            if (! isset($this->runtimeCache[$gKey])) {
-                // @tenant-bypass: maintenance
-                $this->runtimeCache[$gKey] = PriceList::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('customer_group_id', $customerGroupId)
-                    ->where('is_active', true)
-                    ->where(function ($q) {
-                        $q->where('target_type', PriceList::TARGET_CUSTOMER_GROUP)
-                            ->orWhere('type', 'customer_tier');
-                    })
-                    ->where(fn ($q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $now))
-                    ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $now))
-                    ->orderBy('priority', 'asc')
-                    ->orderBy('id', 'asc')
-                    ->get();
-            }
-            $groupPls = $this->runtimeCache[$gKey];
-
-            if ($groupPls->isNotEmpty()) {
-                $match = $this->findBestMatchingItemAcrossPriceLists($tenantId, $groupPls, $productId, $variantId, $quantity, $uomId, $baseUnitPrice);
-                if ($match !== null) {
-                    [$item, $priceList, $resolvedUnit] = $match;
-
-                    return new ResolvedPriceDto(
-                        unitPrice: $resolvedUnit,
-                        baseUnitPrice: $baseUnitPrice,
-                        priceListId: (int) $priceList->id,
-                        priceListItemId: (int) $item->id,
-                        pricingSource: ResolvedPriceDto::SOURCE_CUSTOMER_GROUP,
-                        allowPromoStacking: (bool) $priceList->allow_promo_stacking,
-                        discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
-                        meta: ['tier' => 2, 'customer_group_id' => $customerGroupId, 'price_list_name' => $priceList->name]
-                    );
-                }
-            }
-        }
-
-        // -------------------------------------------------------------
-        // PRIORITAS 3: Store / Channel / Standard Price List & Branch Override
-        // -------------------------------------------------------------
-        // 3a. Price list spesifik cabang, kanal, loyalty tier, atau standar
-        $sKey = "spls_{$tenantId}_{$storeIdInt}_{$loyaltyTierId}_{$channel}";
-        if (! isset($this->runtimeCache[$sKey])) {
-            // @tenant-bypass: maintenance
-            $this->runtimeCache[$sKey] = PriceList::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('is_active', true)
-                ->where(function ($q) {
-                    $q->whereIn('target_type', [PriceList::TARGET_GENERAL, PriceList::TARGET_STORE])
-                        ->orWhereNull('target_type');
-                })
-                ->whereNotIn('type', ['customer_specific'])
-                ->where(fn ($q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $now))
-                ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $now))
-                ->where(function ($q) use ($storeIdInt, $loyaltyTierId, $channel) {
-                    if ($storeIdInt !== null) {
-                        $q->orWhere(fn ($sub) => $sub->where('store_id', $storeIdInt));
-                        $q->orWhere(fn ($sub) => $sub->where('type', 'branch')->where('store_id', $storeIdInt));
-                    }
-                    if ($loyaltyTierId !== null) {
-                        $q->orWhere(fn ($sub) => $sub->where('type', 'customer_tier')->where('loyalty_tier_id', $loyaltyTierId));
-                    }
-                    if ($channel !== null) {
-                        $q->orWhere(fn ($sub) => $sub->where('type', 'channel')->where('channel', $channel));
-                    }
-                    $q->orWhereIn('type', ['wholesale', 'standard']);
-                })
-                ->orderBy('priority', 'asc')
-                ->orderBy('id', 'asc')
-                ->get();
-        }
-        $storePls = $this->runtimeCache[$sKey];
-
-        if ($storePls->isNotEmpty()) {
-            $match = $this->findBestMatchingItemAcrossPriceLists($tenantId, $storePls, $productId, $variantId, $quantity, $uomId, $baseUnitPrice);
-            if ($match !== null) {
-                [$item, $priceList, $resolvedUnit] = $match;
-
+            // 0. Prioritas 0 — Harga Khusus / Terbuka / Timbangan Digital (Custom / Open Price)
+            if ($context->customPrice !== null) {
                 return new ResolvedPriceDto(
-                    unitPrice: $resolvedUnit,
-                    baseUnitPrice: $baseUnitPrice,
-                    priceListId: (int) $priceList->id,
-                    priceListItemId: (int) $item->id,
-                    pricingSource: ResolvedPriceDto::SOURCE_STORE_PRICE_LIST,
-                    allowPromoStacking: (bool) $priceList->allow_promo_stacking,
-                    discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
-                    meta: ['tier' => 3, 'price_list_name' => $priceList->name]
+                    unitPrice: (float) $context->customPrice,
+                    baseUnitPrice: (float) $context->customPrice,
+                    pricingSource: ResolvedPriceDto::SOURCE_OPEN_PRICE,
+                    meta: ['tier' => 0, 'custom_price' => true]
                 );
             }
-        }
 
-        // 3b. Override Harga Cabang (store_product_assortments)
-        if ($storeIdInt !== null) {
-            if ($variantId !== null) {
+            // Resolusi Customer Group jika customerId ada namun customerGroupId belum dioper
+            if ($customerId !== null && $customerGroupId === null) {
+                $cgCacheKey = "cg_{$tenantId}_{$customerId}";
+                if (! array_key_exists($cgCacheKey, $this->runtimeCache)) {
+                    $segmentReader = app(CustomerSegmentReaderInterface::class);
+                    $this->runtimeCache[$cgCacheKey] = $segmentReader->getCustomerGroupId($tenantId, $customerId);
+                }
+                $customerGroupId = $this->runtimeCache[$cgCacheKey];
+            }
+
+            // -------------------------------------------------------------
+            // PRIORITAS 1: Kontrak Harga Khusus Pelanggan (CUSTOMER_CONTRACT)
+            // -------------------------------------------------------------
+            if ($customerId !== null) {
+                $cKey = "cpls_{$tenantId}_{$customerId}";
+                if (! isset($this->runtimeCache[$cKey])) {
+                    $this->runtimeCache[$cKey] = PriceList::where('tenant_id', $tenantId)
+                        ->where('customer_id', $customerId)
+                        ->where('is_active', true)
+                        ->where(function ($q) {
+                            $q->where('target_type', PriceList::TARGET_CUSTOMER_CONTRACT)
+                                ->orWhere('type', 'customer_specific');
+                        })
+                        ->where(fn ($q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $now))
+                        ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $now))
+                        ->orderBy('priority', 'asc')
+                        ->orderBy('id', 'asc')
+                        ->get();
+                }
+                $contractPls = $this->runtimeCache[$cKey];
+
+                if ($contractPls->isNotEmpty()) {
+                    $match = $this->findBestMatchingItemAcrossPriceLists($tenantId, $contractPls, $productId, $variantId, $quantity, $uomId, $baseUnitPrice);
+                    if ($match !== null) {
+                        [$item, $priceList, $resolvedUnit] = $match;
+
+                        return new ResolvedPriceDto(
+                            unitPrice: $resolvedUnit,
+                            baseUnitPrice: $baseUnitPrice,
+                            priceListId: (int) $priceList->id,
+                            priceListItemId: (int) $item->id,
+                            pricingSource: ResolvedPriceDto::SOURCE_CUSTOMER_CONTRACT,
+                            allowPromoStacking: (bool) $priceList->allow_promo_stacking,
+                            discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
+                            meta: ['tier' => 1, 'price_list_name' => $priceList->name]
+                        );
+                    }
+                }
+            }
+
+            // -------------------------------------------------------------
+            // PRIORITAS 2: Harga Grup Pelanggan (CUSTOMER_GROUP)
+            // -------------------------------------------------------------
+            if ($customerGroupId !== null) {
+                $gKey = "gpls_{$tenantId}_{$customerGroupId}";
+                if (! isset($this->runtimeCache[$gKey])) {
+                    $this->runtimeCache[$gKey] = PriceList::where('tenant_id', $tenantId)
+                        ->where('customer_group_id', $customerGroupId)
+                        ->where('is_active', true)
+                        ->where(function ($q) {
+                            $q->where('target_type', PriceList::TARGET_CUSTOMER_GROUP)
+                                ->orWhere('type', 'customer_tier');
+                        })
+                        ->where(fn ($q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $now))
+                        ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $now))
+                        ->orderBy('priority', 'asc')
+                        ->orderBy('id', 'asc')
+                        ->get();
+                }
+                $groupPls = $this->runtimeCache[$gKey];
+
+                if ($groupPls->isNotEmpty()) {
+                    $match = $this->findBestMatchingItemAcrossPriceLists($tenantId, $groupPls, $productId, $variantId, $quantity, $uomId, $baseUnitPrice);
+                    if ($match !== null) {
+                        [$item, $priceList, $resolvedUnit] = $match;
+
+                        return new ResolvedPriceDto(
+                            unitPrice: $resolvedUnit,
+                            baseUnitPrice: $baseUnitPrice,
+                            priceListId: (int) $priceList->id,
+                            priceListItemId: (int) $item->id,
+                            pricingSource: ResolvedPriceDto::SOURCE_CUSTOMER_GROUP,
+                            allowPromoStacking: (bool) $priceList->allow_promo_stacking,
+                            discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
+                            meta: ['tier' => 2, 'customer_group_id' => $customerGroupId, 'price_list_name' => $priceList->name]
+                        );
+                    }
+                }
+            }
+
+            // -------------------------------------------------------------
+            // PRIORITAS 3: Store / Channel / Standard Price List & Branch Override
+            // -------------------------------------------------------------
+            // 3a. Price list spesifik cabang, kanal, loyalty tier, atau standar
+            $sKey = "spls_{$tenantId}_{$storeIdInt}_{$loyaltyTierId}_{$channel}";
+            if (! isset($this->runtimeCache[$sKey])) {
+                $this->runtimeCache[$sKey] = PriceList::where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->where(function ($q) {
+                        $q->whereIn('target_type', [PriceList::TARGET_GENERAL, PriceList::TARGET_STORE])
+                            ->orWhereNull('target_type');
+                    })
+                    ->whereNotIn('type', ['customer_specific'])
+                    ->where(fn ($q) => $q->whereNull('valid_from')->orWhere('valid_from', '<=', $now))
+                    ->where(fn ($q) => $q->whereNull('valid_until')->orWhere('valid_until', '>=', $now))
+                    ->where(function ($q) use ($storeIdInt, $loyaltyTierId, $channel) {
+                        if ($storeIdInt !== null) {
+                            $q->orWhere(fn ($sub) => $sub->where('store_id', $storeIdInt));
+                            $q->orWhere(fn ($sub) => $sub->where('type', 'branch')->where('store_id', $storeIdInt));
+                        }
+                        if ($loyaltyTierId !== null) {
+                            $q->orWhere(fn ($sub) => $sub->where('type', 'customer_tier')->where('loyalty_tier_id', $loyaltyTierId));
+                        }
+                        if ($channel !== null) {
+                            $q->orWhere(fn ($sub) => $sub->where('type', 'channel')->where('channel', $channel));
+                        }
+                        $q->orWhereIn('type', ['wholesale', 'standard']);
+                    })
+                    ->orderBy('priority', 'asc')
+                    ->orderBy('id', 'asc')
+                    ->get();
+            }
+            $storePls = $this->runtimeCache[$sKey];
+
+            if ($storePls->isNotEmpty()) {
+                $match = $this->findBestMatchingItemAcrossPriceLists($tenantId, $storePls, $productId, $variantId, $quantity, $uomId, $baseUnitPrice);
+                if ($match !== null) {
+                    [$item, $priceList, $resolvedUnit] = $match;
+
+                    return new ResolvedPriceDto(
+                        unitPrice: $resolvedUnit,
+                        baseUnitPrice: $baseUnitPrice,
+                        priceListId: (int) $priceList->id,
+                        priceListItemId: (int) $item->id,
+                        pricingSource: ResolvedPriceDto::SOURCE_STORE_PRICE_LIST,
+                        allowPromoStacking: (bool) $priceList->allow_promo_stacking,
+                        discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
+                        meta: ['tier' => 3, 'price_list_name' => $priceList->name]
+                    );
+                }
+            }
+
+            // 3b. Override Harga Cabang (store_product_assortments)
+            if ($storeIdInt !== null) {
+                if ($variantId !== null) {
+                    if ($product !== null && $product->relationLoaded('storeAssortments')) {
+                        /** @var StoreProductAssortment|null $variantAssortment */
+                        $variantAssortment = $product->storeAssortments
+                            ->first(fn (StoreProductAssortment $a): bool => (int) $a->store_id === $storeIdInt && (int) $a->product_variant_id === $variantId);
+                    } else {
+                        $variantAssortment = StoreProductAssortment::where('tenant_id', $tenantId)
+                            ->where('store_id', $storeIdInt)
+                            ->where('product_variant_id', $variantId)
+                            ->first();
+                    }
+
+                    if ($variantAssortment && $variantAssortment->store_price_override !== null) {
+                        return new ResolvedPriceDto(
+                            unitPrice: (float) $variantAssortment->store_price_override,
+                            baseUnitPrice: $baseUnitPrice,
+                            pricingSource: ResolvedPriceDto::SOURCE_STORE_OVERRIDE,
+                            meta: ['tier' => 3, 'scope' => 'variant_assortment']
+                        );
+                    }
+                }
+
                 if ($product !== null && $product->relationLoaded('storeAssortments')) {
-                    /** @var StoreProductAssortment|null $variantAssortment */
-                    $variantAssortment = $product->storeAssortments
-                        ->first(fn (StoreProductAssortment $a): bool => (int) $a->store_id === $storeIdInt && (int) $a->product_variant_id === $variantId);
+                    /** @var StoreProductAssortment|null $productAssortment */
+                    $productAssortment = $product->storeAssortments
+                        ->first(fn (StoreProductAssortment $a): bool => (int) $a->store_id === $storeIdInt && $a->product_variant_id === null);
                 } else {
-                    // @tenant-bypass: maintenance
-                    $variantAssortment = StoreProductAssortment::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
+                    $productAssortment = StoreProductAssortment::where('tenant_id', $tenantId)
                         ->where('store_id', $storeIdInt)
-                        ->where('product_variant_id', $variantId)
+                        ->where('product_id', $productId)
+                        ->whereNull('product_variant_id')
                         ->first();
                 }
 
-                if ($variantAssortment && $variantAssortment->store_price_override !== null) {
+                if ($productAssortment && $productAssortment->store_price_override !== null) {
                     return new ResolvedPriceDto(
-                        unitPrice: (float) $variantAssortment->store_price_override,
+                        unitPrice: (float) $productAssortment->store_price_override,
                         baseUnitPrice: $baseUnitPrice,
                         pricingSource: ResolvedPriceDto::SOURCE_STORE_OVERRIDE,
-                        meta: ['tier' => 3, 'scope' => 'variant_assortment']
+                        meta: ['tier' => 3, 'scope' => 'product_assortment']
                     );
                 }
             }
 
-            if ($product !== null && $product->relationLoaded('storeAssortments')) {
-                /** @var StoreProductAssortment|null $productAssortment */
-                $productAssortment = $product->storeAssortments
-                    ->first(fn (StoreProductAssortment $a): bool => (int) $a->store_id === $storeIdInt && $a->product_variant_id === null);
-            } else {
-                // @tenant-bypass: maintenance
-                $productAssortment = StoreProductAssortment::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('store_id', $storeIdInt)
-                    ->where('product_id', $productId)
-                    ->whereNull('product_variant_id')
-                    ->first();
-            }
-
-            if ($productAssortment && $productAssortment->store_price_override !== null) {
+            // -------------------------------------------------------------
+            // PRIORITAS 4: Base Product / Variant Price
+            // -------------------------------------------------------------
+            if ($variant !== null && $variant->price_override !== null) {
                 return new ResolvedPriceDto(
-                    unitPrice: (float) $productAssortment->store_price_override,
+                    unitPrice: (float) $variant->price_override,
                     baseUnitPrice: $baseUnitPrice,
-                    pricingSource: ResolvedPriceDto::SOURCE_STORE_OVERRIDE,
-                    meta: ['tier' => 3, 'scope' => 'product_assortment']
+                    pricingSource: ResolvedPriceDto::SOURCE_VARIANT_OVERRIDE,
+                    meta: ['tier' => 4, 'variant_id' => $variant->id]
                 );
             }
-        }
 
-        // -------------------------------------------------------------
-        // PRIORITAS 4: Base Product / Variant Price
-        // -------------------------------------------------------------
-        if ($variant !== null && $variant->price_override !== null) {
             return new ResolvedPriceDto(
-                unitPrice: (float) $variant->price_override,
+                unitPrice: $baseUnitPrice,
                 baseUnitPrice: $baseUnitPrice,
-                pricingSource: ResolvedPriceDto::SOURCE_VARIANT_OVERRIDE,
-                meta: ['tier' => 4, 'variant_id' => $variant->id]
+                pricingSource: ResolvedPriceDto::SOURCE_BASE_PRODUCT,
+                meta: ['tier' => 4]
             );
-        }
-
-        return new ResolvedPriceDto(
-            unitPrice: $baseUnitPrice,
-            baseUnitPrice: $baseUnitPrice,
-            pricingSource: ResolvedPriceDto::SOURCE_BASE_PRODUCT,
-            meta: ['tier' => 4]
-        );
+        });
     }
 
     /**
@@ -360,9 +349,7 @@ class CatalogPriceResolverService
         $priceListIds = $priceLists->pluck('id')->all();
         $priceListsById = $priceLists->keyBy('id');
 
-        // @tenant-bypass: maintenance
-        $query = PriceListItem::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        $query = PriceListItem::where('tenant_id', $tenantId)
             ->whereIn('price_list_id', $priceListIds)
             ->where('product_id', $productId)
             ->where('min_quantity', '<=', $quantity)
@@ -472,12 +459,10 @@ class CatalogPriceResolverService
                 ->first(fn (StoreProductAssortment $a): bool => (int) $a->store_id === $storeIdInt);
         } else {
             /** @var StoreProductAssortment|null $assortment */
-            // @tenant-bypass: maintenance
-            $assortment = StoreProductAssortment::withoutGlobalScopes()
-                ->where('tenant_id', $product->tenant_id)
+            $assortment = app(TenantContext::class)->runAs((int) $product->tenant_id, $storeIdInt, fn () => StoreProductAssortment::where('tenant_id', $product->tenant_id)
                 ->where('store_id', $storeIdInt)
                 ->where('product_id', $product->id)
-                ->first();
+                ->first());
         }
 
         if ($assortment instanceof StoreProductAssortment) {
@@ -508,12 +493,10 @@ class CatalogPriceResolverService
         }
 
         $resolved = [];
-        // @tenant-bypass: maintenance
-        $products = Product::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
+        $products = app(TenantContext::class)->runAs($tenantId, $storeId, fn () => Product::where('tenant_id', $tenantId)
             ->whereIn('id', $productIds)
             ->get()
-            ->keyBy('id');
+            ->keyBy('id'));
 
         foreach ($productIds as $pid) {
             $prod = $products->get($pid);

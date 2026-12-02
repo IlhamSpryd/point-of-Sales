@@ -34,6 +34,7 @@ class ProcessFinancialOutboxJob implements ShouldQueue
     ): void {
         try {
             DB::transaction(function () use ($postingEngine, $tenantContext) {
+                // @tenant-bypass: background_job
                 $outbox = FinancialEventOutbox::withoutTenantScope()
                     ->where('id', $this->outboxId)
                     ->lockForUpdate()
@@ -57,6 +58,7 @@ class ProcessFinancialOutboxJob implements ShouldQueue
                 });
             });
         } catch (\Throwable $e) {
+            // @tenant-bypass: background_job
             $outbox = FinancialEventOutbox::withoutTenantScope()->find($this->outboxId);
             if ($outbox) {
                 $newRetryCount = $outbox->retry_count + 1;

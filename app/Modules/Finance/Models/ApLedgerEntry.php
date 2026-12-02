@@ -6,9 +6,9 @@ namespace App\Modules\Finance\Models;
 
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\HasStoreRelation;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Finance\Enums\ApEntryTypeEnum;
-use App\Modules\Organization\Models\User;
 use App\Modules\Purchasing\Models\PurchaseDebitNote;
 use App\Modules\Purchasing\Models\Supplier;
 use App\Modules\Purchasing\Models\SupplierInvoice;
@@ -41,6 +41,7 @@ class ApLedgerEntry extends Model
 {
     use AssignsTenant;
     use HasStoreRelation;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'ap_ledger_entries';
@@ -115,11 +116,8 @@ class ApLedgerEntry extends Model
         return $this->belongsTo(JournalEntry::class, 'journal_entry_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function createdByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsToUser('created_by_user_id');
     }
 }

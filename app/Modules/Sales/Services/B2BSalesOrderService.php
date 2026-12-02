@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Customers\Services\CustomerCreditService;
 use App\Modules\Inventory\Services\InventoryLedgerService;
-use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Models\CustomerInvoice;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Quotation;
@@ -38,11 +38,11 @@ class B2BSalesOrderService
      */
     public function createOrder(
         array $payload,
-        User $actor,
+        TenantActorInterface $actor,
         bool $allowOverride = false,
         ?string $overrideReason = null
     ): SalesOrder {
-        $tenantId = (int) ($actor->tenant_id ?: $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor->getTenantId() ?: $this->tenantContext->requireTenantId());
         $customerId = (int) ($payload['customer_id'] ?? 0);
 
         if ($customerId <= 0) {
@@ -81,7 +81,7 @@ class B2BSalesOrderService
 
         if ($allowOverride && ! $creditEval->allowed) {
             $salesOrder->update([
-                'credit_override_approved_by' => $actor->id,
+                'credit_override_approved_by' => $actor->getId(),
                 'credit_override_reason' => $overrideReason ?: 'B2B credit limit override authorization',
             ]);
         }
@@ -94,7 +94,7 @@ class B2BSalesOrderService
      */
     public function createOrderFromQuotation(
         Quotation $quotation,
-        User $actor,
+        TenantActorInterface $actor,
         bool $allowOverride = false,
         ?string $overrideReason = null
     ): SalesOrder {
@@ -115,7 +115,7 @@ class B2BSalesOrderService
 
         if ($allowOverride && ! $creditEval->allowed) {
             $salesOrder->update([
-                'credit_override_approved_by' => $actor->id,
+                'credit_override_approved_by' => $actor->getId(),
                 'credit_override_reason' => $overrideReason ?: 'Otorisasi override plafon kredit Quotation B2B',
             ]);
         }
@@ -132,15 +132,18 @@ class B2BSalesOrderService
      */
     public function confirmOrderWithReservation(
         SalesOrder $salesOrder,
-        User $actor,
+        TenantActorInterface $actor,
         bool $allowOverride = false,
         ?string $overrideReason = null
     ): SalesOrder {
         return DB::transaction(function () use ($salesOrder, $actor, $allowOverride, $overrideReason) {
-            $lockedSO = SalesOrder::withoutGlobalScopes()
-                ->where('id', $salesOrder->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $lockedSO = $this->tenantContext->runAs(
+                (int) $salesOrder->tenant_id,
+                (int) $salesOrder->store_id,
+                fn (): SalesOrder => SalesOrder::where('id', $salesOrder->id)
+                    ->lockForUpdate()
+                    ->firstOrFail()
+            );
 
             $tenantId = (int) $lockedSO->tenant_id;
             $storeId = (int) $lockedSO->store_id;
@@ -203,7 +206,7 @@ class B2BSalesOrderService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'b2b.sales_order_stock_reserved',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $storeId,
                 subjectType: SalesOrder::class,
                 subjectId: $confirmedSO->id,
@@ -228,7 +231,7 @@ class B2BSalesOrderService
     public function fulfillOrder(
         SalesOrder $salesOrder,
         array $fulfillmentLines,
-        User $actor,
+        TenantActorInterface $actor,
         ?string $idempotencyKey = null
     ): Order {
         return DB::transaction(function () use ($salesOrder, $fulfillmentLines, $actor, $idempotencyKey) {
@@ -247,7 +250,11 @@ class B2BSalesOrderService
                     continue;
                 }
 
-                $line = SalesOrderLine::withoutGlobalScopes()->find($lineId);
+                $line = $this->tenantContext->runAs(
+                    $tenantId,
+                    $storeId,
+                    fn () => SalesOrderLine::find($lineId)
+                );
                 if ($line) {
                     $prodId = (int) $line->product_id;
                     $balance = DB::table('product_stock_balances')
@@ -281,7 +288,7 @@ class B2BSalesOrderService
      */
     public function issueInvoiceForOrder(
         SalesOrder $salesOrder,
-        User $actor,
+        TenantActorInterface $actor,
         int $paymentTermsDays = 30
     ): CustomerInvoice {
         return DB::transaction(function () use ($salesOrder, $actor, $paymentTermsDays) {

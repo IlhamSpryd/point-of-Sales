@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Store;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,6 +31,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Customer extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
     use SoftDeletes;
 
@@ -138,12 +139,9 @@ class Customer extends Model
         return $this->belongsTo(Store::class, 'default_store_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function salesRep(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'sales_rep_user_id');
+        return $this->belongsToUser('sales_rep_user_id');
     }
 
     /**

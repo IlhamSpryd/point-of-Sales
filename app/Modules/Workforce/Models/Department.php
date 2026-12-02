@@ -46,16 +46,19 @@ class Department extends Model
     protected static function booted(): void
     {
         static::deleting(function (Department $department): void {
+            // @tenant-bypass: maintenance
             $hasJobTitles = JobTitle::withoutGlobalScopes()
                 ->where('tenant_id', $department->tenant_id)
                 ->where('department_id', $department->id)
                 ->exists();
+            // @tenant-bypass: maintenance
             $hasEmployees = Employee::withoutGlobalScopes()
                 ->where('tenant_id', $department->tenant_id)
                 ->where('department_id', $department->id)
                 ->exists();
 
             if (! $hasJobTitles && ! $hasEmployees) {
+                // @tenant-bypass: maintenance
                 static::withoutGlobalScopes()
                     ->where('tenant_id', $department->tenant_id)
                     ->where('parent_id', $department->id)

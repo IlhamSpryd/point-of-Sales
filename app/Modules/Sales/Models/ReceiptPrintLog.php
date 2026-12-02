@@ -6,10 +6,10 @@ namespace App\Modules\Sales\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Organization\Models\Device;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -33,6 +33,7 @@ class ReceiptPrintLog extends Model
     /** @use HasFactory<Factory<static>> */
     use HasFactory;
 
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -82,11 +83,8 @@ class ReceiptPrintLog extends Model
         return $this->belongsTo(Shift::class);
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function printedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'printed_by_user_id');
+        return $this->belongsToUser('printed_by_user_id');
     }
 }

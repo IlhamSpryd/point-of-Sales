@@ -6,10 +6,10 @@ namespace App\Modules\Reporting\Models;
 
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\ExportTaskStatus;
-use App\Modules\Organization\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,6 +31,7 @@ class ExportTask extends Model
 {
     use AssignsStore;
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToStore;
     use ScopedToTenant;
 
@@ -48,11 +49,8 @@ class ExportTask extends Model
         ];
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function requestedBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'requested_by')->withTrashed();
+        return $this->belongsToUser('requested_by')->withTrashed();
     }
 }

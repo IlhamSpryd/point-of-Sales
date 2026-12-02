@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Customers\Models;
 
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class CustomerMergeLog extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     public $timestamps = false;
@@ -57,11 +58,8 @@ class CustomerMergeLog extends Model
         return $this->belongsTo(Customer::class, 'target_customer_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function mergedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'merged_by_user_id');
+        return $this->belongsToUser('merged_by_user_id');
     }
 }

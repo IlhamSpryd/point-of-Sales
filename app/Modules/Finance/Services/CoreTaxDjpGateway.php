@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Finance\Contracts\TaxIntegrationGatewayInterface;
 use App\Modules\Finance\DTOs\TaxInvoiceDocumentDto;
 use App\Modules\Finance\DTOs\TaxInvoiceItemDto;
@@ -217,13 +218,17 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         int $taxPeriodYear,
         string $direction = 'outbound'
     ): string {
-        $invoices = \App\Modules\Sales\Models\CustomerInvoice::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereYear('invoice_date', $taxPeriodYear)
-            ->whereMonth('invoice_date', $taxPeriodMonth)
-            ->whereNotIn('status', ['void', 'cancelled'])
-            ->with(['customer', 'lines'])
-            ->get();
+        $invoices = app(TenantContext::class)->runAs(
+            $tenantId,
+            app(TenantContext::class)->getStoreId(),
+            fn () => \App\Modules\Sales\Models\CustomerInvoice::allStores()
+                ->where('tenant_id', $tenantId)
+                ->whereYear('invoice_date', $taxPeriodYear)
+                ->whereMonth('invoice_date', $taxPeriodMonth)
+                ->whereNotIn('status', ['void', 'cancelled'])
+                ->with(['customer', 'lines'])
+                ->get()
+        );
 
         $rows = [];
         // Header Format DJP e-Faktur
@@ -308,13 +313,17 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         int $taxPeriodYear,
         ?array $sellerInfo = null
     ): string {
-        $invoices = \App\Modules\Sales\Models\CustomerInvoice::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereYear('invoice_date', $taxPeriodYear)
-            ->whereMonth('invoice_date', $taxPeriodMonth)
-            ->whereNotIn('status', ['void', 'cancelled'])
-            ->with(['customer', 'lines'])
-            ->get();
+        $invoices = app(TenantContext::class)->runAs(
+            $tenantId,
+            app(TenantContext::class)->getStoreId(),
+            fn () => \App\Modules\Sales\Models\CustomerInvoice::allStores()
+                ->where('tenant_id', $tenantId)
+                ->whereYear('invoice_date', $taxPeriodYear)
+                ->whereMonth('invoice_date', $taxPeriodMonth)
+                ->whereNotIn('status', ['void', 'cancelled'])
+                ->with(['customer', 'lines'])
+                ->get()
+        );
 
         $documents = [];
         foreach ($invoices as $invoice) {
@@ -335,13 +344,17 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         int $taxPeriodYear,
         ?array $sellerInfo = null
     ): array {
-        $invoices = \App\Modules\Sales\Models\CustomerInvoice::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->whereYear('invoice_date', $taxPeriodYear)
-            ->whereMonth('invoice_date', $taxPeriodMonth)
-            ->whereNotIn('status', ['void', 'cancelled'])
-            ->with(['customer', 'lines'])
-            ->get();
+        $invoices = app(TenantContext::class)->runAs(
+            $tenantId,
+            app(TenantContext::class)->getStoreId(),
+            fn () => \App\Modules\Sales\Models\CustomerInvoice::allStores()
+                ->where('tenant_id', $tenantId)
+                ->whereYear('invoice_date', $taxPeriodYear)
+                ->whereMonth('invoice_date', $taxPeriodMonth)
+                ->whereNotIn('status', ['void', 'cancelled'])
+                ->with(['customer', 'lines'])
+                ->get()
+        );
 
         $payloads = [];
         foreach ($invoices as $invoice) {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\JournalLineDto;
 use App\Modules\Finance\Enums\AccountSubtypeEnum;
 use App\Modules\Finance\Enums\AccountTypeEnum;
@@ -11,7 +13,6 @@ use App\Modules\Finance\Enums\JournalTypeEnum;
 use App\Modules\Finance\Enums\NormalBalanceEnum;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\JournalEntry;
-use App\Modules\Organization\Models\User;
 use DomainException;
 use Illuminate\Support\Str;
 
@@ -35,72 +36,72 @@ class ForexGainLossPostingService
      */
     public function resolveForexAccount(int $tenantId, string $systemKey): ChartOfAccount
     {
-        $existing = ChartOfAccount::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('system_account_key', $systemKey)
-            ->first();
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($tenantId, $systemKey): ChartOfAccount {
+            $existing = ChartOfAccount::where('tenant_id', $tenantId)
+                ->where('system_account_key', $systemKey)
+                ->first();
 
-        if ($existing) {
-            return $existing;
-        }
+            if ($existing) {
+                return $existing;
+            }
 
-        $config = match ($systemKey) {
-            self::SYSTEM_KEY_REALIZED_GAIN => [
-                'code' => '7100',
-                'name' => 'Pendapatan Selisih Kurs Terealisasi (Realized Forex Gain)',
-                'type' => AccountTypeEnum::OTHER_INCOME,
-                'subtype' => AccountSubtypeEnum::OTHER,
-                'balance' => NormalBalanceEnum::CREDIT,
-            ],
-            self::SYSTEM_KEY_REALIZED_LOSS => [
-                'code' => '8100',
-                'name' => 'Kerugian Selisih Kurs Terealisasi (Realized Forex Loss)',
-                'type' => AccountTypeEnum::OTHER_EXPENSE,
-                'subtype' => AccountSubtypeEnum::OTHER,
-                'balance' => NormalBalanceEnum::DEBIT,
-            ],
-            self::SYSTEM_KEY_UNREALIZED_GAIN => [
-                'code' => '7200',
-                'name' => 'Keuntungan Selisih Kurs Belum Terealisasi (Unrealized Forex Gain)',
-                'type' => AccountTypeEnum::OTHER_INCOME,
-                'subtype' => AccountSubtypeEnum::OTHER,
-                'balance' => NormalBalanceEnum::CREDIT,
-            ],
-            self::SYSTEM_KEY_UNREALIZED_LOSS => [
-                'code' => '8200',
-                'name' => 'Kerugian Selisih Kurs Belum Terealisasi (Unrealized Forex Loss)',
-                'type' => AccountTypeEnum::OTHER_EXPENSE,
-                'subtype' => AccountSubtypeEnum::OTHER,
-                'balance' => NormalBalanceEnum::DEBIT,
-            ],
-            default => throw new DomainException("Unknown forex account key: {$systemKey}"),
-        };
+            $config = match ($systemKey) {
+                self::SYSTEM_KEY_REALIZED_GAIN => [
+                    'code' => '7100',
+                    'name' => 'Pendapatan Selisih Kurs Terealisasi (Realized Forex Gain)',
+                    'type' => AccountTypeEnum::OTHER_INCOME,
+                    'subtype' => AccountSubtypeEnum::OTHER,
+                    'balance' => NormalBalanceEnum::CREDIT,
+                ],
+                self::SYSTEM_KEY_REALIZED_LOSS => [
+                    'code' => '8100',
+                    'name' => 'Kerugian Selisih Kurs Terealisasi (Realized Forex Loss)',
+                    'type' => AccountTypeEnum::OTHER_EXPENSE,
+                    'subtype' => AccountSubtypeEnum::OTHER,
+                    'balance' => NormalBalanceEnum::DEBIT,
+                ],
+                self::SYSTEM_KEY_UNREALIZED_GAIN => [
+                    'code' => '7200',
+                    'name' => 'Keuntungan Selisih Kurs Belum Terealisasi (Unrealized Forex Gain)',
+                    'type' => AccountTypeEnum::OTHER_INCOME,
+                    'subtype' => AccountSubtypeEnum::OTHER,
+                    'balance' => NormalBalanceEnum::CREDIT,
+                ],
+                self::SYSTEM_KEY_UNREALIZED_LOSS => [
+                    'code' => '8200',
+                    'name' => 'Kerugian Selisih Kurs Belum Terealisasi (Unrealized Forex Loss)',
+                    'type' => AccountTypeEnum::OTHER_EXPENSE,
+                    'subtype' => AccountSubtypeEnum::OTHER,
+                    'balance' => NormalBalanceEnum::DEBIT,
+                ],
+                default => throw new DomainException("Unknown forex account key: {$systemKey}"),
+            };
 
-        $code = $config['code'];
-        $conflict = ChartOfAccount::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->where('account_code', $code)
-            ->exists();
+            $code = $config['code'];
+            $conflict = ChartOfAccount::where('tenant_id', $tenantId)
+                ->where('account_code', $code)
+                ->exists();
 
-        if ($conflict) {
-            $code = $code.'-'.Str::random(3);
-        }
+            if ($conflict) {
+                $code = $code.'-'.Str::random(3);
+            }
 
-        return ChartOfAccount::withoutTenantScope()->create([
-            'tenant_id' => $tenantId,
-            'account_code' => $code,
-            'account_name' => $config['name'],
-            'account_type' => $config['type'],
-            'account_subtype' => $config['subtype'],
-            'normal_balance' => $config['balance'],
-            'system_account_key' => $systemKey,
-            'level' => 3,
-            'is_postable' => true,
-            'is_control_account' => false,
-            'allow_manual_journal' => true,
-            'is_reconcilable' => false,
-            'is_active' => true,
-        ]);
+            return ChartOfAccount::create([
+                'tenant_id' => $tenantId,
+                'account_code' => $code,
+                'account_name' => $config['name'],
+                'account_type' => $config['type'],
+                'account_subtype' => $config['subtype'],
+                'normal_balance' => $config['balance'],
+                'system_account_key' => $systemKey,
+                'level' => 3,
+                'is_postable' => true,
+                'is_control_account' => false,
+                'allow_manual_journal' => true,
+                'is_reconcilable' => false,
+                'is_active' => true,
+            ]);
+        });
     }
 
     /**
@@ -119,7 +120,7 @@ class ForexGainLossPostingService
         bool $isReceivable,
         string $referenceNumber,
         ?string $idempotencyKey = null,
-        ?User $actor = null
+        ?TenantActorInterface $actor = null
     ): JournalEntry {
         $foreign = bcadd($foreignAmount, '0', 2);
         $bookingRateStr = bcadd($bookingRate, '0', 6);
@@ -336,7 +337,7 @@ class ForexGainLossPostingService
         bool $isAsset,
         string $reference,
         ?string $idempotencyKey = null,
-        ?User $actor = null
+        ?TenantActorInterface $actor = null
     ): JournalEntry {
         $foreign = bcadd($foreignBalance, '0', 2);
         $closingRateStr = bcadd($closingRate, '0', 6);

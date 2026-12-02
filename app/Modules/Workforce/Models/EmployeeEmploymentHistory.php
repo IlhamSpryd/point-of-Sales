@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Workforce\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use App\Modules\Workforce\Enums\EmploymentStatusEnum;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
@@ -33,11 +34,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Department|null $toDepartment
  * @property-read JobTitle|null $fromJobTitle
  * @property-read JobTitle|null $toJobTitle
- * @property-read User|null $actor
+ * @property-read TenantActorInterface|null $actor
  */
 class EmployeeEmploymentHistory extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     protected $table = 'employee_employment_histories';
@@ -106,11 +108,8 @@ class EmployeeEmploymentHistory extends Model
         return $this->belongsTo(JobTitle::class, 'to_job_title_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function actor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'actor_user_id');
+        return $this->belongsToUser('actor_user_id');
     }
 }

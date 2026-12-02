@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Workforce\Models;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Core\Traits\AssignsTenant;
+use App\Core\Traits\HasUserRelation;
 use App\Core\Traits\ScopedToTenant;
-use App\Modules\Organization\Models\User;
 use App\Modules\Workforce\Enums\LeaveTransactionTypeEnum;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
@@ -26,11 +27,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Employee|null $employee
  * @property-read LeavePolicy|null $policy
  * @property-read LeaveRequest|null $leaveRequest
- * @property-read User|null $actor
+ * @property-read TenantActorInterface|null $actor
  */
 class LeaveTransaction extends Model
 {
     use AssignsTenant;
+    use HasUserRelation;
     use ScopedToTenant;
 
     public const UPDATED_AT = null;
@@ -82,11 +84,8 @@ class LeaveTransaction extends Model
         return $this->belongsTo(LeaveRequest::class, 'leave_request_id');
     }
 
-    /**
-     * @return BelongsTo<User, $this>
-     */
     public function actor(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'actor_user_id');
+        return $this->belongsToUser('actor_user_id');
     }
 }

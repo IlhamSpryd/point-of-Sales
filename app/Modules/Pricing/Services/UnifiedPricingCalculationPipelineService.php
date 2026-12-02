@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Pricing\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Customers\Models\Customer;
@@ -56,20 +57,22 @@ class UnifiedPricingCalculationPipelineService
             }
         }
 
-        $products = Product::withoutGlobalScopes()
-            ->with('storeAssortments')
-            ->where('tenant_id', $input->tenantId)
-            ->whereIn('id', array_unique($productIds))
-            ->get()
-            ->keyBy('id');
-
-        $variants = ! empty($variantIds)
-            ? ProductVariant::withoutGlobalScopes()
+        [$products, $variants] = app(TenantContext::class)->runAs($input->tenantId, $input->storeId, function () use ($input, $productIds, $variantIds): array {
+            $products = Product::with('storeAssortments')
                 ->where('tenant_id', $input->tenantId)
-                ->whereIn('id', array_unique($variantIds))
+                ->whereIn('id', array_unique($productIds))
                 ->get()
-                ->keyBy('id')
-            : collect();
+                ->keyBy('id');
+
+            $variants = ! empty($variantIds)
+                ? ProductVariant::where('tenant_id', $input->tenantId)
+                    ->whereIn('id', array_unique($variantIds))
+                    ->get()
+                    ->keyBy('id')
+                : collect();
+
+            return [$products, $variants];
+        });
 
         $modifiers = ! empty($allModifierIds)
             ? Modifier::whereIn('id', array_unique($allModifierIds))->get()->keyBy('id')

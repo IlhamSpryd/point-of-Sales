@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductCostHistory;
 use Illuminate\Database\Eloquent\Collection;
@@ -32,7 +33,7 @@ class ProductCostHistoryService
         ?string $reason = null,
         string $costingMethod = 'standard'
     ): ProductCostHistory {
-        return DB::transaction(function () use (
+        return app(TenantContext::class)->runAs($tenantId, $storeId ?? app(TenantContext::class)->getStoreId(), fn () => DB::transaction(function () use (
             $tenantId,
             $productId,
             $newCost,
@@ -41,8 +42,7 @@ class ProductCostHistoryService
             $reason,
             $costingMethod
         ) {
-            $product = Product::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
+            $product = Product::where('tenant_id', $tenantId)
                 ->where('id', $productId)
                 ->lockForUpdate()
                 ->first();
@@ -55,7 +55,7 @@ class ProductCostHistoryService
             $numericNewCost = (float) $newCost;
 
             // Catat entri riwayat biaya ke tabel product_cost_histories (append-only)
-            $history = ProductCostHistory::withoutGlobalScopes()->create([
+            $history = ProductCostHistory::create([
                 'tenant_id' => $tenantId,
                 'store_id' => $storeId,
                 'product_id' => $productId,
@@ -76,7 +76,7 @@ class ProductCostHistoryService
             $product->save();
 
             return $history;
-        });
+        }));
     }
 
     /**
@@ -86,11 +86,14 @@ class ProductCostHistoryService
      */
     public function getCostHistory(int $tenantId, int $productId, int $limit = 50): Collection
     {
-        return ProductCostHistory::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('product_id', $productId)
-            ->latest('id')
-            ->limit($limit)
-            ->get();
+        return app(TenantContext::class)->runAs(
+            $tenantId,
+            app(TenantContext::class)->getStoreId(),
+            fn (): Collection => ProductCostHistory::where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->latest('id')
+                ->limit($limit)
+                ->get()
+        );
     }
 }

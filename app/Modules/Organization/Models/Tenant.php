@@ -143,6 +143,7 @@ class Tenant extends Model
      */
     public function owner(): BelongsTo
     {
+        // @tenant-bypass: auth_lookup
         return $this->belongsTo(User::class, 'owner_user_id')->withoutGlobalScopes();
     }
 
@@ -151,6 +152,7 @@ class Tenant extends Model
      */
     public function stores(): HasMany
     {
+        // @tenant-bypass: superadmin
         return $this->hasMany(Store::class)->withoutGlobalScope(TenantScope::class);
     }
 
@@ -159,6 +161,7 @@ class Tenant extends Model
      */
     public function users(): HasMany
     {
+        // @tenant-bypass: superadmin
         return $this->hasMany(User::class)->withoutGlobalScope(TenantScope::class);
     }
 }

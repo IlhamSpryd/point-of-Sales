@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\JournalLineDto;
 use App\Modules\Finance\DataTransferObjects\ManualJournalDto;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\JournalEntry;
-use App\Modules\Organization\Models\User;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -26,7 +26,7 @@ class OpeningBalanceService
      *
      * @param  array<array{account_id: int, debit: string, credit: string, description?: string}>  $balances
      */
-    public function postOpeningBalances(array $balances, string $cutoverDate, User $actor, ?int $storeId = null): JournalEntry
+    public function postOpeningBalances(array $balances, string $cutoverDate, TenantActorInterface $actor, ?int $storeId = null): JournalEntry
     {
         $tenantId = $this->tenantContext->getTenantId();
         if ($tenantId === null) {
@@ -108,11 +108,14 @@ class OpeningBalanceService
      */
     protected function validateOpeningBalanceReconciliations(int $tenantId, array $balances): void
     {
-        $accounts = ChartOfAccount::withoutTenantScope()
-            ->where('tenant_id', $tenantId)
-            ->whereIn('id', array_column($balances, 'account_id'))
-            ->get()
-            ->keyBy('id');
+        $accounts = $this->tenantContext->runAs(
+            $tenantId,
+            $this->tenantContext->getStoreId(),
+            fn () => ChartOfAccount::where('tenant_id', $tenantId)
+                ->whereIn('id', array_column($balances, 'account_id'))
+                ->get()
+                ->keyBy('id')
+        );
 
         foreach ($balances as $b) {
             $account = $accounts[$b['account_id']] ?? null;

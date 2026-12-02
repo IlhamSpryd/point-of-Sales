@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Finance\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\Contracts\PostingEngineContract;
 use App\Modules\Finance\DataTransferObjects\FinancialEventDto;
 use App\Modules\Finance\DataTransferObjects\JournalLineDto;
@@ -16,7 +17,6 @@ use App\Modules\Finance\Models\AccountingPeriod;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\FinancialEventOutbox;
 use App\Modules\Finance\Models\JournalEntry;
-use App\Modules\Organization\Models\User;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -33,10 +33,13 @@ class PostingEngineService implements PostingEngineContract
     public function postEvent(FinancialEventDto $event): JournalEntry
     {
         // 1. Cek Idempotency langsung: Jika sudah diposting, kembalikan yang ada
-        $existing = JournalEntry::withoutTenantScope()
-            ->where('tenant_id', $event->tenantId)
-            ->where('idempotency_key', $event->idempotencyKey)
-            ->first();
+        $existing = $this->tenantContext->runAs(
+            $event->tenantId,
+            $event->storeId,
+            fn () => JournalEntry::where('tenant_id', $event->tenantId)
+                ->where('idempotency_key', $event->idempotencyKey)
+                ->first()
+        );
 
         if ($existing) {
             return $existing;
@@ -166,51 +169,56 @@ class PostingEngineService implements PostingEngineContract
      */
     public function processOutboxEvent(FinancialEventOutbox $outbox): JournalEntry
     {
-        if ($outbox->journal_entry_id && ($outbox->status === OutboxStatusEnum::PROCESSED || $outbox->status === 'PROCESSED')) {
-            $existing = JournalEntry::withoutTenantScope()->find($outbox->journal_entry_id);
-            if ($existing) {
-                return $existing;
+        return $this->tenantContext->runAs((int) $outbox->tenant_id, $outbox->store_id, function () use ($outbox): JournalEntry {
+            if ($outbox->journal_entry_id && ($outbox->status === OutboxStatusEnum::PROCESSED || $outbox->status === 'PROCESSED')) {
+                $existing = JournalEntry::find($outbox->journal_entry_id);
+                if ($existing) {
+                    return $existing;
+                }
             }
-        }
 
-        $accountingDate = $outbox->payload['accounting_date'] ?? $outbox->occurred_at;
+            $accountingDate = $outbox->payload['accounting_date'] ?? $outbox->occurred_at;
 
-        $eventDto = new FinancialEventDto(
-            tenantId: $outbox->tenant_id,
-            storeId: $outbox->store_id,
-            sourceModule: $outbox->source_module,
-            sourceType: $outbox->source_type,
-            sourceId: (int) $outbox->source_id,
-            sourceDocumentNumber: $outbox->source_number,
-            eventCode: $outbox->event_type,
-            idempotencyKey: $outbox->idempotency_key,
-            occurredAt: $outbox->occurred_at,
-            accountingDate: $accountingDate,
-            payload: $outbox->payload
-        );
+            $eventDto = new FinancialEventDto(
+                tenantId: $outbox->tenant_id,
+                storeId: $outbox->store_id,
+                sourceModule: $outbox->source_module,
+                sourceType: $outbox->source_type,
+                sourceId: (int) $outbox->source_id,
+                sourceDocumentNumber: $outbox->source_number,
+                eventCode: $outbox->event_type,
+                idempotencyKey: $outbox->idempotency_key,
+                occurredAt: $outbox->occurred_at,
+                accountingDate: $accountingDate,
+                payload: $outbox->payload
+            );
 
-        $journal = $this->postEvent($eventDto);
+            $journal = $this->postEvent($eventDto);
 
-        $outbox->update([
-            'status' => OutboxStatusEnum::PROCESSED,
-            'journal_entry_id' => $journal->id,
-            'processed_at' => now(),
-        ]);
+            $outbox->update([
+                'status' => OutboxStatusEnum::PROCESSED,
+                'journal_entry_id' => $journal->id,
+                'processed_at' => now(),
+            ]);
 
-        return $journal;
+            return $journal;
+        });
     }
 
-    public function postManualJournal(ManualJournalDto $dto, User $actor): JournalEntry
+    public function postManualJournal(ManualJournalDto $dto, TenantActorInterface $actor): JournalEntry
     {
         // Validasi: Jurnal manual dilarang memposting ke akun kontrol (AR, AP, Persediaan) kecuali tipe OPENING_BALANCE
         $isOpeningBalance = ($dto->journalType === 'OPENING_BALANCE');
         if (! $isOpeningBalance) {
             $accountIds = array_map(fn ($l) => $l->accountId, $dto->lines);
-            $controlAccounts = ChartOfAccount::withoutTenantScope()
-                ->where('tenant_id', $dto->tenantId)
-                ->whereIn('id', $accountIds)
-                ->where('allow_manual_journal', false)
-                ->get();
+            $controlAccounts = $this->tenantContext->runAs(
+                $dto->tenantId,
+                $dto->storeId,
+                fn () => ChartOfAccount::where('tenant_id', $dto->tenantId)
+                    ->whereIn('id', $accountIds)
+                    ->where('allow_manual_journal', false)
+                    ->get()
+            );
 
             if ($controlAccounts->isNotEmpty()) {
                 $names = $controlAccounts->pluck('account_code')->implode(', ');
@@ -239,13 +247,12 @@ class PostingEngineService implements PostingEngineContract
         );
     }
 
-    public function reverseJournal(JournalEntry $original, string $reason, User $actor, ?string $reversalDate = null): JournalEntry
+    public function reverseJournal(JournalEntry $original, string $reason, TenantActorInterface $actor, ?string $reversalDate = null): JournalEntry
     {
         $tenantId = $original->tenant_id;
 
-        return DB::transaction(function () use ($original, $reason, $actor, $reversalDate, $tenantId) {
-            $lockedOriginal = JournalEntry::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+        return $this->tenantContext->runAs($tenantId, $original->store_id, fn () => DB::transaction(function () use ($original, $reason, $actor, $reversalDate, $tenantId) {
+            $lockedOriginal = JournalEntry::where('tenant_id', $tenantId)
                 ->where('id', $original->id)
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -264,8 +271,7 @@ class PostingEngineService implements PostingEngineContract
                 $this->periodService->resolveOpenPeriodForDate($targetDate, $tenantId);
             } catch (\Exception) {
                 // Periode asli sudah ditutup: cari periode open terdekat setelah tanggal asli
-                $openPeriod = AccountingPeriod::withoutTenantScope()
-                    ->where('tenant_id', $tenantId)
+                $openPeriod = AccountingPeriod::where('tenant_id', $tenantId)
                     ->where('start_date', '>', $lockedOriginal->posting_date->toDateString())
                     ->where('status', 'OPEN')
                     ->orderBy('start_date')
@@ -320,6 +326,6 @@ class PostingEngineService implements PostingEngineContract
             $lockedOriginal->save();
 
             return $reversalJournal;
-        });
+        }));
     }
 }

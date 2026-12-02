@@ -5,13 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
+use App\Modules\Catalog\Contracts\CatalogLookupInterface;
 use App\Modules\Catalog\DataTransferObjects\PriceResolutionContextDto;
-use App\Modules\Catalog\Models\Product;
-use App\Modules\Customers\Models\Customer;
-use App\Modules\Customers\Models\CustomerAddress;
+use App\Modules\Customers\Contracts\CustomerLookupInterface;
 use App\Modules\Customers\Services\CustomerCreditService;
-use App\Modules\Organization\Models\Store;
-use App\Modules\Organization\Models\User;
+use App\Modules\Organization\Contracts\OrganizationLookupInterface;
 use App\Modules\Pricing\Services\CatalogPriceResolverService;
 use App\Modules\Sales\Enums\QuotationStatusEnum;
 use App\Modules\Sales\Models\Quotation;
@@ -32,7 +31,10 @@ class QuotationService
         protected DocumentSequenceService $sequenceService,
         protected AuditLoggerInterface $auditTrailService,
         protected TenantContext $tenantContext,
-        protected CustomerCreditService $customerCreditService
+        protected CustomerCreditService $customerCreditService,
+        protected CustomerLookupInterface $customerLookup,
+        protected OrganizationLookupInterface $orgLookup,
+        protected CatalogLookupInterface $catalogLookup
     ) {}
 
     /**
@@ -40,9 +42,9 @@ class QuotationService
      *
      * @param  array<string, mixed>  $payload
      */
-    public function createDraft(array $payload, ?User $actor = null): Quotation
+    public function createDraft(array $payload, ?TenantActorInterface $actor = null): Quotation
     {
-        $tenantId = (int) ($actor && $actor->tenant_id ? $actor->tenant_id : $this->tenantContext->requireTenantId());
+        $tenantId = (int) ($actor && $actor->getTenantId() ? $actor->getTenantId() : $this->tenantContext->requireTenantId());
 
         return $this->tenantContext->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($payload, $actor, $tenantId) {
             $customerId = (int) ($payload['customer_id'] ?? 0);
@@ -52,10 +54,7 @@ class QuotationService
                 ]);
             }
 
-            $customer = Customer::query()
-                ->where('tenant_id', $tenantId)
-                ->where('id', $customerId)
-                ->first();
+            $customer = $this->customerLookup->findCustomerSummary($tenantId, $customerId);
 
             if ($customer === null) {
                 throw ValidationException::withMessages([
@@ -65,14 +64,11 @@ class QuotationService
 
             $storeId = (int) ($payload['store_id'] ?? 0);
             if ($storeId <= 0) {
-                $storeId = (int) ($customer->default_store_id ?: $this->tenantContext->getStoreId());
+                $storeId = (int) ($customer['default_store_id'] ?: $this->tenantContext->getStoreId());
             }
 
             if ($storeId <= 0) {
-                $firstStore = Store::query()
-                    ->where('tenant_id', $tenantId)
-                    ->first();
-                $storeId = $firstStore ? (int) $firstStore->id : 1;
+                $storeId = $this->orgLookup->getDefaultStoreIdForTenant($tenantId) ?: 1;
             }
 
             $items = $payload['items'] ?? $payload['lines'] ?? [];
@@ -95,18 +91,18 @@ class QuotationService
                 : $this->sequenceService->nextNumber($tenantId, 'QTN', $storeId);
 
             $customerAddressId = ! empty($payload['customer_address_id']) ? (int) $payload['customer_address_id'] : null;
-            $customerAddress = $customerAddressId ? CustomerAddress::query()->find($customerAddressId) : null;
+            $customerAddress = $customerAddressId ? $this->customerLookup->findAddressSnapshot($customerAddressId, $tenantId) : null;
 
             $customerSnapshot = [
-                'customer_id' => $customer->id,
-                'customer_code' => $customer->customer_code,
-                'customer_name' => $customer->name,
-                'customer_type' => $customer->customer_type,
-                'company_name' => $customer->company_name,
-                'tax_id' => $customer->tax_id,
-                'phone' => $customer->phone,
-                'email' => $customer->email,
-                'address' => $customerAddress?->toArray(),
+                'customer_id' => $customer['id'],
+                'customer_code' => $customer['customer_code'],
+                'customer_name' => $customer['name'],
+                'customer_type' => $customer['customer_type'],
+                'company_name' => $customer['company_name'],
+                'tax_id' => $customer['tax_id'],
+                'phone' => $customer['phone'],
+                'email' => $customer['email'],
+                'address' => $customerAddress,
             ];
 
             $paymentTermsDays = isset($payload['payment_terms_days'])
@@ -114,7 +110,7 @@ class QuotationService
                 : 0;
 
             $salesRepUserId = ! empty($payload['sales_rep_user_id']) ? (int) $payload['sales_rep_user_id'] : null;
-            $createdByUserId = $actor ? (int) $actor->id : (int) ($payload['created_by_user_id'] ?? 1);
+            $createdByUserId = $actor ? (int) $actor->getId() : (int) ($payload['created_by_user_id'] ?? 1);
 
             $quotation = new Quotation;
             $quotation->tenant_id = $tenantId;
@@ -122,7 +118,7 @@ class QuotationService
             $quotation->quotation_number = $quotationNumber;
             $quotation->version_number = (int) ($payload['version_number'] ?? 1);
             $quotation->parent_quotation_id = ! empty($payload['parent_quotation_id']) ? (int) $payload['parent_quotation_id'] : null;
-            $quotation->customer_id = $customer->id;
+            $quotation->customer_id = $customer['id'];
             $quotation->customer_address_id = $customerAddressId;
             $quotation->sales_rep_user_id = $salesRepUserId;
             $quotation->status = QuotationStatusEnum::DRAFT;
@@ -151,10 +147,7 @@ class QuotationService
             $lineNumber = 1;
             foreach ($items as $itemData) {
                 $productId = (int) ($itemData['product_id'] ?? 0);
-                $product = Product::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('id', $productId)
-                    ->first();
+                $product = $this->catalogLookup->findProductSummary($productId, $tenantId);
 
                 if ($product === null) {
                     throw ValidationException::withMessages([
@@ -186,8 +179,8 @@ class QuotationService
                         variantId: $variantId,
                         uomId: $uomId,
                         quantity: (float) $qty,
-                        customerId: $customer->id,
-                        customerGroupId: $customer->customer_group_id ? (int) $customer->customer_group_id : null,
+                        customerId: $customer['id'],
+                        customerGroupId: $customer['customer_group_id'],
                         transactionDate: Carbon::parse($issueDate)
                     );
 
@@ -229,7 +222,7 @@ class QuotationService
                 $line->product_id = $productId;
                 $line->variant_id = $variantId;
                 $line->uom_id = $uomId;
-                $line->description = $itemData['description'] ?? $product->product_name ?? $product->name ?? 'Item';
+                $line->description = $itemData['description'] ?? ($product['product_name'] !== '' ? $product['product_name'] : ($product['name'] ?? 'Item'));
                 $line->quantity = $qty;
                 $line->base_unit_price = $basePrice;
                 $line->unit_price = $unitPrice;
@@ -265,11 +258,11 @@ class QuotationService
             $this->auditTrailService->log(
                 tenantId: $tenantId,
                 action: 'quotation.create_draft',
-                userId: $actor?->id,
+                userId: $actor?->getId(),
                 storeId: $storeId,
                 subjectType: Quotation::class,
                 subjectId: $quotation->id,
-                description: "Created draft quotation {$quotation->quotation_number} (v{$quotation->version_number}) for {$customer->name}",
+                description: "Created draft quotation {$quotation->quotation_number} (v{$quotation->version_number}) for {$customer['name']}",
                 newValues: $quotation->toArray()
             );
 
@@ -280,7 +273,7 @@ class QuotationService
     /**
      * Mengajukan Quotation untuk approval atau langsung mengirim ke pelanggan jika tidak butuh approval.
      */
-    public function submitForApprovalOrSend(Quotation $quotation, User $actor): Quotation
+    public function submitForApprovalOrSend(Quotation $quotation, TenantActorInterface $actor): Quotation
     {
         return $this->tenantContext->runAs((int) $quotation->tenant_id, (int) $quotation->store_id, fn () => DB::transaction(function () use ($quotation, $actor) {
             $locked = Quotation::allStores()
@@ -316,7 +309,7 @@ class QuotationService
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'quotation.submit_or_send',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $locked->store_id,
                 subjectType: Quotation::class,
                 subjectId: $locked->id,
@@ -331,7 +324,7 @@ class QuotationService
     /**
      * Menyetujui (Approve) Quotation yang berstatus PENDING_APPROVAL.
      */
-    public function approve(Quotation $quotation, User $approver, ?string $notes = null): Quotation
+    public function approve(Quotation $quotation, TenantActorInterface $approver, ?string $notes = null): Quotation
     {
         return $this->tenantContext->runAs((int) $quotation->tenant_id, (int) $quotation->store_id, fn () => DB::transaction(function () use ($quotation, $approver, $notes) {
             $locked = Quotation::allStores()
@@ -344,7 +337,7 @@ class QuotationService
                 throw new DomainException("Quotation in status {$locked->status->value} does not require approval.");
             }
 
-            $locked->approved_by_user_id = $approver->id;
+            $locked->approved_by_user_id = $approver->getId();
             $locked->approved_at = Carbon::now();
             $locked->status = QuotationStatusEnum::APPROVED;
             if ($notes !== null && $notes !== '') {
@@ -355,12 +348,12 @@ class QuotationService
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'quotation.approve',
-                userId: $approver->id,
+                userId: $approver->getId(),
                 storeId: $locked->store_id,
                 subjectType: Quotation::class,
                 subjectId: $locked->id,
-                description: "Quotation {$locked->quotation_number} approved by {$approver->name}",
-                newValues: ['status' => $locked->status->value, 'approved_by' => $approver->id]
+                description: "Quotation {$locked->quotation_number} approved by {$approver->getName()}",
+                newValues: ['status' => $locked->status->value, 'approved_by' => $approver->getId()]
             );
 
             return $locked;
@@ -370,7 +363,7 @@ class QuotationService
     /**
      * Menolak (Reject) Quotation.
      */
-    public function reject(Quotation $quotation, User $actor, string $reason): Quotation
+    public function reject(Quotation $quotation, TenantActorInterface $actor, string $reason): Quotation
     {
         return $this->tenantContext->runAs((int) $quotation->tenant_id, (int) $quotation->store_id, fn () => DB::transaction(function () use ($quotation, $actor, $reason) {
             $locked = Quotation::allStores()
@@ -390,7 +383,7 @@ class QuotationService
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'quotation.reject',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $locked->store_id,
                 subjectType: Quotation::class,
                 subjectId: $locked->id,
@@ -405,7 +398,7 @@ class QuotationService
     /**
      * Menandai penawaran harga diterima oleh pelanggan (ACCEPTED).
      */
-    public function accept(Quotation $quotation, User $actor): Quotation
+    public function accept(Quotation $quotation, TenantActorInterface $actor): Quotation
     {
         return $this->tenantContext->runAs((int) $quotation->tenant_id, (int) $quotation->store_id, fn () => DB::transaction(function () use ($quotation, $actor) {
             $locked = Quotation::allStores()
@@ -430,7 +423,7 @@ class QuotationService
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'quotation.accept',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $locked->store_id,
                 subjectType: Quotation::class,
                 subjectId: $locked->id,
@@ -447,7 +440,7 @@ class QuotationService
      *
      * @param  array<string, mixed>  $changes
      */
-    public function createRevision(Quotation $quotation, array $changes, User $actor): Quotation
+    public function createRevision(Quotation $quotation, array $changes, TenantActorInterface $actor): Quotation
     {
         return $this->tenantContext->runAs((int) $quotation->tenant_id, (int) $quotation->store_id, fn () => DB::transaction(function () use ($quotation, $changes, $actor) {
             $locked = Quotation::allStores()
@@ -496,7 +489,7 @@ class QuotationService
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'quotation.revision_created',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $locked->store_id,
                 subjectType: Quotation::class,
                 subjectId: $revision->id,
@@ -512,7 +505,7 @@ class QuotationService
      * Konversi SATU-KALI dari Quotation ke Sales Order.
      * Menggunakan row lock (lockForUpdate) untuk mencegah race-condition dan duplikasi.
      */
-    public function convertToSalesOrder(Quotation $quotation, User $actor, ?string $idempotencyKey = null): SalesOrder
+    public function convertToSalesOrder(Quotation $quotation, TenantActorInterface $actor, ?string $idempotencyKey = null): SalesOrder
     {
         return $this->tenantContext->runAs((int) $quotation->tenant_id, (int) $quotation->store_id, fn () => DB::transaction(function () use ($quotation, $actor, $idempotencyKey) {
             // 1. Kunci baris Quotation (A0/A8 Lock Graph Rule)
@@ -553,7 +546,7 @@ class QuotationService
             $this->auditTrailService->log(
                 tenantId: (int) $locked->tenant_id,
                 action: 'quotation.converted_to_so',
-                userId: $actor->id,
+                userId: $actor->getId(),
                 storeId: $locked->store_id,
                 subjectType: Quotation::class,
                 subjectId: $locked->id,

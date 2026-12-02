@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Manufacturing\Services;
 
+use App\Core\Context\TenantContext;
 use App\Enums\IngredientStockMovementTypeEnum;
 use App\Enums\StockMovementType;
 use App\Modules\Catalog\Models\Product;
@@ -278,10 +279,13 @@ class ManufacturingOrderService
                 }
 
                 // 3. Tambahkan stok barang jadi (finished good) melalui InventoryLedgerService
-                $product = Product::withoutGlobalScopes()
-                    ->where('tenant_id', $order->tenant_id)
-                    ->where('id', $order->product_id)
-                    ->first();
+                $product = app(TenantContext::class)->runAs(
+                    (int) $order->tenant_id,
+                    (int) $order->store_id,
+                    fn (): ?Product => Product::where('tenant_id', $order->tenant_id)
+                        ->where('id', $order->product_id)
+                        ->first()
+                );
 
                 $productUnitCost = $product instanceof Product ? (float) $product->standard_cost : 0.0;
                 if ($productUnitCost <= 0.0 && (float) $actualProduced > 0) {

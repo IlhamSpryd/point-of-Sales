@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
+use App\Core\Context\TenantContext;
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Finance\DataTransferObjects\FinancialEventDto;
 use App\Modules\Finance\Enums\DepreciationScheduleStatusEnum;
 use App\Modules\Finance\Enums\FixedAssetStatusEnum;
 use App\Modules\Finance\Models\AccountingPeriod;
 use App\Modules\Finance\Models\FixedAssetDepreciationSchedule;
-use App\Modules\Organization\Models\User;
 use Illuminate\Support\Facades\DB;
 
 class DepreciationService
@@ -26,11 +27,10 @@ class DepreciationService
      *
      * @return array<string, mixed>
      */
-    public function postMonthlyDepreciation(AccountingPeriod $period, int $tenantId, User $actor): array
+    public function postMonthlyDepreciation(AccountingPeriod $period, int $tenantId, TenantActorInterface $actor): array
     {
-        return DB::transaction(function () use ($period, $tenantId, $actor) {
-            $schedules = FixedAssetDepreciationSchedule::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), fn () => DB::transaction(function () use ($period, $tenantId, $actor) {
+            $schedules = FixedAssetDepreciationSchedule::where('tenant_id', $tenantId)
                 ->where('accounting_period_id', $period->id)
                 ->where('status', DepreciationScheduleStatusEnum::PENDING)
                 ->with(['asset.category'])
@@ -64,7 +64,7 @@ class DepreciationService
                         'depreciation_amount' => $amount,
                         'asset_code' => $asset->asset_code,
                     ],
-                    userId: $actor->id
+                    userId: $actor->getId()
                 );
 
                 $journal = $this->postingEngineService->postEvent($eventDto);
@@ -95,6 +95,6 @@ class DepreciationService
                 'total_depreciation_amount' => $totalAmount,
                 'schedules' => $processed,
             ];
-        });
+        }));
     }
 }
