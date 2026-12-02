@@ -176,4 +176,3 @@ class Wave11UiAndAssetOptimizationTest extends TestCase
         $this->assertLessThanOrEqual(650_000, filesize($echartsChunks[0]), 'Tree-shaken ECharts vendor chunk must stay <= 650 KB');
     }
 }
-

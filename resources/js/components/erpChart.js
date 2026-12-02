@@ -10,8 +10,30 @@ export async function loadEcharts() {
         return echartsCore;
     }
     if (!echartsLoadPromise) {
-        echartsLoadPromise = import('./echartsTreeShaken').then((module) => {
-            echartsCore = module.default;
+        echartsLoadPromise = Promise.all([
+            import('echarts/core'),
+            import('echarts/lib/chart/line/install.js'),
+            import('echarts/lib/chart/bar/install.js'),
+            import('echarts/lib/chart/heatmap/install.js'),
+            import('echarts/lib/component/title/install.js'),
+            import('echarts/lib/component/tooltip/install.js'),
+            import('echarts/lib/component/grid/install.js'),
+            import('echarts/lib/component/legend/install.js'),
+            import('echarts/lib/component/visualMap/install.js'),
+            import('echarts/lib/renderer/installCanvasRenderer.js'),
+        ]).then(([core, line, bar, heatmap, title, tooltip, grid, legend, visualMap, canvas]) => {
+            core.use([
+                line.install,
+                bar.install,
+                heatmap.install,
+                title.install,
+                tooltip.install,
+                grid.install,
+                legend.install,
+                visualMap.install,
+                canvas.install,
+            ]);
+            echartsCore = core;
             return echartsCore;
         });
     }
