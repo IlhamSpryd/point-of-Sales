@@ -7,6 +7,7 @@ namespace App\Platform\Navigation;
 use App\Core\Context\TenantContext;
 use App\Modules\Organization\Models\User;
 use App\Modules\Subscription\Contracts\EntitlementGateInterface;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
@@ -40,6 +41,12 @@ final class NavigationVisibilityResolver
 
     /** @var array<string, array{hub: bool, pages: list<NavigationNode>}> */
     private array $visibilityCache = [];
+
+    /** @var array<string, string> */
+    private array $verticalCache = [];
+
+    /** @var array<string, bool> */
+    private array $entitlementCache = [];
 
     public function __construct(
         private readonly NavigationRegistry $registry,
@@ -78,7 +85,7 @@ final class NavigationVisibilityResolver
             return true;
         }
 
-        $activeVertical = $this->resolveActiveVertical();
+        $activeVertical = $this->activeVertical();
 
         if ($activeVertical === 'hybrid') {
             return true;
@@ -87,43 +94,78 @@ final class NavigationVisibilityResolver
         return in_array($activeVertical, $node->verticals, true);
     }
 
+    public function activeVertical(): string
+    {
+        return $this->resolveActiveVertical();
+    }
+
     private function resolveActiveVertical(): string
     {
         $storeId = $this->tenantContext->getStoreId();
-        if ($storeId !== null) {
-            $storeRow = DB::table('stores')
-                ->where('id', $storeId)
-                ->first(['store_vertical', 'tenant_id']);
+        $tenantId = $this->tenantContext->getTenantId();
+        $instanceKey = ($tenantId !== null ? (string) $tenantId : 'none').':'.($storeId !== null ? (string) $storeId : 'none');
 
-            if ($storeRow !== null && ! empty($storeRow->store_vertical)) {
-                return in_array($storeRow->store_vertical, ['fnb', 'retail', 'hybrid'], true)
-                    ? $storeRow->store_vertical
-                    : 'hybrid';
+        if (isset($this->verticalCache[$instanceKey])) {
+            return $this->verticalCache[$instanceKey];
+        }
+
+        $attrKey = "apeiron.vertical.t{$tenantId}.s{$storeId}";
+        $canUseRequestAttr = app()->bound('request')
+            && (! app()->runningUnitTests() || request()->route() !== null);
+
+        if ($canUseRequestAttr && request()->attributes->has($attrKey)) {
+            $cachedVertical = (string) request()->attributes->get($attrKey);
+
+            return $this->verticalCache[$instanceKey] = $cachedVertical;
+        }
+
+        $resolver = function () use ($storeId, $tenantId): string {
+            if ($storeId !== null) {
+                $storeQuery = DB::table('stores')->where('id', $storeId);
+                if ($tenantId !== null) {
+                    $storeQuery->where('tenant_id', $tenantId);
+                }
+                $storeRow = $storeQuery->first(['store_vertical', 'tenant_id']);
+
+                if ($storeRow !== null && ! empty($storeRow->store_vertical)) {
+                    return in_array($storeRow->store_vertical, ['fnb', 'retail', 'hybrid'], true)
+                        ? $storeRow->store_vertical
+                        : 'hybrid';
+                }
+
+                if ($storeRow !== null && $storeRow->tenant_id) {
+                    $tenantIndustry = DB::table('tenants')
+                        ->where('id', $storeRow->tenant_id)
+                        ->value('primary_industry');
+
+                    return in_array($tenantIndustry, ['fnb', 'retail', 'hybrid'], true)
+                        ? $tenantIndustry
+                        : 'hybrid';
+                }
             }
 
-            if ($storeRow !== null && $storeRow->tenant_id) {
+            if ($tenantId !== null) {
                 $tenantIndustry = DB::table('tenants')
-                    ->where('id', $storeRow->tenant_id)
+                    ->where('id', $tenantId)
                     ->value('primary_industry');
 
                 return in_array($tenantIndustry, ['fnb', 'retail', 'hybrid'], true)
                     ? $tenantIndustry
                     : 'hybrid';
             }
+
+            return 'hybrid';
+        };
+
+        $vertical = ! app()->runningUnitTests()
+            ? (string) Cache::remember("apeiron:vertical:t{$tenantId}:s{$storeId}", 120, $resolver)
+            : $resolver();
+
+        if ($canUseRequestAttr) {
+            request()->attributes->set($attrKey, $vertical);
         }
 
-        $tenantId = $this->tenantContext->getTenantId();
-        if ($tenantId !== null) {
-            $tenantIndustry = DB::table('tenants')
-                ->where('id', $tenantId)
-                ->value('primary_industry');
-
-            return in_array($tenantIndustry, ['fnb', 'retail', 'hybrid'], true)
-                ? $tenantIndustry
-                : 'hybrid';
-        }
-
-        return 'hybrid';
+        return $this->verticalCache[$instanceKey] = $vertical;
     }
 
     private function passesAuthorization(NavigationNode $node, ?User $user): bool
@@ -215,8 +257,13 @@ final class NavigationVisibilityResolver
             return true;
         }
 
+        $cacheKey = "{$tenantId}:{$feature}";
+        if (isset($this->entitlementCache[$cacheKey])) {
+            return $this->entitlementCache[$cacheKey];
+        }
+
         try {
-            return $this->entitlements->hasFeature((int) $tenantId, $feature);
+            return $this->entitlementCache[$cacheKey] = $this->entitlements->hasFeature((int) $tenantId, $feature);
         } catch (\Throwable) {
             // Fail open on infrastructure failure: a broken entitlement lookup
             // must never blank out the navigation. The route middleware remains

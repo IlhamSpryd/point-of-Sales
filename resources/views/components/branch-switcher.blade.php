@@ -5,25 +5,34 @@
     $user = auth()->user();
     $roleName = $user?->role?->name;
     $isOwner = $roleName === 'Owner' || (bool) ($user?->role?->is_admin ?? false);
-    $tenantId = app(\App\Core\Context\TenantContext::class)->getTenantId();
+    $tenantContext = app(\App\Core\Context\TenantContext::class);
+    $tenantId = $tenantContext->getTenantId();
     $cacheKey = 'req_branch_switcher_stores_'.$user?->id.'_'.$tenantId;
     $stores = request()->attributes->get($cacheKey);
     if ($stores === null) {
-        $storeResolver = app(\App\Core\Context\StoreResolver::class);
-        $allowedStoreIds = $user && $tenantId ? $storeResolver->allowedStoreIdsFor($user, $tenantId) : [];
-        $stores = ! empty($allowedStoreIds) 
-            ? \App\Modules\Organization\Models\Store::whereIn('id', $allowedStoreIds)->orderBy('id')->get() 
+        $allowedStoreIds = $tenantContext->getAllowedStoreIds();
+        if (empty($allowedStoreIds) && $user && $tenantId) {
+            $allowedStoreIds = app(\App\Core\Context\StoreResolver::class)->allowedStoreIdsFor($user, $tenantId);
+        }
+        $stores = ! empty($allowedStoreIds)
+            ? \App\Modules\Organization\Models\Store::whereIn('id', $allowedStoreIds)->orderBy('id')->get()
             : collect();
         request()->attributes->set($cacheKey, $stores);
     }
-    
+
     $currentSession = session('active_store_id');
     $isAll = $isOwner && count($stores) > 1 && ($currentSession === 'all' || $currentSession === null);
     $currentStore = ! $isAll ? $stores->firstWhere('id', (int) $currentSession) : null;
     $activeLabel = $isAll ? 'All Branches (Consolidated)' : ($currentStore?->name ?? ($stores->first()?->name ?? 'Select Branch'));
 
-    // Check shift status and switching authority
-    $activeShift = $user ? $user->getActiveShift() : null;
+    // Check shift status and switching authority (deduplicated per request across desktop/mobile nav renders)
+    $shiftCacheKey = 'req_branch_switcher_shift_'.$user?->id.'_'.$tenantId;
+    if (request()->attributes->has($shiftCacheKey)) {
+        $activeShift = request()->attributes->get($shiftCacheKey);
+    } else {
+        $activeShift = $user ? $user->getActiveShift($tenantId) : null;
+        request()->attributes->set($shiftCacheKey, $activeShift);
+    }
     $canSwitch = $user && ($isOwner || $roleName === 'Manager' || $user->canSwitchStores()) && count($stores) > 1;
 @endphp
 

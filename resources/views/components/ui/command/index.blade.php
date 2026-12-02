@@ -1,11 +1,12 @@
 @props([
     'items' => [],
+    'fetchUrl' => null,
     'placeholder' => 'Type a command or search… (Ctrl+K)',
     'headless' => false,
 ])
 
 <div
-    x-data="window.apeironCommandPalette ? window.apeironCommandPalette(@js(array_values($items))) : { open: false, search: '', active: 0, items: @js(array_values($items)), loadRecents() {}, openPalette() { this.open = true; }, closePalette() { this.open = false; }, move() {}, select() {}, showGroup() { return false; } }"
+    x-data="window.apeironCommandPalette ? window.apeironCommandPalette(@js(array_values($items)), @js($fetchUrl)) : { open: false, search: '', active: 0, items: @js(array_values($items)), fetchUrl: @js($fetchUrl), loading: false, loaded: false, loadRecents() {}, ensureItemsLoaded() {}, openPalette() { this.open = true; }, closePalette() { this.open = false; }, move() {}, select() {}, showGroup() { return false; } }"
     @keydown.window.cmd.k.prevent="openPalette()"
     @keydown.window.ctrl.k.prevent="openPalette()"
     @command-open.window="openPalette()"
@@ -76,6 +77,8 @@
                 </div>
 
                 <div x-ref="list" :id="$id('dd-command')" role="listbox" class="max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5">
+                    <div x-show="loading" class="px-3 py-8 text-center text-sm text-muted-foreground">Loading commands…</div>
+
                     <template x-for="(item, index) in filtered" :key="item.value">
                         <div>
                             <template x-if="showGroup(item, index)">
@@ -98,7 +101,7 @@
                         </div>
                     </template>
 
-                    <div x-show="filtered.length === 0" class="px-3 py-8 text-center text-sm text-muted-foreground">No results found.</div>
+                    <div x-show="!loading && filtered.length === 0" class="px-3 py-8 text-center text-sm text-muted-foreground">No results found.</div>
                 </div>
 
                 <div class="flex items-center gap-4 border-t border-border px-3.5 py-2 text-[11px] text-muted-foreground">

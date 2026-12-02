@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
-use App\Core\Context\TenantContext;
+use App\Platform\Navigation\NavigationVisibilityResolver;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -21,33 +20,7 @@ class EnsureVerticalCapability
 {
     public function handle(Request $request, Closure $next, string $requiredVertical): Response
     {
-        $tenantContext = app(TenantContext::class);
-        $activeVertical = 'hybrid';
-
-        $storeId = $tenantContext->getStoreId();
-        if ($storeId !== null) {
-            $storeRow = DB::table('stores')
-                ->where('id', $storeId)
-                ->first(['store_vertical', 'tenant_id']);
-
-            if ($storeRow !== null && ! empty($storeRow->store_vertical)) {
-                $activeVertical = $storeRow->store_vertical;
-            } elseif ($storeRow !== null && $storeRow->tenant_id) {
-                $tenantIndustry = DB::table('tenants')
-                    ->where('id', $storeRow->tenant_id)
-                    ->value('primary_industry');
-                if (! empty($tenantIndustry)) {
-                    $activeVertical = $tenantIndustry;
-                }
-            }
-        } elseif ($tenantContext->getTenantId() !== null) {
-            $tenantIndustry = DB::table('tenants')
-                ->where('id', $tenantContext->getTenantId())
-                ->value('primary_industry');
-            if (! empty($tenantIndustry)) {
-                $activeVertical = $tenantIndustry;
-            }
-        }
+        $activeVertical = app(NavigationVisibilityResolver::class)->activeVertical();
 
         // Hybrid has access to both verticals
         if ($activeVertical === 'hybrid') {

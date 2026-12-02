@@ -40,12 +40,17 @@ if (typeof window !== 'undefined' && !window.__apeironCommandPaletteLogoutBound)
     window.addEventListener('submit', handleLogoutSubmit);
 }
 
-export default function commandPalette(initialItems = []) {
+export default function commandPalette(initialItems = [], fetchUrl = null) {
+    const resolvedInitial = Array.isArray(initialItems) ? initialItems : [];
+
     return {
         open: false,
         search: '',
         active: 0,
-        items: Array.isArray(initialItems) ? initialItems : [],
+        items: resolvedInitial,
+        fetchUrl: fetchUrl || null,
+        loading: false,
+        loaded: resolvedInitial.length > 0,
         recents: [],
         previousActiveElement: null,
 
@@ -112,6 +117,32 @@ export default function commandPalette(initialItems = []) {
             return 3 + gaps + title.length / 100;
         },
 
+        async ensureItemsLoaded() {
+            if (this.loaded || this.loading || !this.fetchUrl) {
+                return;
+            }
+            this.loading = true;
+            try {
+                const response = await fetch(this.fetchUrl, {
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                    credentials: 'same-origin',
+                });
+                if (response.ok) {
+                    const data = await response.json();
+                    this.items = Array.isArray(data?.items) ? data.items : [];
+                    this.loaded = true;
+                    this.active = 0;
+                }
+            } catch (_) {
+                // Non-fatal: keep existing items empty on transient network drop
+            } finally {
+                this.loading = false;
+            }
+        },
+
         openPalette() {
             // Hindari konflik jika modal pembayaran/PIN kasir aktif
             if (document.querySelector('#livewire-pos-root [aria-modal="true"]')) {
@@ -123,6 +154,7 @@ export default function commandPalette(initialItems = []) {
             this.open = true;
             this.search = '';
             this.active = 0;
+            this.ensureItemsLoaded();
             this.$nextTick(() => {
                 if (this.$refs.search) {
                     this.$refs.search.focus();

@@ -18,72 +18,105 @@
         $user = auth()->user();
         if ($user && $user->tenant_id) {
             $tId = (int) $user->tenant_id;
-            $sId = $user->store_id ?? session('active_store_id');
-            if ($sId === 'all') {
-                $sId = null;
+            $sId = app(\App\Core\Context\TenantContext::class)->getStoreId();
+            if ($sId === null) {
+                $sessionStore = session('active_store_id');
+                if ($sessionStore !== null && $sessionStore !== 'all' && is_numeric($sessionStore)) {
+                    $sId = (int) $sessionStore;
+                }
             }
 
             $cacheKey = "notifs_t{$tId}_s" . ($sId ?? 'all');
+            $attrKey = "apeiron.{$cacheKey}";
             try {
-                $realNotifications = \Illuminate\Support\Facades\Cache::remember($cacheKey, 30, function () use ($tId, $sId) {
-                    $items = [];
-                    // 1. Stockout detection
-                    $stockoutCount = (int) \Illuminate\Support\Facades\DB::table('products')
-                        ->where('tenant_id', $tId)
-                        ->where('is_active', true)
-                        ->where('stock', '<=', 0)
-                        ->count();
-                    if ($stockoutCount > 0) {
-                        $items[] = [
-                            'id' => 'alert_stockout_' . $tId,
-                            'icon' => 'inventory_2',
-                            'variant' => 'amber',
-                            'title' => 'Stok Habis Terdeteksi',
-                            'desc' => "{$stockoutCount} SKU produk kehabisan stok dan memerlukan pengadaan/restock.",
-                            'time' => 'Live',
-                            'unread' => true,
-                        ];
-                    }
+                if (request()->attributes->has($attrKey)) {
+                    $realNotifications = request()->attributes->get($attrKey);
+                } else {
+                    $buildNotifications = function () use ($tId, $sId) {
+                        $items = [];
+                        // 1. Stockout detection (branch-scoped via product_stock_balances when active store selected)
+                        if ($sId !== null) {
+                            $stockoutCount = (int) \Illuminate\Support\Facades\DB::table('product_stock_balances')
+                                ->join('products', function ($join) {
+                                    $join->on('products.id', '=', 'product_stock_balances.product_id')
+                                        ->on('products.tenant_id', '=', 'product_stock_balances.tenant_id');
+                                })
+                                ->where('product_stock_balances.tenant_id', $tId)
+                                ->where('product_stock_balances.store_id', $sId)
+                                ->where('products.is_active', true)
+                                ->where('products.track_inventory', true)
+                                ->whereNull('products.deleted_at')
+                                ->where('product_stock_balances.quantity', '<=', 0)
+                                ->count();
+                        } else {
+                            $stockoutCount = (int) \Illuminate\Support\Facades\DB::table('products')
+                                ->where('tenant_id', $tId)
+                                ->where('is_active', true)
+                                ->whereNull('deleted_at')
+                                ->where('stock', '<=', 0)
+                                ->count();
+                        }
+                        if ($stockoutCount > 0) {
+                            $items[] = [
+                                'id' => 'alert_stockout_' . $tId,
+                                'icon' => 'inventory_2',
+                                'variant' => 'amber',
+                                'title' => 'Stok Habis Terdeteksi',
+                                'desc' => "{$stockoutCount} SKU produk kehabisan stok dan memerlukan pengadaan/restock.",
+                                'time' => 'Live',
+                                'unread' => true,
+                            ];
+                        }
 
-                    // 2. Open Cashier Shifts
-                    $shiftQ = \Illuminate\Support\Facades\DB::table('shifts')
-                        ->where('tenant_id', $tId)
-                        ->whereNull('closed_at');
-                    if ($sId) {
-                        $shiftQ->where('store_id', (int) $sId);
-                    }
-                    $openShifts = (int) $shiftQ->count();
-                    if ($openShifts > 0) {
-                        $items[] = [
-                            'id' => 'alert_shift_' . $tId,
-                            'icon' => 'schedule',
-                            'variant' => 'blue',
-                            'title' => 'Sesi Shift Kasir Aktif',
-                            'desc' => "{$openShifts} shift kasir sedang berjalan menunggu rekonsiliasi EOD.",
-                            'time' => 'Berjalan',
-                            'unread' => false,
-                        ];
-                    }
+                        // 2. Open Cashier Shifts
+                        $shiftQ = \Illuminate\Support\Facades\DB::table('shifts')
+                            ->where('tenant_id', $tId)
+                            ->whereNull('closed_at');
+                        if ($sId !== null) {
+                            $shiftQ->where('store_id', $sId);
+                        }
+                        $openShifts = (int) $shiftQ->count();
+                        if ($openShifts > 0) {
+                            $items[] = [
+                                'id' => 'alert_shift_' . $tId,
+                                'icon' => 'schedule',
+                                'variant' => 'blue',
+                                'title' => 'Sesi Shift Kasir Aktif',
+                                'desc' => "{$openShifts} shift kasir sedang berjalan menunggu rekonsiliasi EOD.",
+                                'time' => 'Berjalan',
+                                'unread' => false,
+                            ];
+                        }
 
-                    // 3. Pending Void / Supervisor Overrides
-                    $pendingVoids = (int) \Illuminate\Support\Facades\DB::table('orders')
-                        ->where('tenant_id', $tId)
-                        ->where('order_status', 'void_pending')
-                        ->count();
-                    if ($pendingVoids > 0) {
-                        $items[] = [
-                            'id' => 'alert_void_' . $tId,
-                            'icon' => 'verified_user',
-                            'variant' => 'amber',
-                            'title' => 'Otorisasi Supervisor Menunggu',
-                            'desc' => "{$pendingVoids} permintaan pembatalan pesanan memerlukan verifikasi PIN.",
-                            'time' => 'Perhatian',
-                            'unread' => true,
-                        ];
-                    }
+                        // 3. Pending Void / Supervisor Overrides
+                        $pendingVoidsQ = \Illuminate\Support\Facades\DB::table('orders')
+                            ->where('tenant_id', $tId)
+                            ->where('order_status', 'void_pending');
+                        if ($sId !== null) {
+                            $pendingVoidsQ->where('store_id', $sId);
+                        }
+                        $pendingVoids = (int) $pendingVoidsQ->count();
+                        if ($pendingVoids > 0) {
+                            $items[] = [
+                                'id' => 'alert_void_' . $tId,
+                                'icon' => 'verified_user',
+                                'variant' => 'amber',
+                                'title' => 'Otorisasi Supervisor Menunggu',
+                                'desc' => "{$pendingVoids} permintaan pembatalan pesanan memerlukan verifikasi PIN.",
+                                'time' => 'Perhatian',
+                                'unread' => true,
+                            ];
+                        }
 
-                    return $items;
-                });
+                        return $items;
+                    };
+
+                    $realNotifications = ! app()->runningUnitTests()
+                        ? \Illuminate\Support\Facades\Cache::remember($cacheKey, 60, $buildNotifications)
+                        : $buildNotifications();
+
+                    request()->attributes->set($attrKey, $realNotifications);
+                }
             } catch (\Throwable $e) {
                 $realNotifications = [];
             }

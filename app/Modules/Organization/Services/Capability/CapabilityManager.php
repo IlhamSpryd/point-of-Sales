@@ -45,55 +45,81 @@ class CapabilityManager
         ?int $deviceId = null
     ): array {
         $tenantId = $this->tenantContext->requireTenantId();
+        $resolvedStoreId = $storeId ?? $this->tenantContext->getStoreId();
+        $attrKey = "apeiron.cap.resolve.t{$tenantId}.s".($resolvedStoreId ?? 'none')
+            .'.u'.($operationalUnitId ?? 'none')
+            .'.d'.($deviceId ?? 'none')
+            .".{$capabilityCode}";
 
-        // 1. Stage A: Eligibility Evaluation
-        $eligibility = $this->evaluateEligibility($tenantId, $capabilityCode);
-        if (! $eligibility['is_eligible']) {
-            return [
-                'is_active' => false,
-                'is_eligible' => false,
-                'status_code' => $eligibility['status_code'],
-                'reason' => $eligibility['reason'],
-            ];
+        if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
+            /** @var array{is_active: bool, is_eligible: bool, status_code: string, reason: string} $cached */
+            $cached = request()->attributes->get($attrKey);
+
+            return $cached;
         }
 
-        // 2. Stage B: Activation Resolution (Device -> Unit -> Store -> Tenant Default)
-        $storeId = $storeId ?? $this->tenantContext->getStoreId();
+        $resolver = function () use ($tenantId, $capabilityCode, $resolvedStoreId): array {
+            // 1. Stage A: Eligibility Evaluation
+            $eligibility = $this->evaluateEligibility($tenantId, $capabilityCode);
+            if (! $eligibility['is_eligible']) {
+                return [
+                    'is_active' => false,
+                    'is_eligible' => false,
+                    'status_code' => $eligibility['status_code'],
+                    'reason' => $eligibility['reason'],
+                ];
+            }
 
-        // Check Store-level override if store is specified
-        if ($storeId !== null) {
+            // 2. Stage B: Activation Resolution (Device -> Unit -> Store -> Tenant Default)
+            if ($resolvedStoreId !== null) {
+                // @tenant-bypass: superadmin
+                $storeOverride = StoreCapability::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('store_id', $resolvedStoreId)
+                    ->where('capability_code', $capabilityCode)
+                    ->first();
+
+                if ($storeOverride !== null) {
+                    return [
+                        'is_active' => (bool) $storeOverride->is_enabled,
+                        'is_eligible' => true,
+                        'status_code' => $storeOverride->is_enabled ? 'OK_STORE_OVERRIDE_ENABLED' : 'OK_STORE_OVERRIDE_DISABLED',
+                        'reason' => $storeOverride->is_enabled ? 'Explicitly enabled at branch level.' : 'Explicitly disabled at branch level.',
+                    ];
+                }
+            }
+
+            // Check Tenant Default Activation
             // @tenant-bypass: superadmin
-            $storeOverride = StoreCapability::withoutGlobalScopes()
+            $tenantCap = TenantCapability::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->where('store_id', $storeId)
                 ->where('capability_code', $capabilityCode)
                 ->first();
 
-            if ($storeOverride !== null) {
-                return [
-                    'is_active' => (bool) $storeOverride->is_enabled,
-                    'is_eligible' => true,
-                    'status_code' => $storeOverride->is_enabled ? 'OK_STORE_OVERRIDE_ENABLED' : 'OK_STORE_OVERRIDE_DISABLED',
-                    'reason' => $storeOverride->is_enabled ? 'Explicitly enabled at branch level.' : 'Explicitly disabled at branch level.',
-                ];
-            }
+            $isActive = $tenantCap ? (bool) $tenantCap->is_enabled : false;
+
+            return [
+                'is_active' => $isActive,
+                'is_eligible' => true,
+                'status_code' => $isActive ? 'OK_INHERITED_TENANT_DEFAULT' : 'OK_TENANT_DEFAULT_DISABLED',
+                'reason' => $isActive ? 'Active per tenant default subscription.' : 'Disabled in tenant configuration.',
+            ];
+        };
+
+        if (! app()->runningUnitTests()) {
+            $capVer = (int) Cache::rememberForever("tenant:{$tenantId}:cap_ver", fn () => 1);
+            $cacheKey = "tenant:{$tenantId}:cap:v{$capVer}:s".($resolvedStoreId ?? 'none').":{$capabilityCode}";
+            /** @var array{is_active: bool, is_eligible: bool, status_code: string, reason: string} $result */
+            $result = Cache::remember($cacheKey, 120, $resolver);
+        } else {
+            $result = $resolver();
         }
 
-        // Check Tenant Default Activation
-        // @tenant-bypass: superadmin
-        $tenantCap = TenantCapability::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('capability_code', $capabilityCode)
-            ->first();
+        if ($this->canUseRequestCache()) {
+            request()->attributes->set($attrKey, $result);
+        }
 
-        $isActive = $tenantCap ? (bool) $tenantCap->is_enabled : false;
-
-        return [
-            'is_active' => $isActive,
-            'is_eligible' => true,
-            'status_code' => $isActive ? 'OK_INHERITED_TENANT_DEFAULT' : 'OK_TENANT_DEFAULT_DISABLED',
-            'reason' => $isActive ? 'Active per tenant default subscription.' : 'Disabled in tenant configuration.',
-        ];
+        return $result;
     }
 
     /**
@@ -104,9 +130,7 @@ class CapabilityManager
     public function evaluateEligibility(int $tenantId, string $capabilityCode): array
     {
         // 1. Platform Support Check
-        $definition = CapabilityDefinition::where('code', $capabilityCode)
-            ->where('is_active', true)
-            ->first();
+        $definition = $this->findActiveDefinition($capabilityCode);
 
         if (! $definition) {
             return [
@@ -298,5 +322,55 @@ class CapabilityManager
         Tenant::withoutGlobalScopes()->where('id', $tenantId)->increment('config_version');
 
         Cache::forget("tenant_{$tenantId}_capabilities");
+        $verKey = "tenant:{$tenantId}:cap_ver";
+        Cache::put($verKey, ((int) Cache::get($verKey, 1)) + 1, now()->addDays(30));
+
+        if (app()->bound('request')) {
+            $prefix = "apeiron.cap.resolve.t{$tenantId}.";
+            foreach (request()->attributes->keys() as $attrKey) {
+                if (str_starts_with((string) $attrKey, $prefix)) {
+                    request()->attributes->remove((string) $attrKey);
+                }
+            }
+        }
+    }
+
+    protected function canUseRequestCache(): bool
+    {
+        return app()->bound('request')
+            && (! app()->runningUnitTests() || request()->route() !== null);
+    }
+
+    protected function findActiveDefinition(string $capabilityCode): ?CapabilityDefinition
+    {
+        $attrKey = 'apeiron.cap_defs';
+        if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
+            $defs = request()->attributes->get($attrKey);
+
+            return $defs[$capabilityCode] ?? null;
+        }
+
+        if (! app()->runningUnitTests()) {
+            $defs = Cache::remember('apeiron:cap_defs:v1', 300, static function () {
+                return CapabilityDefinition::where('is_active', true)->get()->keyBy('code');
+            });
+
+            if ($this->canUseRequestCache()) {
+                request()->attributes->set($attrKey, $defs);
+            }
+
+            return $defs[$capabilityCode] ?? null;
+        }
+
+        if ($this->canUseRequestCache()) {
+            $defs = CapabilityDefinition::where('is_active', true)->get()->keyBy('code');
+            request()->attributes->set($attrKey, $defs);
+
+            return $defs[$capabilityCode] ?? null;
+        }
+
+        return CapabilityDefinition::where('code', $capabilityCode)
+            ->where('is_active', true)
+            ->first();
     }
 }

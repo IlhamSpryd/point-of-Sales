@@ -14,6 +14,7 @@ use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Auth\TwoFactorAuthenticationController;
 use App\Http\Controllers\Auth\VerifyEmailController;
 use App\Http\Controllers\HealthCheckController;
+use App\Http\Controllers\NavigationController;
 use App\Modules\Organization\Controllers\HomeController;
 use App\Modules\Organization\Controllers\OwnerOnboardingController;
 use App\Modules\Organization\Controllers\ProfileController;
@@ -106,6 +107,8 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification'])->gro
     Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
     Route::get('/home', [HomeController::class, 'index'])->name('home');
+    Route::get('/navigation/command-palette', [NavigationController::class, 'commandPalette'])
+        ->name('navigation.command-palette');
 
     Route::get('confirm-password', [ConfirmablePasswordController::class, 'show'])->name('password.confirm');
     Route::post('confirm-password', [ConfirmablePasswordController::class, 'store']);

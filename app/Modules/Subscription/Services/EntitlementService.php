@@ -65,9 +65,14 @@ class EntitlementService implements EntitlementGateInterface
      */
     public function canAccessFeature(int $tenantId, string $featureCode): bool
     {
+        $attrKey = "apeiron.entitlement.t{$tenantId}.{$featureCode}";
+        if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
+            return (bool) request()->attributes->get($attrKey);
+        }
+
         $cacheKey = "tenant:{$tenantId}:entitlement:{$featureCode}";
 
-        return (bool) Cache::remember($cacheKey, 3600, function () use ($tenantId, $featureCode) {
+        $result = (bool) Cache::remember($cacheKey, 3600, function () use ($tenantId, $featureCode) {
             // 1. Cek override spesifik tenant
             // @tenant-bypass: platform_entitlement
             $override = TenantEntitlementOverride::withoutGlobalScopes()
@@ -108,6 +113,12 @@ class EntitlementService implements EntitlementGateInterface
 
             return in_array(strtolower((string) $entitlement->value), ['true', '1', 'yes'], true);
         });
+
+        if ($this->canUseRequestCache()) {
+            request()->attributes->set($attrKey, $result);
+        }
+
+        return $result;
     }
 
     /**
@@ -115,9 +126,14 @@ class EntitlementService implements EntitlementGateInterface
      */
     public function getQuota(int $tenantId, string $quotaCode): int
     {
+        $attrKey = "apeiron.quota.t{$tenantId}.{$quotaCode}";
+        if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
+            return (int) request()->attributes->get($attrKey);
+        }
+
         $cacheKey = "tenant:{$tenantId}:quota:{$quotaCode}";
 
-        return (int) Cache::remember($cacheKey, 3600, function () use ($tenantId, $quotaCode) {
+        $quota = (int) Cache::remember($cacheKey, 3600, function () use ($tenantId, $quotaCode) {
             // 1. Cek override spesifik tenant
             // @tenant-bypass: platform_entitlement
             $override = TenantEntitlementOverride::withoutGlobalScopes()
@@ -148,6 +164,12 @@ class EntitlementService implements EntitlementGateInterface
 
             return $this->parseQuotaValue((string) $entitlement->value);
         });
+
+        if ($this->canUseRequestCache()) {
+            request()->attributes->set($attrKey, $quota);
+        }
+
+        return $quota;
     }
 
     /**
@@ -283,6 +305,24 @@ class EntitlementService implements EntitlementGateInterface
         foreach ($quotas as $q) {
             Cache::forget("tenant:{$tenantId}:quota:{$q}");
         }
+
+        if (app()->bound('request')) {
+            $prefixes = [
+                "apeiron.entitlement.t{$tenantId}.",
+                "apeiron.quota.t{$tenantId}.",
+                "apeiron.tables.t{$tenantId}.",
+                "apeiron.self_order.t{$tenantId}.",
+                "apeiron.plan.t{$tenantId}",
+            ];
+            foreach (request()->attributes->keys() as $attrKey) {
+                foreach ($prefixes as $prefix) {
+                    if (str_starts_with((string) $attrKey, $prefix)) {
+                        request()->attributes->remove((string) $attrKey);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -291,6 +331,11 @@ class EntitlementService implements EntitlementGateInterface
      */
     public function isTablesEnabled(int $tenantId, ?int $storeId = null): bool
     {
+        $attrKey = "apeiron.tables.t{$tenantId}.s".($storeId ?? 'all');
+        if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
+            return (bool) request()->attributes->get($attrKey);
+        }
+
         // 1. Cek Tenant Plan Entitlement jika didefinisikan eksplisit
         $plan = $this->resolveActivePlanForTenant($tenantId);
         if ($plan) {
@@ -298,7 +343,7 @@ class EntitlementService implements EntitlementGateInterface
                 ->where('feature_code', self::FEATURE_TABLE_MANAGEMENT)
                 ->first();
             if ($entitlement && in_array(strtolower((string) $entitlement->value), ['false', '0', 'no'], true)) {
-                return false;
+                return $this->storeRequestAttr($attrKey, false);
             }
         }
 
@@ -310,7 +355,7 @@ class EntitlementService implements EntitlementGateInterface
             ->first();
         if ($override && (! $override->expires_at || $override->expires_at->isFuture())) {
             if (in_array(strtolower((string) $override->value), ['false', '0', 'no'], true)) {
-                return false;
+                return $this->storeRequestAttr($attrKey, false);
             }
             if (in_array(strtolower((string) $override->value), ['true', '1', 'yes'], true)) {
                 // If explicitly overridden to true, proceed to store check
@@ -325,7 +370,7 @@ class EntitlementService implements EntitlementGateInterface
                 ->whereIn('key', ["store.{$storeId}.tables_enabled", "store_{$storeId}_tables_enabled"])
                 ->first();
             if ($storeSetting !== null) {
-                return filter_var($storeSetting->value, FILTER_VALIDATE_BOOLEAN);
+                return $this->storeRequestAttr($attrKey, filter_var($storeSetting->value, FILTER_VALIDATE_BOOLEAN));
             }
         }
 
@@ -335,20 +380,20 @@ class EntitlementService implements EntitlementGateInterface
             ->whereIn('key', ['pos.tables_enabled', 'tables_enabled'])
             ->first();
         if ($posSetting !== null) {
-            return filter_var($posSetting->value, FILTER_VALIDATE_BOOLEAN);
+            return $this->storeRequestAttr($attrKey, filter_var($posSetting->value, FILTER_VALIDATE_BOOLEAN));
         }
 
         // 3. Fallback berdasarkan vertikal & kategori bisnis (Fail-closed untuk Retail)
         if ($storeId !== null) {
             $storeVertical = DB::table('stores')->where('id', $storeId)->value('store_vertical');
             if ($storeVertical === 'retail') {
-                return false;
+                return $this->storeRequestAttr($attrKey, false);
             }
         }
 
         $tenantVertical = DB::table('tenants')->where('id', $tenantId)->value('primary_industry');
         if ($tenantVertical === 'retail') {
-            return false;
+            return $this->storeRequestAttr($attrKey, false);
         }
 
         // @tenant-bypass: platform_entitlement
@@ -357,10 +402,10 @@ class EntitlementService implements EntitlementGateInterface
             ->where('key', 'business_category')
             ->value('value');
         if ($bizCat === 'retail_other' || $bizCat === 'fnb_cloud_kitchen' || (is_string($bizCat) && str_starts_with($bizCat, 'retail'))) {
-            return false;
+            return $this->storeRequestAttr($attrKey, false);
         }
 
-        return true;
+        return $this->storeRequestAttr($attrKey, true);
     }
 
     /**
@@ -421,6 +466,11 @@ class EntitlementService implements EntitlementGateInterface
      */
     public function resolveActivePlanForTenant(int $tenantId): ?Plan
     {
+        $attrKey = "apeiron.plan.t{$tenantId}";
+        if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
+            return request()->attributes->get($attrKey);
+        }
+
         /** @var TenantSubscription|null $subscription */
         // @tenant-bypass: platform_entitlement
         $subscription = TenantSubscription::withoutGlobalScopes()
@@ -430,6 +480,10 @@ class EntitlementService implements EntitlementGateInterface
             ->first();
 
         if ($subscription && $subscription->plan) {
+            if ($this->canUseRequestCache()) {
+                request()->attributes->set($attrKey, $subscription->plan);
+            }
+
             return $subscription->plan;
         }
 
@@ -438,7 +492,28 @@ class EntitlementService implements EntitlementGateInterface
         $tenant = Tenant::withoutGlobalScopes()->find($tenantId);
         $planCode = $tenant !== null && $tenant->subscription_plan ? $tenant->subscription_plan : 'standard_trial';
 
-        return Plan::where('code', $planCode)->first();
+        $plan = Plan::where('code', $planCode)->first();
+
+        if ($this->canUseRequestCache()) {
+            request()->attributes->set($attrKey, $plan);
+        }
+
+        return $plan;
+    }
+
+    private function canUseRequestCache(): bool
+    {
+        return app()->bound('request')
+            && (! app()->runningUnitTests() || request()->route() !== null);
+    }
+
+    private function storeRequestAttr(string $key, bool $value): bool
+    {
+        if ($this->canUseRequestCache()) {
+            request()->attributes->set($key, $value);
+        }
+
+        return $value;
     }
 
     private function parseQuotaValue(string $val): int
