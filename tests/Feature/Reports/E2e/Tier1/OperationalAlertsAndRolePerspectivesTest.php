@@ -235,7 +235,7 @@ class OperationalAlertsAndRolePerspectivesTest extends BaseE2eReportTestCase
 
         $this->assertNotNull($matched);
         $this->assertEquals('Restock Cabang', $matched['action']);
-        $this->assertEquals('/inventory/stock-opname', $matched['deep_link']);
+        $this->assertEquals('/inventory/opnames', $matched['deep_link']);
     }
 
     /**

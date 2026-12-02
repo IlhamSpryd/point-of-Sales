@@ -2,6 +2,9 @@
 {{-- SECTION C2: PROFITABILITY WATERFALL BRIDGE & DAY×HOUR DEMAND HEATMAP      --}}
 {{-- ========================================================================= --}}
 @php
+    $resolvedStoreId = request()->filled('store_id')
+        ? request()->query('store_id')
+        : ($activeStoreId ?? ($executiveData['store_id'] ?? null));
     $wf = $executiveData['waterfall_bridge']['steps'] ?? [];
     $grossVal = (float) ($wf[0]['amount'] ?? 1);
     if ($grossVal <= 0) $grossVal = 1;
@@ -36,7 +39,7 @@
                  try {
                      const url = new URL('{{ route('dashboard.api.waterfall-bridge') }}', window.location.origin);
                      url.searchParams.set('period', p);
-                     @if(request()->filled('store_id')) url.searchParams.set('store_id', '{{ request()->query('store_id') }}'); @endif
+                     @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
                      const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
                      if (res.ok) {
                          const json = await res.json();

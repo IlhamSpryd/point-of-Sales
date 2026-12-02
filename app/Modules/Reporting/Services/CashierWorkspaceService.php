@@ -37,7 +37,24 @@ class CashierWorkspaceService
     public function getWorkspaceData(TenantActorInterface $user): array
     {
         $tenantId = $this->tenantContext->requireTenantId();
-        $storeId = (int) ($user->getStoreId() ?? 1);
+        $storeId = $this->tenantContext->getStoreId() ?? $user->getStoreId();
+        if ($storeId === null) {
+            $storeId = DB::table('user_stores')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $user->getId())
+                ->orderBy('store_id')
+                ->value('store_id')
+                ?? DB::table('stores')
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->orderBy('id')
+                    ->value('id');
+        }
+
+        if ($storeId === null) {
+            throw new \DomainException('No active branch configured for cashier workspace.');
+        }
+        $storeId = (int) $storeId;
 
         // Cari shift aktif kasir yang bersangkutan
         $activeShift = DB::table('shifts')
@@ -84,7 +101,7 @@ class CashierWorkspaceService
             ->join('orders as o', 'p.order_id', '=', 'o.id')
             ->where('o.tenant_id', $tenantId)
             ->where('o.shift_id', $activeShift->id)
-            ->where('p.status', 'success')
+            ->whereIn('p.status', ['captured', 'settled', 'success'])
             ->selectRaw("
                 p.{$methodCol} as method,
                 COALESCE(SUM(p.amount), 0) as total_amount
@@ -102,9 +119,23 @@ class CashierWorkspaceService
 
         // Perhitungan uang fisik laci kasir yang diharapkan:
         // Expected = Starting Float + Cash Sales + Cash In - Cash Out - Cash Refunds
-        $cashIn = $this->metricRegistry->toNumericString($activeShift->cash_in ?? '0', 2);
-        $cashOut = $this->metricRegistry->toNumericString($activeShift->cash_out ?? '0', 2);
-        $cashRefunds = $this->metricRegistry->toNumericString($activeShift->cash_refunds ?? '0', 2);
+        $drawerMovements = DB::table('cash_drawer_movements')
+            ->where('tenant_id', $tenantId)
+            ->where('shift_id', $activeShift->id)
+            ->whereIn('type', ['cash_in', 'cash_out'])
+            ->selectRaw('type, COALESCE(SUM(amount), 0) as total')
+            ->groupBy('type')
+            ->pluck('total', 'type');
+
+        $cashIn = $this->metricRegistry->toNumericString($activeShift->cash_in ?? $drawerMovements->get('cash_in') ?? '0', 2);
+        $cashOut = $this->metricRegistry->toNumericString($activeShift->cash_out ?? $drawerMovements->get('cash_out') ?? '0', 2);
+        $voidedCashRefunds = DB::table('payments')
+            ->where('tenant_id', $tenantId)
+            ->where('shift_id', $activeShift->id)
+            ->where('payment_method', 'cash')
+            ->where('status', 'voided')
+            ->sum('amount');
+        $cashRefunds = $this->metricRegistry->toNumericString($activeShift->cash_refunds ?? $voidedCashRefunds, 2);
 
         $expectedDrawerCash = bcsub(
             bcsub(bcadd(bcadd($startingCash, $cashSales, 2), $cashIn, 2), $cashOut, 2),
@@ -134,7 +165,7 @@ class CashierWorkspaceService
             })
             ->toArray();
 
-        $storeName = DB::table('stores')->where('id', $storeId)->value('name') ?? 'Front Register';
+        $storeName = DB::table('stores')->where('tenant_id', $tenantId)->where('id', $storeId)->value('name') ?? 'Front Register';
 
         return [
             'has_active_shift' => true,

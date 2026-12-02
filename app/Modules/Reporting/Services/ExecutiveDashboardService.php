@@ -66,7 +66,27 @@ class ExecutiveDashboardService
 
         $canViewAll = $user->canViewConsolidatedStores();
         if ($storeId === null && ! $canViewAll) {
-            $storeId = (int) ($user->store_id ?? 1);
+            $storeId = $this->tenantContext->getStoreId();
+            if ($storeId === null) {
+                $allowed = $this->tenantContext->getAllowedStoreIds();
+                $storeId = ! empty($allowed)
+                    ? (int) $allowed[0]
+                    : DB::table('user_stores')
+                        ->where('tenant_id', $tenantId)
+                        ->where('user_id', $user->id)
+                        ->orderBy('store_id')
+                        ->value('store_id')
+                    ?? DB::table('stores')
+                        ->where('tenant_id', $tenantId)
+                        ->where('is_active', true)
+                        ->orderBy('id')
+                        ->value('id');
+
+                if ($storeId === null) {
+                    throw new \DomainException('No active branch configured for this tenant.');
+                }
+                $storeId = (int) $storeId;
+            }
         }
 
         $hasMarginPermission = $user->hasPermission('*')
@@ -82,8 +102,9 @@ class ExecutiveDashboardService
             'gl' => $user->hasPermission('dashboard.metric.finance_gl'),
         ])), 0, 8);
         $periodHash = md5($period);
+        $dashVer = (int) Cache::get("pos:dash_ver:{$tenantId}", 1);
 
-        $cacheKey = "pos:dash:{$tenantId}:comp_{$companyScope}:store_{$storeScope}:role_{$roleId}:perm_{permHash}:{$periodHash}";
+        $cacheKey = "pos:dash:{$tenantId}:v{$dashVer}:comp_{$companyScope}:store_{$storeScope}:role_{$roleId}:perm_{$permHash}:{$periodHash}";
 
         if (! $bypassCache && Cache::has($cacheKey)) {
             /** @var array<string, mixed> $cached */
@@ -150,7 +171,7 @@ class ExecutiveDashboardService
         // 5. Compute single-pass payloads & ECharts options (hindari re-query duplikat)
         $revenueSeries = $this->overviewService->getRevenueSeries(
             $tenantId, $storeId, $period, 'daily', $hasMarginPermission, $companyId,
-            $dailySales, $prevDailySales
+            $dailySales, $prevDailySales, $dailyCogsMap
         );
         $paymentMethods = $this->overviewService->getPaymentMethodBreakdown($tenantId, $storeId, $period);
         $profitabilityCombo = $this->overviewService->getProfitabilityCombo(
@@ -407,6 +428,8 @@ class ExecutiveDashboardService
         if ($storeId !== null) {
             Cache::forget("pos:dashboard:{$tenantId}:{$storeId}:metrics_v3");
         }
+        $verKey = "pos:dash_ver:{$tenantId}";
+        Cache::put($verKey, ((int) Cache::get($verKey, 1)) + 1, now()->addDays(30));
 
         try {
             if (config('cache.default') === 'redis') {

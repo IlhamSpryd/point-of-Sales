@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Controllers;
 
+use App\Core\Context\TenantContext;
 use App\Http\Controllers\Controller;
+use App\Modules\Organization\Models\Store;
+use App\Modules\Organization\Models\User;
 use App\Modules\Reporting\Services\DashboardDrilldownQueryService;
 use App\Modules\Reporting\Services\DashboardOperationsQueryService;
 use App\Modules\Reporting\Services\DashboardOverviewQueryService;
@@ -22,17 +25,18 @@ class DashboardChartApiController extends Controller
         protected DashboardOverviewQueryService $overviewQueryService,
         protected DashboardOperationsQueryService $operationsQueryService,
         protected DashboardDrilldownQueryService $drilldownQueryService,
-        protected AbilityEvaluator $abilityEvaluator
+        protected AbilityEvaluator $abilityEvaluator,
+        protected TenantContext $tenantContext,
     ) {}
 
     public function revenueSeries(Request $request): JsonResponse
     {
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $period = (string) $request->input('period', '30d');
         $granularity = (string) $request->input('granularity', 'daily');
         $user = $request->user();
-        $hasMargin = ($user instanceof \App\Modules\Organization\Models\User && $this->abilityEvaluator->can($user, 'reports.view_margins'))
+        $hasMargin = ($user instanceof User && $this->abilityEvaluator->can($user, 'reports.view_margins'))
             || (bool) $request->user()?->hasPermission('*')
             || in_array($request->user()?->role?->name, ['Owner', 'Admin', 'Manager'], true);
 
@@ -49,8 +53,8 @@ class DashboardChartApiController extends Controller
 
     public function paymentVolume(Request $request): JsonResponse
     {
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $period = (string) $request->input('period', '30d');
         $metric = (string) $request->input('metric', 'revenue');
 
@@ -61,11 +65,11 @@ class DashboardChartApiController extends Controller
 
     public function profitabilityCombo(Request $request): JsonResponse
     {
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $period = (string) $request->input('period', '30d');
         $user = $request->user();
-        $hasMargin = ($user instanceof \App\Modules\Organization\Models\User && $this->abilityEvaluator->can($user, 'reports.view_margins'))
+        $hasMargin = ($user instanceof User && $this->abilityEvaluator->can($user, 'reports.view_margins'))
             || (bool) $request->user()?->hasPermission('*')
             || in_array($request->user()?->role?->name, ['Owner', 'Admin', 'Manager'], true);
 
@@ -81,8 +85,8 @@ class DashboardChartApiController extends Controller
 
     public function waterfallBridge(Request $request): JsonResponse
     {
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $period = (string) $request->input('period', '30d');
 
         $data = $this->overviewQueryService->getRevenueWaterfallBridge($tenantId, $storeId, $period);
@@ -92,8 +96,8 @@ class DashboardChartApiController extends Controller
 
     public function demandHeatmap(Request $request): JsonResponse
     {
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $period = (string) $request->input('period', '30d');
         $metric = (string) $request->input('metric', 'transactions');
 
@@ -106,8 +110,8 @@ class DashboardChartApiController extends Controller
     {
         $request->validate(['date' => 'required|date']);
 
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $date = (string) $request->input('date');
 
         $data = $this->drilldownQueryService->getDateSalesDrilldown($tenantId, $storeId, $date);
@@ -122,8 +126,8 @@ class DashboardChartApiController extends Controller
             'hour' => 'required|integer|min:0|max:23',
         ]);
 
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $dayOfWeek = (int) $request->input('day_of_week');
         $hour = (int) $request->input('hour');
         $period = (string) $request->input('period', '30d');
@@ -137,8 +141,8 @@ class DashboardChartApiController extends Controller
     {
         $request->validate(['method' => 'required|string']);
 
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $method = (string) $request->input('method');
         $period = (string) $request->input('period', '30d');
 
@@ -151,13 +155,47 @@ class DashboardChartApiController extends Controller
     {
         $request->validate(['step' => 'required|string']);
 
-        $tenantId = (int) $request->user()->tenant_id;
-        $storeId = $request->filled('store_id') ? (int) $request->input('store_id') : null;
+        $tenantId = (int) $this->tenantContext->requireTenantId();
+        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
         $step = (string) $request->input('step');
         $period = (string) $request->input('period', '30d');
 
         $data = $this->drilldownQueryService->getWaterfallStepDrilldown($tenantId, $storeId, $step, $period);
 
         return response()->json($data);
+    }
+
+    private function resolveAuthorizedStoreId(Request $request, int $tenantId): ?int
+    {
+        /** @var User|null $user */
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        if ($request->filled('store_id') && is_numeric($request->input('store_id'))) {
+            $requestedStoreId = (int) $request->input('store_id');
+            // @tenant-bypass: superadmin
+            $belongsToTenant = Store::withoutTenantScope()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $requestedStoreId)
+                ->exists();
+
+            if (! $belongsToTenant || ! $user->canAccessStore($requestedStoreId)) {
+                abort(403, 'Anda tidak memiliki wewenang untuk mengakses data cabang ini.');
+            }
+
+            return $requestedStoreId;
+        }
+
+        $activeStoreId = $this->tenantContext->getStoreId();
+        if ($activeStoreId === null && ! $user->canViewConsolidatedStores()) {
+            $allowed = $this->tenantContext->getAllowedStoreIds();
+            if (empty($allowed)) {
+                abort(403, 'Anda tidak memiliki akses cabang yang valid.');
+            }
+
+            return (int) $allowed[0];
+        }
+
+        return $activeStoreId;
     }
 }

@@ -95,10 +95,17 @@ class DashboardController extends Controller
 
         $canSwitchArchetype = count(array_unique($allowedViews)) > 1;
 
-        // 2. Konteks filter 5-tier
-        $storeId = $request->filled('store_id') && is_numeric($request->query('store_id'))
-            ? (int) $request->query('store_id')
-            : null;
+        // 2. Konteks filter 5-tier: hormati ?store_id= (terotorisasi) lalu jatuh ke cabang aktif header (TenantContext)
+        $storeId = null;
+        if ($request->filled('store_id') && is_numeric($request->query('store_id'))) {
+            $requestedStoreId = (int) $request->query('store_id');
+            if (! $user->canAccessStore($requestedStoreId)) {
+                abort(403, 'Anda tidak memiliki akses ke cabang yang diminta.');
+            }
+            $storeId = $requestedStoreId;
+        } else {
+            $storeId = $this->tenantContext->getStoreId();
+        }
         $companyId = $request->filled('company_id') && is_numeric($request->query('company_id'))
             ? (int) $request->query('company_id')
             : null;
@@ -123,9 +130,15 @@ class DashboardController extends Controller
             ->orderBy('name')
             ->get();
 
+        $resolvedStoreId = $executiveData['store_id'] ?? $managerData['store_id'] ?? $storeId;
+        $activeStore = $resolvedStoreId !== null ? $availableStores->firstWhere('id', (int) $resolvedStoreId) : null;
+        $activeStoreName = $activeStore !== null ? (string) $activeStore->name : ($resolvedStoreId !== null ? 'Cabang' : 'All Outlets');
+
         return view('dashboard', [
             'activeArchetype' => $activeArchetype,
             'canSwitchArchetype' => $canSwitchArchetype,
+            'activeStoreId' => $resolvedStoreId,
+            'activeStoreName' => $activeStoreName,
             'executiveData' => $executiveData,
             'managerData' => $managerData,
             'cashierData' => $cashierData,

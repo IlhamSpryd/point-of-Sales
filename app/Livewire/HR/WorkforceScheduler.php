@@ -37,10 +37,20 @@ class WorkforceScheduler extends Component
     public function mount(): void
     {
         $this->weekStartDate = now()->startOfWeek()->toDateString();
-        $tenantId = (int) app(TenantContext::class)->requireTenantId();
+        $tenantContext = app(TenantContext::class);
+        $tenantId = (int) $tenantContext->requireTenantId();
+        $activeStoreId = $tenantContext->getStoreId();
+
+        if ($activeStoreId !== null && Store::query()->where('tenant_id', $tenantId)->where('id', $activeStoreId)->exists()) {
+            $this->selectedStoreId = $activeStoreId;
+
+            return;
+        }
 
         $defaultStore = Store::query()
             ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->orderBy('id')
             ->first();
 
         $this->selectedStoreId = $defaultStore?->id;

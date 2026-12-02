@@ -3,10 +3,13 @@
 namespace App\Livewire\Inventory;
 
 use App\Livewire\Concerns\RequiresTenantContext;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\IngredientStockMovement;
+use App\Modules\Inventory\Models\StockMovement;
 use App\Platform\Authorization\AbilityEvaluator;
 use App\Platform\Authorization\Scope;
+use App\Platform\Navigation\NavigationVisibilityResolver;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Livewire\Attributes\Computed;
@@ -23,6 +26,9 @@ class IngredientLedger extends Component
 
     public string $ingredientSearch = '';
 
+    #[Url(history: true)]
+    public string $ledgerMode = '';
+
     public function boot(): void
     {
         $this->bootRequiresTenantContext();
@@ -31,6 +37,9 @@ class IngredientLedger extends Component
 
     #[Url(history: true)]
     public string $ingredient_id = '';
+
+    #[Url(history: true)]
+    public string $product_id = '';
 
     #[Url(history: true)]
     public string $type = '';
@@ -47,9 +56,28 @@ class IngredientLedger extends Component
             $this->startDate = now()->subDays(29)->toDateString();
             $this->endDate = now()->toDateString();
         }
+
+        if (! in_array($this->ledgerMode, ['ingredients', 'products'], true)) {
+            $vertical = app(NavigationVisibilityResolver::class)->activeVertical();
+            $this->ledgerMode = $vertical === 'retail' ? 'products' : 'ingredients';
+        }
+    }
+
+    public function setLedgerMode(string $mode): void
+    {
+        $this->ledgerMode = in_array($mode, ['ingredients', 'products'], true) ? $mode : 'ingredients';
+        $this->ingredient_id = '';
+        $this->product_id = '';
+        $this->type = '';
+        $this->resetPage();
     }
 
     public function updatingIngredientId(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatingProductId(): void
     {
         $this->resetPage();
     }
@@ -82,6 +110,42 @@ class IngredientLedger extends Component
         $isTenantWideScope = $authUser instanceof \App\Modules\Organization\Models\User
             && app(AbilityEvaluator::class)->resolveUserScope($authUser) === Scope::TENANT
             && session('active_store_id') === 'all';
+
+        if (! in_array($this->ledgerMode, ['ingredients', 'products'], true)) {
+            $this->ledgerMode = app(NavigationVisibilityResolver::class)->activeVertical() === 'retail'
+                ? 'products'
+                : 'ingredients';
+        }
+
+        if ($this->ledgerMode === 'products') {
+            $query = $isTenantWideScope
+                ? StockMovement::allStores()
+                : StockMovement::query();
+
+            $movements = $query->with('product')
+                ->when($this->product_id !== '', function ($q): void {
+                    $q->where('product_id', $this->product_id);
+                })
+                ->when($this->type !== '', function ($q): void {
+                    $q->where('type', $this->type);
+                })
+                ->when($this->startDate !== '', function ($q): void {
+                    $q->where('created_at', '>=', Carbon::parse($this->startDate)->startOfDay());
+                })
+                ->when($this->endDate !== '', function ($q): void {
+                    $q->where('created_at', '<=', Carbon::parse($this->endDate)->endOfDay());
+                })
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->simplePaginate(15);
+
+            return view('livewire.inventory.ingredient-ledger', [
+                'movements' => $movements,
+                'ingredients' => collect(),
+                'products' => $this->products(),
+            ]);
+        }
+
         $query = $isTenantWideScope
             ? IngredientStockMovement::allStores()
             : IngredientStockMovement::query();
@@ -106,6 +170,7 @@ class IngredientLedger extends Component
         return view('livewire.inventory.ingredient-ledger', [
             'movements' => $movements,
             'ingredients' => $this->ingredients(),
+            'products' => collect(),
         ]);
     }
 
@@ -123,5 +188,18 @@ class IngredientLedger extends Component
             ->orderBy('name')
             ->limit(100)
             ->get(['id', 'name', 'ingredient_code', 'unit']);
+    }
+
+    /**
+     * @return Collection<int, Product>
+     */
+    #[Computed]
+    public function products(): Collection
+    {
+        return Product::query()
+            ->where('is_active', true)
+            ->orderBy('product_name')
+            ->limit(100)
+            ->get(['id', 'product_name', 'product_code']);
     }
 }

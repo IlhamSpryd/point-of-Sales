@@ -136,7 +136,8 @@ class DashboardOverviewQueryService
         bool $hasMarginPermission = true,
         ?int $companyId = null,
         ?array $precomputedDailySales = null,
-        ?array $precomputedPrevSales = null
+        ?array $precomputedPrevSales = null,
+        ?array $precomputedDailyCogs = null
     ): array {
         $range = $this->resolveDateRange($period);
         $dailySales = $precomputedDailySales ?? $this->metricRegistry->computeAccrualDailySales(
@@ -146,6 +147,9 @@ class DashboardOverviewQueryService
         $prevSales = $precomputedPrevSales ?? $this->metricRegistry->computeAccrualDailySales(
             $prevRange['start'], $prevRange['end'], $storeId, $tenantId, $companyId
         );
+        $cogsMap = $hasMarginPermission
+            ? ($precomputedDailyCogs ?? $this->computeDailyCogsMap($tenantId, $range['start'], $range['end'], $storeId))
+            : [];
 
         $prevValues = array_values(array_map(fn ($d) => (float) $d['net_sales'], $prevSales));
         $idxMap = [];
@@ -179,7 +183,8 @@ class DashboardOverviewQueryService
             $g = $day ? (float) $day['gross_sales'] : 0.0;
             $n = $day ? (float) $day['net_sales'] : 0.0;
             $p = $prevValues[$i] ?? 0.0;
-            $mg = ($hasMarginPermission && $n > 0) ? 42.5 : 0.0;
+            $dayCogs = (float) ($cogsMap[$dStr] ?? 0.0);
+            $mg = ($hasMarginPermission && $n > 0) ? round((max(0.0, $n - $dayCogs) / $n) * 100, 1) : 0.0;
 
             $grossSeries[] = $g;
             $netSeries[] = $n;
@@ -335,7 +340,7 @@ class DashboardOverviewQueryService
     {
         $cogsQuery = DB::table('order_items as oi')
             ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
-            ->leftJoin('products as p', 'oi.product_id', '=', 'p.id')
+            ->leftJoin('products as p', fn ($j) => $j->on('oi.product_id', '=', 'p.id')->on('oi.tenant_id', '=', 'p.tenant_id'))
             ->where('o.tenant_id', $tenantId)
             ->whereBetween('o.order_date', [$start->toDateString(), $end->toDateString()])
             ->whereIn('o.order_status', ['paid', 'completed']);
@@ -346,8 +351,8 @@ class DashboardOverviewQueryService
 
         return $cogsQuery->select('o.order_date', DB::raw('SUM(oi.qty * COALESCE(NULLIF(oi.hpp_snapshot, 0), p.standard_cost, 0)) as day_cogs'))
             ->groupBy('o.order_date')
-            ->pluck('day_cogs', 'order_date')
-            ->map(fn ($v) => (float) $v)
+            ->get()
+            ->mapWithKeys(fn ($row): array => [substr((string) $row->order_date, 0, 10) => (float) $row->day_cogs])
             ->all();
     }
 
@@ -395,8 +400,7 @@ class DashboardOverviewQueryService
             $net = $day ? (float) $day['net_sales'] : 0.0;
             $cogs = (float) ($cogsMap[$dStr] ?? 0.0);
 
-            // If no recorded order on this day, 0. If order exists but no BOM cost, use 42.5% standard margin benchmark
-            $gp = $net > 0 ? ($cogs > 0 ? max(0.0, $net - $cogs) : round($net * 0.425, 2)) : 0.0;
+            $gp = $net > 0 ? max(0.0, $net - $cogs) : 0.0;
             $mg = $net > 0 ? round(($gp / $net) * 100, 1) : 0.0;
 
             $profitSeries[] = round($gp, 2);
@@ -505,7 +509,7 @@ class DashboardOverviewQueryService
     protected function computeCashCollected(int $tenantId, Carbon $start, Carbon $end, ?int $storeId): string
     {
         $dateCol = Schema::hasColumn('payments', 'created_at') ? 'created_at' : 'payment_time';
-        $q = DB::table('payments')->where('tenant_id', $tenantId)->whereIn('status', ['captured', 'success'])
+        $q = DB::table('payments')->where('tenant_id', $tenantId)->whereIn('status', ['captured', 'settled', 'success'])
             ->whereBetween($dateCol, [$start->toDateTimeString(), $end->toDateTimeString()]);
         if ($storeId !== null && Schema::hasColumn('payments', 'store_id')) {
             $q->where('store_id', $storeId);
@@ -518,7 +522,7 @@ class DashboardOverviewQueryService
     {
         $q = DB::table('order_items as oi')
             ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
-            ->leftJoin('products as p', 'oi.product_id', '=', 'p.id')
+            ->leftJoin('products as p', fn ($j) => $j->on('oi.product_id', '=', 'p.id')->on('oi.tenant_id', '=', 'p.tenant_id'))
             ->where('o.tenant_id', $tenantId)
             ->whereBetween('o.order_date', [$start->toDateString(), $end->toDateString()])
             ->whereIn('o.order_status', ['paid', 'completed']);
@@ -536,14 +540,35 @@ class DashboardOverviewQueryService
     protected function computeSparklines(int $tenantId, ?int $storeId, bool $hasMarginPermission, ?int $companyId): array
     {
         $now = Carbon::now('Asia/Jakarta');
+        $sparkStart = $now->copy()->subDays(6)->startOfDay();
+        $sparkEnd = $now->copy()->endOfDay();
+
         $daily7 = $this->metricRegistry->computeAccrualDailySales(
-            $now->copy()->subDays(6)->startOfDay(), $now->copy()->endOfDay(), $storeId, $tenantId, $companyId
+            $sparkStart, $sparkEnd, $storeId, $tenantId, $companyId
         );
 
         $idxMap = [];
         foreach ($daily7 as $d) {
             $idxMap[$d['date']] = $d;
         }
+
+        $cogsMap7 = $hasMarginPermission
+            ? $this->computeDailyCogsMap($tenantId, $sparkStart, $sparkEnd, $storeId)
+            : [];
+
+        $payDateCol = Schema::hasColumn('payments', 'created_at') ? 'created_at' : 'payment_time';
+        $payQ = DB::table('payments')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('status', ['captured', 'settled', 'success'])
+            ->whereBetween($payDateCol, [$sparkStart->toDateTimeString(), $sparkEnd->toDateTimeString()]);
+        if ($storeId !== null && Schema::hasColumn('payments', 'store_id')) {
+            $payQ->where('store_id', $storeId);
+        }
+        $cashByDate = $payQ
+            ->selectRaw("DATE({$payDateCol}) as pay_date, COALESCE(SUM(amount), 0) as total_cash")
+            ->groupBy(DB::raw("DATE({$payDateCol})"))
+            ->pluck('total_cash', 'pay_date')
+            ->all();
 
         $gross = [];
         $net = [];
@@ -557,12 +582,13 @@ class DashboardOverviewQueryService
             $d = $idxMap[$dt] ?? null;
             $n = $d ? (float) $d['net_sales'] : 0.0;
             $cnt = $d ? (int) $d['order_count'] : 0;
+            $dayCogs = (float) ($cogsMap7[$dt] ?? 0.0);
             $gross[] = $d ? (float) $d['gross_sales'] : 0.0;
             $net[] = $n;
             $orders[] = (float) $cnt;
             $aov[] = $cnt > 0 ? round($n / $cnt, 2) : 0.0;
-            $margin[] = ($hasMarginPermission && $n > 0) ? 42.5 : 0.0;
-            $cash[] = $n;
+            $margin[] = ($hasMarginPermission && $n > 0) ? round((max(0.0, $n - $dayCogs) / $n) * 100, 1) : 0.0;
+            $cash[] = (float) ($cashByDate[$dt] ?? 0.0);
         }
 
         return [

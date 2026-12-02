@@ -42,11 +42,40 @@ class ManagerDashboardService
 
         // Resolusi cabang: Manajer terkunci pada cabangnya sendiri kecuali memiliki izin multi-cabang
         $canSwitch = $user->canSwitchStores() || $user->canViewConsolidatedStores();
-        $storeId = $requestedStoreId;
+        $storeId = $requestedStoreId ?? $this->tenantContext->getStoreId();
 
-        if (! $canSwitch || $storeId === null) {
-            $storeId = (int) ($user->store_id ?? 1);
+        if (! $canSwitch) {
+            $assignedStoreId = DB::table('user_stores')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->orderBy('store_id')
+                ->value('store_id');
+
+            if ($storeId === null || ($assignedStoreId !== null && ! $user->canAccessStore((int) $storeId))) {
+                $storeId = $assignedStoreId;
+            }
         }
+
+        if ($storeId === null) {
+            $allowed = $this->tenantContext->getAllowedStoreIds();
+            $storeId = ! empty($allowed)
+                ? (int) $allowed[0]
+                : DB::table('user_stores')
+                    ->where('tenant_id', $tenantId)
+                    ->where('user_id', $user->id)
+                    ->orderBy('store_id')
+                    ->value('store_id')
+                ?? DB::table('stores')
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->orderBy('id')
+                    ->value('id');
+        }
+
+        if ($storeId === null) {
+            throw new \DomainException('No active branch configured for this tenant.');
+        }
+        $storeId = (int) $storeId;
 
         $now = Carbon::now('Asia/Jakarta');
         $todayDate = $now->toDateString();
@@ -139,7 +168,7 @@ class ManagerDashboardService
             $attainmentPct = $this->metricRegistry->calculateTargetAttainment($netSales, $dailyTarget);
         }
 
-        $storeObj = DB::table('stores')->where('id', $storeId)->first();
+        $storeObj = DB::table('stores')->where('tenant_id', $tenantId)->where('id', $storeId)->first();
 
         return [
             'store_id' => $storeId,

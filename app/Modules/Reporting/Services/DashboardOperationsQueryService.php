@@ -29,9 +29,9 @@ class DashboardOperationsQueryService
      */
     public function getDemandHeatmap(int $tenantId, ?int $storeId, string $period = '30d', string $metric = 'transactions'): array
     {
-        $now = Carbon::now('Asia/Jakarta');
+        $range = $this->resolvePeriodDateRange($period);
         $q = DB::table('orders')->where('tenant_id', $tenantId)->whereIn('order_status', ['paid', 'completed'])
-            ->whereBetween('order_date', [$now->copy()->subDays(29)->startOfDay()->toDateString(), $now->copy()->endOfDay()->toDateString()]);
+            ->whereBetween('order_date', [$range['start']->toDateString(), $range['end']->toDateString()]);
         if ($storeId !== null) {
             $q->where('store_id', $storeId);
         }
@@ -298,11 +298,11 @@ class DashboardOperationsQueryService
         int $page = 1,
         bool $hasMarginPermission = true
     ): array {
-        $now = Carbon::now('Asia/Jakarta');
+        $range = $this->resolvePeriodDateRange($period);
         $q = DB::table('order_items as oi')->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
             ->leftJoin('products as p', fn ($j) => $j->on('oi.product_id', '=', 'p.id')->on('oi.tenant_id', '=', 'p.tenant_id'))
             ->leftJoin('categories as c', fn ($j) => $j->on('p.category_id', '=', 'c.id')->on('p.tenant_id', '=', 'c.tenant_id'))
-            ->where('o.tenant_id', $tenantId)->whereBetween('o.order_date', [$now->copy()->subDays(29)->startOfDay()->toDateString(), $now->copy()->endOfDay()->toDateString()])
+            ->where('o.tenant_id', $tenantId)->whereBetween('o.order_date', [$range['start']->toDateString(), $range['end']->toDateString()])
             ->whereIn('o.order_status', ['paid', 'completed']);
 
         if ($storeId !== null) {
@@ -321,6 +321,30 @@ class DashboardOperationsQueryService
             DB::raw('COALESCE(p.stock, 0) as stock_balance')
         )->groupBy('oi.product_id', 'p.product_name', 'p.product_code', 'c.category_name', 'p.stock')->orderByDesc('rev')->offset(max(0, ($page - 1) * $limit))->limit($limit)->get();
 
+        // Batch-load real 7-day daily sales sparklines only for the paginated <= 10 product IDs
+        $productIds = $records->pluck('product_id')->filter()->unique()->values()->all();
+        $sparkEnd = $range['end']->copy();
+        $sparkStart = $sparkEnd->copy()->subDays(6)->startOfDay();
+        $dailyProdMap = [];
+        if ($productIds !== []) {
+            $sparkQ = DB::table('order_items as oi')
+                ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
+                ->where('o.tenant_id', $tenantId)
+                ->whereIn('oi.product_id', $productIds)
+                ->whereBetween('o.order_date', [$sparkStart->toDateString(), $sparkEnd->toDateString()])
+                ->whereIn('o.order_status', ['paid', 'completed']);
+            if ($storeId !== null) {
+                $sparkQ->where('o.store_id', $storeId);
+            }
+            $dailyProdRows = $sparkQ
+                ->selectRaw('oi.product_id, o.order_date, COALESCE(SUM(oi.order_subtotal - COALESCE(oi.item_discount_amount, 0)), 0) as day_rev')
+                ->groupBy('oi.product_id', 'o.order_date')
+                ->get();
+            foreach ($dailyProdRows as $dp) {
+                $dailyProdMap[(int) $dp->product_id][substr((string) $dp->order_date, 0, 10)] = (float) $dp->day_rev;
+            }
+        }
+
         $items = [];
         foreach ($records as $r) {
             $rev = (float) $r->rev;
@@ -330,6 +354,13 @@ class DashboardOperationsQueryService
 
             $profit = max(0.0, $rev - $totCogs);
             $margin = $rev > 0 ? round(($profit / $rev) * 100, 1) : 0.0;
+
+            $sparkline = [];
+            for ($d = 6; $d >= 0; $d--) {
+                $dKey = $sparkEnd->copy()->subDays($d)->format('Y-m-d');
+                $sparkline[] = (float) ($dailyProdMap[(int) $r->product_id][$dKey] ?? 0.0);
+            }
+
             $items[] = [
                 'product_id' => (int) $r->product_id, 'name' => $r->name ?? 'Produk #'.$r->product_id, 'sku' => $r->sku ?? 'SKU-'.$r->product_id,
                 'category' => $r->cat_name, 'category_name' => $r->cat_name, 'units_sold' => $sold, 'revenue' => $rev,
@@ -337,7 +368,7 @@ class DashboardOperationsQueryService
                 'unit_cogs_formatted' => 'Rp '.number_format($avgCogs, 0, ',', '.'), 'gross_profit' => $profit,
                 'gross_profit_formatted' => 'Rp '.number_format($profit, 0, ',', '.'), 'margin_pct' => $margin, 'gross_margin_pct' => $margin,
                 'gross_margin_formatted' => $margin.'%', 'stock_balance' => (int) $r->stock_balance,
-                'sparkline' => [$rev * 0.1, $rev * 0.15, $rev * 0.12, $rev * 0.18, $rev * 0.2, $rev * 0.15, $rev * 0.1],
+                'sparkline' => $sparkline,
             ];
         }
 
@@ -462,7 +493,7 @@ class DashboardOperationsQueryService
             $table[] = [
                 'product_id' => $it->id, 'sku' => $it->sku, 'name' => $it->name, 'category' => $it->cat_name,
                 'current_stock' => (int) $it->stock, 'min_stock' => (int) $it->min_s, 'status' => $st,
-                'action' => $st === 'out_of_stock' ? 'Buat PO Segera' : 'Restock Cabang', 'deep_link' => '/inventory/stock-opname',
+                'action' => $st === 'out_of_stock' ? 'Buat PO Segera' : 'Restock Cabang', 'deep_link' => '/inventory/opnames',
             ];
         }
 
@@ -572,7 +603,7 @@ class DashboardOperationsQueryService
             ];
         }
 
-        $tenders = DB::table('payments')->where('tenant_id', $tenantId)->where('order_id', $orderId)->where('status', 'success')->get();
+        $tenders = DB::table('payments')->where('tenant_id', $tenantId)->where('order_id', $orderId)->whereIn('status', ['captured', 'settled', 'success'])->get();
 
         $j = $this->tenantContext->runAs(
             $tenantId,
@@ -624,7 +655,7 @@ class DashboardOperationsQueryService
                 'why' => 'Lead time supplier 48 jam. Berisiko menyebabkan pesanan menu tidak dapat dipenuhi kasir.',
                 'action_text' => 'Buka Purchase Order & Restock',
                 'action_label' => 'Buka Purchase Order & Restock',
-                'action_url' => '/inventory/stock-opname',
+                'action_url' => '/inventory/opnames',
             ];
         }
 
@@ -643,7 +674,7 @@ class DashboardOperationsQueryService
                 'why' => 'Rekonsiliasi harian EOD diperlukan sebelum setoran bank dan tutup buku subledger POS.',
                 'action_text' => 'Review Laci Kas & Tutup Shift',
                 'action_label' => 'Review Laci Kas & Tutup Shift',
-                'action_url' => '/pos',
+                'action_url' => '/shifts',
             ];
         }
 
@@ -686,11 +717,29 @@ class DashboardOperationsQueryService
                     'why' => 'Diperlukan optimasi promosi jam sepi (afternoon & dinner) untuk mengejar run-rate akhir bulan.',
                     'action_text' => 'Atur Target & Strategi Promo',
                     'action_label' => 'Atur Target & Strategi Promo',
-                    'action_url' => '/pricing',
+                    'action_url' => '/discounts',
                 ];
             }
         }
 
         return $alerts;
+    }
+
+    /**
+     * @return array{start: Carbon, end: Carbon}
+     */
+    protected function resolvePeriodDateRange(string $period): array
+    {
+        $now = Carbon::now('Asia/Jakarta');
+
+        return match ($period) {
+            'today' => ['start' => $now->copy()->startOfDay(), 'end' => $now->copy()->endOfDay()],
+            '7d' => ['start' => $now->copy()->subDays(6)->startOfDay(), 'end' => $now->copy()->endOfDay()],
+            '14d' => ['start' => $now->copy()->subDays(13)->startOfDay(), 'end' => $now->copy()->endOfDay()],
+            'this_month' => ['start' => $now->copy()->startOfMonth(), 'end' => $now->copy()->endOfMonth()],
+            'last_month' => ['start' => $now->copy()->subMonth()->startOfMonth(), 'end' => $now->copy()->subMonth()->endOfMonth()],
+            'this_year' => ['start' => $now->copy()->startOfYear(), 'end' => $now->copy()->endOfYear()],
+            default => ['start' => $now->copy()->subDays(29)->startOfDay(), 'end' => $now->copy()->endOfDay()],
+        };
     }
 }

@@ -3,6 +3,11 @@
 {{-- SECTIONS A–G + 3-STATE GL NOTICE + 7 SLIDE-OVER INSPECTOR DRAWERS          --}}
 {{-- ========================================================================= --}}
 @if($activeArchetype === 'executive' || empty($activeArchetype))
+    @php
+        $resolvedStoreId = request()->filled('store_id')
+            ? request()->query('store_id')
+            : ($activeStoreId ?? ($executiveData['store_id'] ?? null));
+    @endphp
     <div class="space-y-4 sm:space-y-5 w-full"
          aria-label="Executive BI Workspace"
          x-data="{
@@ -204,7 +209,7 @@
                      try {
                          const url = new URL('{{ route('dashboard.api.drilldown.date') }}', window.location.origin);
                          url.searchParams.set('date', dStr);
-                         @if(request()->filled('store_id')) url.searchParams.set('store_id', '{{ request()->query('store_id') }}'); @endif
+                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
                          const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
                          if (res.ok) this.dateDetailData = await res.json();
                      } catch (e) {
@@ -222,7 +227,7 @@
                          url.searchParams.set('day_of_week', detail.day_of_week);
                          url.searchParams.set('hour', detail.hour);
                          url.searchParams.set('period', '{{ $executiveData['period'] ?? '30d' }}');
-                         @if(request()->filled('store_id')) url.searchParams.set('store_id', '{{ request()->query('store_id') }}'); @endif
+                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
                          const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
                          if (res.ok) this.hourlyDetailData = await res.json();
                      } catch (e) {
@@ -241,7 +246,7 @@
                          const url = new URL('{{ route('dashboard.api.drilldown.payment-method') }}', window.location.origin);
                          url.searchParams.set('method', method);
                          url.searchParams.set('period', '{{ $executiveData['period'] ?? '30d' }}');
-                         @if(request()->filled('store_id')) url.searchParams.set('store_id', '{{ request()->query('store_id') }}'); @endif
+                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
                          const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
                          if (res.ok) this.paymentDetailData = await res.json();
                      } catch (e) {
@@ -260,7 +265,7 @@
                          const url = new URL('{{ route('dashboard.api.drilldown.waterfall-step') }}', window.location.origin);
                          url.searchParams.set('step', step);
                          url.searchParams.set('period', '{{ $executiveData['period'] ?? '30d' }}');
-                         @if(request()->filled('store_id')) url.searchParams.set('store_id', '{{ request()->query('store_id') }}'); @endif
+                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
                          const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
                          if (res.ok) this.waterfallDetailData = await res.json();
                      } catch (e) {

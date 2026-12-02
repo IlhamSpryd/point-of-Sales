@@ -94,13 +94,14 @@ class StoreSwitchController extends Controller
         ]);
 
         // Invalidate cache dashboard agar data ter-refresh seketika.
-        // D1-DB-008: kunci mengikuti format DashboardService (tenant + scope),
+        // D1-DB-008: kunci mengikuti format DashboardService & ExecutiveDashboardService,
         // tidak ada kunci global lintas-tenant.
-        Cache::forget("pos:dashboard:{$tenantId}:all:metrics");
+        Cache::forget("pos:dashboard:{$tenantId}:all:metrics_v3");
         foreach ($allowed as $sId) {
-            Cache::forget("pos:dashboard:{$tenantId}:{$sId}:metrics");
+            Cache::forget("pos:dashboard:{$tenantId}:{$sId}:metrics_v3");
         }
-        Cache::forget("pos:dashboard:{$tenantId}:default:metrics");
+        Cache::forget("pos:dashboard:{$tenantId}:default:metrics_v3");
+        app(\App\Modules\Reporting\Services\ExecutiveDashboardService::class)->invalidateCache($tenantId);
 
         return back();
     }
