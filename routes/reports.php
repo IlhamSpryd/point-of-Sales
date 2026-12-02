@@ -37,7 +37,7 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
             Route::get('/drilldown/waterfall-step', [DashboardChartApiController::class, 'waterfallStepDrilldown'])->name('drilldown.waterfall-step');
         });
 
-        Route::get('/analytics', AdvancedAnalyticsDashboard::class)->name('reports.analytics');
+        Route::get('/analytics', AdvancedAnalyticsDashboard::class)->lazy()->name('reports.analytics');
         Route::get('/reports/sales', [ReportController::class, 'index'])->name('reports.sales');
         Route::post('/reports/sales/eod-close', [ReportController::class, 'closeEod'])->name('reports.eod-close');
     });

@@ -69,6 +69,9 @@
     x-modelable="modalOpen"
     {{ $attributes->whereStartsWith('x-model') }}
     x-init="
+        if (this.modalOpen) {
+            document.body.style.overflow = 'hidden';
+        }
         $watch('modalOpen', function (value) {
             if (value) {
                 document.body.style.overflow = 'hidden';

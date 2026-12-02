@@ -76,6 +76,8 @@ class LoyaltyAndValueInstrumentManager extends Component
 
     public string $store_credit_notes = '';
 
+    public string $customerSearch = '';
+
     public function mount(): void
     {
         $this->voucher_valid_until = Carbon::now()->addMonths(3)->toDateString();
@@ -227,6 +229,7 @@ class LoyaltyAndValueInstrumentManager extends Component
         $this->gift_card_amount = '';
         $this->gift_card_pin = '';
         $this->gift_card_customer_id = null;
+        $this->customerSearch = '';
         $this->resetErrorBag();
     }
 
@@ -235,6 +238,7 @@ class LoyaltyAndValueInstrumentManager extends Component
         $this->store_credit_customer_id = null;
         $this->store_credit_amount = '';
         $this->store_credit_notes = '';
+        $this->customerSearch = '';
         $this->resetErrorBag();
     }
 
@@ -275,12 +279,35 @@ class LoyaltyAndValueInstrumentManager extends Component
             $storeCredits = $q->orderByDesc('current_balance')->paginate(15);
         }
 
-        $customers = Customer::query()
-            ->where('tenant_id', $tenantId)
-            ->whereNull('merged_into_customer_id')
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'name', 'customer_code', 'phone']);
+        $customers = collect();
+        if ($this->showGiftCardModal || $this->showStoreCreditModal) {
+            $custQ = Customer::query()
+                ->where('tenant_id', $tenantId)
+                ->whereNull('merged_into_customer_id')
+                ->where('is_active', true);
+
+            if (trim($this->customerSearch) !== '') {
+                $term = '%'.trim($this->customerSearch).'%';
+                $custQ->where(function ($sub) use ($term): void {
+                    $sub->where('name', 'like', $term)
+                        ->orWhere('customer_code', 'like', $term)
+                        ->orWhere('phone', 'like', $term);
+                });
+            }
+
+            $customers = $custQ->orderBy('name')->limit(25)->get(['id', 'name', 'customer_code', 'phone']);
+
+            $selectedId = $this->showGiftCardModal ? $this->gift_card_customer_id : $this->store_credit_customer_id;
+            if ($selectedId && ! $customers->contains('id', $selectedId)) {
+                $selected = Customer::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $selectedId)
+                    ->first(['id', 'name', 'customer_code', 'phone']);
+                if ($selected) {
+                    $customers->prepend($selected);
+                }
+            }
+        }
 
         return view('livewire.customers.loyalty-and-value-instrument-manager', [
             'vouchers' => $vouchers,

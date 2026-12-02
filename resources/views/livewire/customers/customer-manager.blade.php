@@ -179,6 +179,7 @@
     </x-erp.data-table>
 
     <!-- Modal 1: Customer Form -->
+    @if($showModal)
     <x-ui.modal wire:model="showModal" maxWidth="2xl">
         <x-slot:title>
             {{ $isEditing ? 'Edit Customer' : 'Add New Customer' }}
@@ -281,8 +282,10 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 
     <!-- Modal 2: Manage Addresses -->
+    @if($showAddressModal)
     <x-ui.modal wire:model="showAddressModal" maxWidth="2xl">
         <x-slot:title>
             Manage Customer Addresses
@@ -403,8 +406,10 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 
     <!-- Modal 3: Manage B2B Contact Persons -->
+    @if($showContactModal)
     <x-ui.modal wire:model="showContactModal" maxWidth="xl">
         <x-slot:title>
             B2B Contact Persons
@@ -512,8 +517,10 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 
     <!-- Modal 4: Customer Merge -->
+    @if($showMergeModal)
     <x-ui.modal wire:model="showMergeModal" maxWidth="lg">
         <x-slot:title>
             Merge Customer
@@ -561,8 +568,10 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 
     <!-- Modal 5: Statement & History Modal -->
+    @if($showStatementModal)
     <x-ui.modal wire:model="showStatementModal" maxWidth="4xl">
         <x-slot:title>
             Customer Statement of Account
@@ -672,4 +681,5 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 </div>

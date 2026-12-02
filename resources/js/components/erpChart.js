@@ -10,27 +10,8 @@ export async function loadEcharts() {
         return echartsCore;
     }
     if (!echartsLoadPromise) {
-        echartsLoadPromise = Promise.all([
-            import('echarts/core'),
-            import('echarts/charts'),
-            import('echarts/components'),
-            import('echarts/renderers'),
-        ]).then(([core, charts, components, renderers]) => {
-            core.use([
-                charts.LineChart,
-                charts.BarChart,
-                charts.PieChart,
-                charts.HeatmapChart,
-                components.TitleComponent,
-                components.TooltipComponent,
-                components.GridComponent,
-                components.LegendComponent,
-                components.DataZoomComponent,
-                components.ToolboxComponent,
-                components.VisualMapComponent,
-                renderers.CanvasRenderer,
-            ]);
-            echartsCore = core;
+        echartsLoadPromise = import('./echartsTreeShaken').then((module) => {
+            echartsCore = module.default;
             return echartsCore;
         });
     }

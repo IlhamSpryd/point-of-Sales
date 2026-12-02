@@ -326,6 +326,7 @@
     @endif
 
     <!-- MODAL: CREATE VOUCHER -->
+    @if ($showVoucherModal)
     <x-ui.modal wire:model="showVoucherModal" maxWidth="lg">
         <x-slot:title>
             Create New Promotional Voucher
@@ -395,8 +396,10 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 
     <!-- MODAL: ISSUE GIFT CARD -->
+    @if ($showGiftCardModal)
     <x-ui.modal wire:model="showGiftCardModal" maxWidth="lg">
         <x-slot:title>
             Issue Gift Card
@@ -425,6 +428,7 @@
 
                 <div>
                     <x-ui.label for="gift_card_customer_id">Link to Customer (Optional)</x-ui.label>
+                    <x-ui.input type="text" wire:model.live.debounce.250ms="customerSearch" placeholder="Search customer name, code, or phone..." class="mb-2 text-xs" />
                     <x-ui.select id="gift_card_customer_id" wire:model="gift_card_customer_id">
                         <option value="">-- Unlinked Customer (Bearer Card) --</option>
                         @foreach ($customers as $c)
@@ -451,8 +455,10 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 
     <!-- MODAL: DEPOSIT STORE CREDIT -->
+    @if ($showStoreCreditModal)
     <x-ui.modal wire:model="showStoreCreditModal" maxWidth="lg">
         <x-slot:title>
             Deposit Store Credit Balance
@@ -462,6 +468,7 @@
             <div class="space-y-4 text-sm">
                 <div>
                     <x-ui.label for="store_credit_customer_id">Select Customer *</x-ui.label>
+                    <x-ui.input type="text" wire:model.live.debounce.250ms="customerSearch" placeholder="Search customer name, code, or phone..." class="mb-2 text-xs" />
                     <x-ui.select id="store_credit_customer_id" wire:model="store_credit_customer_id">
                         <option value="">-- Select Customer --</option>
                         @foreach ($customers as $c)
@@ -495,4 +502,5 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 </div>

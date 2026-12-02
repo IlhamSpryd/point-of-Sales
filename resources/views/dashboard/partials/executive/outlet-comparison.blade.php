@@ -72,7 +72,7 @@
                             }
                         @endphp
                         <tr wire:key="outlet-comp-row-{{ $outlet['id'] ?? $idx }}"
-                            onclick="window.location.href = '{{ route('dashboard', array_merge(request()->query(), ['store_id' => $outlet['id'] ?? $outlet['store_id']])) }}'"
+                            onclick="const u = '{{ route('dashboard', array_merge(request()->query(), ['store_id' => $outlet['id'] ?? $outlet['store_id']])) }}'; if (window.Livewire && typeof window.Livewire.navigate === 'function') { window.Livewire.navigate(u); } else { window.location.href = u; }"
                             class="cursor-pointer transition-colors hover:bg-secondary/40 {{ $isCurrentStore ? 'bg-secondary font-semibold' : '' }}">
                             <td class="py-2 pr-3">
                                 <div class="font-semibold text-foreground flex items-center gap-1.5">

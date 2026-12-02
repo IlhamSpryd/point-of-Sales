@@ -149,6 +149,7 @@
     </div>
 
     <!-- Modal Penetapan Shift -->
+    @if ($isAssignModalOpen)
     <x-ui.modal wire:model="isAssignModalOpen" title="Assign Work Shift" description="Select shift template for employee schedule assignment." maxWidth="md">
         <div class="space-y-4">
             <div>
@@ -176,4 +177,5 @@
             </x-ui.button>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 </div>

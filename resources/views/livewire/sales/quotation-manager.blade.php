@@ -145,6 +145,7 @@
     </div>
 
     <!-- Modal 1: Create Quotation -->
+    @if($showCreateModal)
     <x-ui.modal wire:model="showCreateModal" maxWidth="4xl">
         <x-slot:title>
             Create New Price Quotation
@@ -243,6 +244,7 @@
             </div>
         </x-slot:footer>
     </x-ui.modal>
+    @endif
 
     <!-- Modal 2: Detail Quotation -->
     <x-ui.modal wire:model="showDetailModal" maxWidth="4xl">

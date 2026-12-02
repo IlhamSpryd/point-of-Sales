@@ -194,7 +194,7 @@
                         @if(count($perspectives) > 1)
                             <div class="relative hidden sm:block">
                                 <select aria-label="Switch dashboard role view"
-                                    onchange="window.location.href = this.value"
+                                    onchange="if (window.Livewire && typeof window.Livewire.navigate === 'function') { window.Livewire.navigate(this.value); } else { window.location.href = this.value; }"
                                     class="h-8 px-2.5 rounded-lg bg-secondary border border-border text-foreground text-xs font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-ring">
                                     @foreach($perspectives as $key => $label)
                                         <option value="{{ route('dashboard', array_merge(request()->query(), ['view' => $key])) }}" {{ $currentView === $key ? 'selected' : '' }}>

@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\View\ComponentAttributeBag;
 use Livewire\Livewire;
 
 /**
@@ -131,6 +132,8 @@ class AppServiceProvider extends ServiceProvider
         }
 
         ini_set('unserialize_callback_func', 'spl_autoload_call');
+
+        $this->registerMemoizedTailwindMergeMacros();
 
         Factory::guessFactoryNamesUsing(static function (string $modelName): string {
             return 'Database\\Factories\\'.class_basename($modelName).'Factory';
@@ -246,5 +249,55 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(5)->by('ip:'.$r->ip()),
             Limit::perMinute(10)->by('user:'.($r->user()?->id ?? $sid($r))),
         ]);
+    }
+
+    /**
+     * Wave 11 WS3: Override DevDojo's uncached TailwindMerge::merge() macro with a
+     * per-worker memoized lookup and short-circuiting so dense <x-ui.*> tables
+     * avoid repeating ~400ms of redundant token parsing per request.
+     */
+    private function registerMemoizedTailwindMergeMacros(): void
+    {
+        $mergeClasses = static function (string $base, string $extra): string {
+            $base = trim($base);
+            $extra = trim($extra);
+            if ($base === '' && $extra === '') {
+                return '';
+            }
+
+            /** @var array<string, string> $mergeCache */
+            static $mergeCache = [];
+            $cacheKey = $base."\0".$extra;
+
+            if (! isset($mergeCache[$cacheKey])) {
+                if (count($mergeCache) > 2000) {
+                    $mergeCache = [];
+                }
+                $mergeCache[$cacheKey] = class_exists(\TailwindMerge\TailwindMerge::class)
+                    ? \TailwindMerge\TailwindMerge::instance()->merge($base, $extra)
+                    : trim($base.' '.$extra);
+            }
+
+            return $mergeCache[$cacheKey];
+        };
+
+        ComponentAttributeBag::macro('twMerge', function (string $classes = '') use ($mergeClasses) {
+            /** @var ComponentAttributeBag $this */
+            $existing = trim((string) $this->get('class', ''));
+            $merged = $mergeClasses($classes, $existing);
+
+            return $existing === ''
+                ? $this->merge(['class' => $merged])
+                : $this->except(['class'])->merge(['class' => $merged]);
+        });
+
+        ComponentAttributeBag::macro('twMergeFor', function (string $key, string $classes = '') use ($mergeClasses) {
+            /** @var ComponentAttributeBag $this */
+            $scoped = trim((string) ($this->get($key.':class') ?? ''));
+
+            return new ComponentAttributeBag([
+                'class' => $mergeClasses($classes, $scoped),
+            ]);
+        });
     }
 }

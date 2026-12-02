@@ -297,15 +297,21 @@ class QuotationManager extends Component
 
         $quotations = $query->orderByDesc('id')->paginate(15);
 
-        $customers = Customer::where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'name', 'customer_code', 'customer_type', 'company_name']);
+        $customers = $this->showCreateModal
+            ? Customer::where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->limit(150)
+                ->get(['id', 'name', 'customer_code', 'customer_type', 'company_name'])
+            : collect();
 
-        $products = Product::where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->orderBy('product_name')
-            ->get(['id', 'product_name', 'product_code']);
+        $products = $this->showCreateModal
+            ? Product::where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->orderBy('product_name')
+                ->limit(250)
+                ->get(['id', 'product_name', 'product_code'])
+            : collect();
 
         return view('livewire.sales.quotation-manager', [
             'quotations' => $quotations,
