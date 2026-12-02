@@ -90,7 +90,11 @@ class UiUxPhase4ModalAndTableAuditTest extends TestCase
             str_contains($modalPrimitive, 'bg-overlay-scrim backdrop-blur-[2px]') || str_contains($modalPrimitive, 'bg-black/60 backdrop-blur-[2px]'),
             'Modal primitive must use standardized backdrop blur scrim (bg-overlay-scrim backdrop-blur-[2px])'
         );
-        $this->assertStringContainsString('x-trap.inert.noscroll="modalOpen"', $modalPrimitive);
+        $this->assertTrue(
+            str_contains($modalPrimitive, 'x-trap.inert.noscroll="typeof modalOpen !== \'undefined\' && modalOpen"')
+            || str_contains($modalPrimitive, 'x-trap.inert.noscroll="modalOpen"'),
+            'Modal primitive must enforce WCAG focus trapping via x-trap.inert.noscroll'
+        );
         $this->assertStringContainsString('@keydown.escape.window=', $modalPrimitive);
         $this->assertStringContainsString('@close=', $modalPrimitive);
         $this->assertStringContainsString('$cleanup', $modalPrimitive);
