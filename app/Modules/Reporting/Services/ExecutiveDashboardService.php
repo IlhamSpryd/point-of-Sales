@@ -95,9 +95,24 @@ class ExecutiveDashboardService
         $range = $this->overviewService->resolveDateRange($period);
         $start = $range['start'];
         $end = $range['end'];
+        $prevRange = $this->overviewService->resolvePreviousDateRange($start, $end);
 
-        // 1. Delegasi ke DashboardOverviewQueryService untuk KPI Akrual
-        $kpis = $this->overviewService->getKpis($tenantId, $storeId, $period, $hasMarginPermission, $companyId);
+        // Compute core daily accrual series & daily COGS once per request to avoid duplicate full scans
+        $dailySales = $this->metricRegistry->computeAccrualDailySales($start, $end, $storeId, $tenantId, $companyId);
+        $prevDailySales = $this->metricRegistry->computeAccrualDailySales($prevRange['start'], $prevRange['end'], $storeId, $tenantId, $companyId);
+
+        $dailyCogsMap = $hasMarginPermission
+            ? $this->overviewService->computeDailyCogsMap($tenantId, $start, $end, $storeId)
+            : [];
+        $totalCogsStr = $hasMarginPermission
+            ? $this->metricRegistry->toNumericString(array_sum($dailyCogsMap), 2)
+            : '0.00';
+
+        // 1. Delegasi ke DashboardOverviewQueryService untuk KPI Akrual (menggunakan data precomputed)
+        $kpis = $this->overviewService->getKpis(
+            $tenantId, $storeId, $period, $hasMarginPermission, $companyId,
+            $dailySales, $prevDailySales, $totalCogsStr
+        );
 
         $accrualSales = [
             'net_sales' => $kpis['net_sales'],
@@ -132,8 +147,24 @@ class ExecutiveDashboardService
         // 4. Delegasi ke DashboardOperationsQueryService untuk ranking cabang
         $branchRanking = $this->operationsService->getOutletComparison($tenantId, $period, $hasMarginPermission);
 
-        // 5. ECharts Visualisasi Payload untuk kompatibilitas ke belakang
-        $salesTrendChartOptions = $this->buildSalesTrendChartOptions($tenantId, $storeId, $period, $hasMarginPermission, $companyId);
+        // 5. Compute single-pass payloads & ECharts options (hindari re-query duplikat)
+        $revenueSeries = $this->overviewService->getRevenueSeries(
+            $tenantId, $storeId, $period, 'daily', $hasMarginPermission, $companyId,
+            $dailySales, $prevDailySales
+        );
+        $paymentMethods = $this->overviewService->getPaymentMethodBreakdown($tenantId, $storeId, $period);
+        $profitabilityCombo = $this->overviewService->getProfitabilityCombo(
+            $tenantId, $storeId, $period, $hasMarginPermission, $companyId,
+            $dailySales, $dailyCogsMap
+        );
+        $waterfallBridge = $this->overviewService->getRevenueWaterfallBridge(
+            $tenantId, $storeId, $period, $hasMarginPermission, $companyId, $kpis
+        );
+        $salesMix = $this->overviewService->getSalesMix($tenantId, $storeId, $period, 5, $paymentMethods);
+
+        $salesTrendChartOptions = $this->buildSalesTrendChartOptions(
+            $tenantId, $storeId, $period, $hasMarginPermission, $companyId, $revenueSeries
+        );
 
         $chartOptionsStructure = [
             'is_dual_axis' => $hasMarginPermission,
@@ -159,11 +190,11 @@ class ExecutiveDashboardService
             'branchRanking' => $branchRanking,
             'sales_chart_options' => $chartOptionsStructure,
             'chartOptions' => $chartOptionsStructure,
-            'revenue_series' => $this->overviewService->getRevenueSeries($tenantId, $storeId, $period, 'daily', $hasMarginPermission, $companyId),
-            'payment_methods' => $this->overviewService->getPaymentMethodBreakdown($tenantId, $storeId, $period),
-            'profitability_combo' => $this->overviewService->getProfitabilityCombo($tenantId, $storeId, $period, $hasMarginPermission, $companyId),
-            'waterfall_bridge' => $this->overviewService->getRevenueWaterfallBridge($tenantId, $storeId, $period, $hasMarginPermission, $companyId),
-            'sales_mix' => $this->overviewService->getSalesMix($tenantId, $storeId, $period),
+            'revenue_series' => $revenueSeries,
+            'payment_methods' => $paymentMethods,
+            'profitability_combo' => $profitabilityCombo,
+            'waterfall_bridge' => $waterfallBridge,
+            'sales_mix' => $salesMix,
             'demand_heatmap' => $this->operationsService->getDemandHeatmap($tenantId, $storeId, $period),
             'outlet_comparison' => $branchRanking,
             'product_unit_economics' => $this->operationsService->getProductUnitEconomics($tenantId, $storeId, $period),
@@ -314,9 +345,10 @@ class ExecutiveDashboardService
         ?int $storeId,
         string $period,
         bool $hasMarginPermission,
-        ?int $companyId
+        ?int $companyId,
+        ?array $precomputedRevenueSeries = null
     ): array {
-        $seriesData = $this->overviewService->getRevenueSeries(
+        $seriesData = $precomputedRevenueSeries ?? $this->overviewService->getRevenueSeries(
             $tenantId, $storeId, $period, 'daily', $hasMarginPermission, $companyId
         );
 

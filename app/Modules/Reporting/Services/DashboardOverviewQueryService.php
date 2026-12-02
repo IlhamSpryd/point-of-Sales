@@ -33,10 +33,13 @@ class DashboardOverviewQueryService
         ?int $storeId,
         string $period = '30d',
         bool $hasMarginPermission = true,
-        ?int $companyId = null
+        ?int $companyId = null,
+        ?array $precomputedDailySales = null,
+        ?array $precomputedPrevSales = null,
+        ?string $precomputedCogs = null
     ): array {
         $range = $this->resolveDateRange($period);
-        $dailySales = $this->metricRegistry->computeAccrualDailySales(
+        $dailySales = $precomputedDailySales ?? $this->metricRegistry->computeAccrualDailySales(
             $range['start'], $range['end'], $storeId, $tenantId, $companyId
         );
 
@@ -61,13 +64,13 @@ class DashboardOverviewQueryService
         $grossProfit = '0.00';
         $grossMarginPct = '0.00';
         if ($hasMarginPermission) {
-            $cogs = $this->computeCogs($tenantId, $range['start'], $range['end'], $storeId);
+            $cogs = $precomputedCogs ?? $this->computeCogs($tenantId, $range['start'], $range['end'], $storeId);
             $grossProfit = $this->metricRegistry->calculateGrossProfit($netSales, $cogs);
             $grossMarginPct = $this->metricRegistry->calculateGrossMarginPct($grossProfit, $netSales);
         }
 
         $prevRange = $this->resolvePreviousDateRange($range['start'], $range['end']);
-        $prevSales = $this->metricRegistry->computeAccrualDailySales(
+        $prevSales = $precomputedPrevSales ?? $this->metricRegistry->computeAccrualDailySales(
             $prevRange['start'], $prevRange['end'], $storeId, $tenantId, $companyId
         );
         $prevNetSales = '0.00';
@@ -131,14 +134,16 @@ class DashboardOverviewQueryService
         string $period = '30d',
         string $granularity = 'daily',
         bool $hasMarginPermission = true,
-        ?int $companyId = null
+        ?int $companyId = null,
+        ?array $precomputedDailySales = null,
+        ?array $precomputedPrevSales = null
     ): array {
         $range = $this->resolveDateRange($period);
-        $dailySales = $this->metricRegistry->computeAccrualDailySales(
+        $dailySales = $precomputedDailySales ?? $this->metricRegistry->computeAccrualDailySales(
             $range['start'], $range['end'], $storeId, $tenantId, $companyId
         );
         $prevRange = $this->resolvePreviousDateRange($range['start'], $range['end']);
-        $prevSales = $this->metricRegistry->computeAccrualDailySales(
+        $prevSales = $precomputedPrevSales ?? $this->metricRegistry->computeAccrualDailySales(
             $prevRange['start'], $prevRange['end'], $storeId, $tenantId, $companyId
         );
 
@@ -232,13 +237,15 @@ class DashboardOverviewQueryService
             $query->where('o.store_id', $storeId);
         }
 
-        $records = (clone $query)->select(
+        // Single-pass grouped query (replaces two identical orders × payments joins)
+        $dailyRecords = $query->select(
+            'o.order_date',
             'p.payment_method',
-            DB::raw('COUNT(*) as tx_count'),
-            DB::raw('COALESCE(SUM(p.amount), 0) as total_amount')
-        )->groupBy('p.payment_method')->get();
+            DB::raw('COUNT(*) as day_payments'),
+            DB::raw('COUNT(DISTINCT o.id) as day_tx'),
+            DB::raw('COALESCE(SUM(p.amount), 0) as day_amount')
+        )->groupBy('o.order_date', 'p.payment_method')->get();
 
-        $totalAll = (float) $records->sum('total_amount');
         $categories = ['QRIS', 'Card / EDC', 'Cash', 'Bank Transfer / Invoice'];
         $methodMap = [
             'qris' => 'QRIS',
@@ -253,10 +260,22 @@ class DashboardOverviewQueryService
         ];
 
         $agg = array_fill_keys($categories, ['count' => 0, 'amount' => 0.0]);
-        foreach ($records as $r) {
-            $cat = $methodMap[strtolower((string) $r->payment_method)] ?? 'Cash';
-            $agg[$cat]['count'] += (int) $r->tx_count;
-            $agg[$cat]['amount'] += (float) $r->total_amount;
+        $dailyMap = [];
+        $totalAll = 0.0;
+
+        foreach ($dailyRecords as $dr) {
+            $cat = $methodMap[strtolower((string) $dr->payment_method)] ?? 'Cash';
+            $amt = (float) $dr->day_amount;
+            $payCount = (int) $dr->day_payments;
+
+            $agg[$cat]['count'] += $payCount;
+            $agg[$cat]['amount'] += $amt;
+            $totalAll += $amt;
+
+            $dailyMap[$dr->order_date][$cat] = [
+                'amount' => ($dailyMap[$dr->order_date][$cat]['amount'] ?? 0.0) + $amt,
+                'tx' => ($dailyMap[$dr->order_date][$cat]['tx'] ?? 0) + (int) $dr->day_tx,
+            ];
         }
 
         $items = [];
@@ -269,23 +288,6 @@ class DashboardOverviewQueryService
                 'amount' => $amt,
                 'amount_formatted' => 'Rp '.number_format($amt, 0, ',', '.'),
                 'share_pct' => $totalAll > 0 ? round(($amt / $totalAll) * 100, 1) : 0.0,
-            ];
-        }
-
-        // Compute daily stacked series for the vertical stacked bar chart (matching Canvas)
-        $dailyRecords = (clone $query)->select(
-            'o.order_date',
-            'p.payment_method',
-            DB::raw('COALESCE(SUM(p.amount), 0) as day_amount'),
-            DB::raw('COUNT(DISTINCT o.id) as day_tx')
-        )->groupBy('o.order_date', 'p.payment_method')->get();
-
-        $dailyMap = [];
-        foreach ($dailyRecords as $dr) {
-            $cat = $methodMap[strtolower((string) $dr->payment_method)] ?? 'Cash';
-            $dailyMap[$dr->order_date][$cat] = [
-                'amount' => (float) $dr->day_amount,
-                'tx' => (int) $dr->day_tx,
             ];
         }
 
@@ -327,6 +329,29 @@ class DashboardOverviewQueryService
     }
 
     /**
+     * @return array<string, float>
+     */
+    public function computeDailyCogsMap(int $tenantId, Carbon $start, Carbon $end, ?int $storeId): array
+    {
+        $cogsQuery = DB::table('order_items as oi')
+            ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
+            ->leftJoin('products as p', 'oi.product_id', '=', 'p.id')
+            ->where('o.tenant_id', $tenantId)
+            ->whereBetween('o.order_date', [$start->toDateString(), $end->toDateString()])
+            ->whereIn('o.order_status', ['paid', 'completed']);
+
+        if ($storeId !== null) {
+            $cogsQuery->where('o.store_id', $storeId);
+        }
+
+        return $cogsQuery->select('o.order_date', DB::raw('SUM(oi.qty * COALESCE(NULLIF(oi.hpp_snapshot, 0), p.standard_cost, 0)) as day_cogs'))
+            ->groupBy('o.order_date')
+            ->pluck('day_cogs', 'order_date')
+            ->map(fn ($v) => (float) $v)
+            ->all();
+    }
+
+    /**
      * Section C1: Profitability & Margin % Dual-Axis Combo Chart Data.
      *
      * @return array<string, mixed>
@@ -336,14 +361,16 @@ class DashboardOverviewQueryService
         ?int $storeId,
         string $period = '30d',
         bool $hasMarginPermission = true,
-        ?int $companyId = null
+        ?int $companyId = null,
+        ?array $precomputedDailySales = null,
+        ?array $precomputedDailyCogs = null
     ): array {
         if (! $hasMarginPermission) {
             return ['labels' => [], 'gross_profit_series' => [], 'margin_pct_series' => []];
         }
 
         $range = $this->resolveDateRange($period);
-        $dailySales = $this->metricRegistry->computeAccrualDailySales(
+        $dailySales = $precomputedDailySales ?? $this->metricRegistry->computeAccrualDailySales(
             $range['start'], $range['end'], $storeId, $tenantId, $companyId
         );
 
@@ -353,17 +380,7 @@ class DashboardOverviewQueryService
         }
 
         // Daily COGS lookup using products.standard_cost fallback
-        $cogsQuery = DB::table('order_items as oi')
-            ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
-            ->leftJoin('products as p', 'oi.product_id', '=', 'p.id')
-            ->where('o.tenant_id', $tenantId)
-            ->whereBetween('o.order_date', [$range['start']->toDateString(), $range['end']->toDateString()])
-            ->whereIn('o.order_status', ['paid', 'completed']);
-        if ($storeId !== null) {
-            $cogsQuery->where('o.store_id', $storeId);
-        }
-        $cogsMap = $cogsQuery->select('o.order_date', DB::raw('SUM(oi.qty * COALESCE(NULLIF(oi.hpp_snapshot, 0), p.standard_cost, 0)) as day_cogs'))
-            ->groupBy('o.order_date')->pluck('day_cogs', 'order_date')->all();
+        $cogsMap = $precomputedDailyCogs ?? $this->computeDailyCogsMap($tenantId, $range['start'], $range['end'], $storeId);
 
         $labels = [];
         $profitSeries = [];
@@ -416,9 +433,10 @@ class DashboardOverviewQueryService
         ?int $storeId,
         string $period = '30d',
         bool $hasMarginPermission = true,
-        ?int $companyId = null
+        ?int $companyId = null,
+        ?array $precomputedKpis = null
     ): array {
-        $k = $this->getKpis($tenantId, $storeId, $period, $hasMarginPermission, $companyId);
+        $k = $precomputedKpis ?? $this->getKpis($tenantId, $storeId, $period, $hasMarginPermission, $companyId);
         $gross = (float) ($k['gross_revenue'] ?? 0.0);
         $disc = (float) ($k['total_discounts'] ?? 0.0);
         $ret = (float) ($k['sales_returns'] ?? 0.0);
@@ -446,7 +464,7 @@ class DashboardOverviewQueryService
      *
      * @return array<string, mixed>
      */
-    public function getSalesMix(int $tenantId, ?int $storeId, string $period = '30d', int $limit = 5): array
+    public function getSalesMix(int $tenantId, ?int $storeId, string $period = '30d', int $limit = 5, ?array $precomputedPaymentMethods = null): array
     {
         $range = $this->resolveDateRange($period);
         $catQ = DB::table('order_items as oi')
@@ -479,7 +497,9 @@ class DashboardOverviewQueryService
             ];
         }
 
-        return ['by_category' => $byCategory, 'by_payment_method' => $this->getPaymentMethodBreakdown($tenantId, $storeId, $period)['items'] ?? []];
+        $paymentData = $precomputedPaymentMethods ?? $this->getPaymentMethodBreakdown($tenantId, $storeId, $period);
+
+        return ['by_category' => $byCategory, 'by_payment_method' => $paymentData['items'] ?? []];
     }
 
     protected function computeCashCollected(int $tenantId, Carbon $start, Carbon $end, ?int $storeId): string

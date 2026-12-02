@@ -204,13 +204,30 @@ class DiscountManager extends Component
 
     public function render()
     {
-        $discounts = Discount::withCount(['redemptions' => fn ($q) => $q->where('status', DiscountRedemption::STATUS_APPLIED)])
+        $tenantId = app(TenantContext::class)->requireTenantId();
+
+        $discounts = Discount::query()
             ->where(function ($q) {
                 $q->where('name', 'like', '%'.$this->search.'%')
                     ->orWhere('code', 'like', '%'.$this->search.'%');
             })
             ->orderBy('id', 'desc')
             ->paginate(10);
+
+        $discountIds = $discounts->getCollection()->pluck('id')->all();
+        $redemptionCounts = $discountIds !== []
+            ? DiscountRedemption::query()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('discount_id', $discountIds)
+                ->where('status', DiscountRedemption::STATUS_APPLIED)
+                ->selectRaw('discount_id, COUNT(*) as redemptions_count')
+                ->groupBy('discount_id')
+                ->pluck('redemptions_count', 'discount_id')
+            : collect();
+
+        foreach ($discounts->getCollection() as $discount) {
+            $discount->setAttribute('redemptions_count', (int) ($redemptionCounts->get($discount->id) ?? 0));
+        }
 
         return view('livewire.discount-manager', compact('discounts'));
     }

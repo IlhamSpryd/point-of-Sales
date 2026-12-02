@@ -557,34 +557,28 @@ class ShiftService
      */
     public function getCashSummary(Shift $shift): array
     {
-        $cashSales = (int) Payment::leftJoin('orders', 'orders.id', '=', 'payments.order_id')
-            ->where(function ($q) use ($shift) {
-                $q->where('payments.shift_id', $shift->id)
-                    ->orWhere('orders.shift_id', $shift->id);
-            })
-            ->where('payments.payment_method', 'cash')
-            ->whereIn('payments.status', ['captured', 'voided'])
-            ->sum(DB::raw("CASE WHEN payments.status = 'captured' THEN payments.amount ELSE -payments.amount END"));
+        $cashExpr = DB::raw("CASE WHEN payments.status = 'captured' THEN payments.amount ELSE -payments.amount END");
+        $directCashSales = (int) Payment::where('payments.shift_id', $shift->id)
+            ->where('payments.payment_method', 'cash')->whereIn('payments.status', ['captured', 'voided'])
+            ->sum($cashExpr);
+        $orderLinkedCashSales = (int) Payment::join('orders', fn ($j) => $j->on('orders.id', '=', 'payments.order_id')->on('orders.tenant_id', '=', 'payments.tenant_id'))
+            ->where('orders.shift_id', $shift->id)
+            ->where(fn ($q) => $q->whereNull('payments.shift_id')->orWhere('payments.shift_id', '!=', $shift->id))
+            ->where('payments.payment_method', 'cash')->whereIn('payments.status', ['captured', 'voided'])
+            ->sum($cashExpr);
+        $cashSales = $directCashSales + $orderLinkedCashSales;
 
-        $cashIn = (int) CashDrawerMovement::where('shift_id', $shift->id)
-            ->where('type', 'cash_in')
-            ->sum('amount');
-
-        $cashOut = (int) CashDrawerMovement::where('shift_id', $shift->id)
-            ->where('type', 'cash_out')
-            ->sum('amount');
-
+        $movements = CashDrawerMovement::where('shift_id', $shift->id)
+            ->whereIn('type', ['cash_in', 'cash_out'])
+            ->selectRaw('type, COALESCE(SUM(amount), 0) as total')
+            ->groupBy('type')
+            ->pluck('total', 'type');
+        $cashIn = (int) ($movements->get('cash_in') ?? 0);
+        $cashOut = (int) ($movements->get('cash_out') ?? 0);
         $expectedCash = (int) $shift->opening_balance + $cashSales + $cashIn - $cashOut;
         $offlineVariance = app(OrderPaymentTenderService::class)->summarizeShiftOfflineCashVariance($shift);
 
-        return [
-            'cash_sales' => $cashSales,
-            'cash_in' => $cashIn,
-            'cash_out' => $cashOut,
-            'expected_cash' => $expectedCash,
-            'offline_cash_variance' => $offlineVariance['offline_cash_variance'],
-            'offline_variance_orders_count' => $offlineVariance['offline_variance_orders_count'],
-        ];
+        return ['cash_sales' => $cashSales, 'cash_in' => $cashIn, 'cash_out' => $cashOut, 'expected_cash' => $expectedCash] + $offlineVariance;
     }
 
     /**

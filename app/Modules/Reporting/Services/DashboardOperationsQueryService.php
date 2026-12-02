@@ -483,27 +483,53 @@ class DashboardOperationsQueryService
      */
     public function getRecentTransactions(int $tenantId, ?int $storeId, array $filters = [], int $limit = 10, int $page = 1): array
     {
-        $q = DB::table('orders as o')->leftJoin('stores as s', fn ($j) => $j->on('o.store_id', '=', 's.id')->on('o.tenant_id', '=', 's.tenant_id'))
-            ->leftJoin('users as u', fn ($j) => $j->on('o.user_id', '=', 'u.id')->on('o.tenant_id', '=', 'u.tenant_id'))
-            ->leftJoin('customers as c', fn ($j) => $j->on('o.customer_id', '=', 'c.id')->on('o.tenant_id', '=', 'c.tenant_id'))
+        $baseOrders = DB::table('orders as o')
             ->where('o.tenant_id', $tenantId);
         if ($storeId !== null) {
-            $q->where('o.store_id', $storeId);
+            $baseOrders->where('o.store_id', $storeId);
         }
 
-        $total = (clone $q)->count();
-        $records = $q->select('o.id', 'o.order_code', 'o.order_date', 'o.created_at', 'o.order_amount', 'o.payment_method', 'o.order_status',
-            DB::raw("COALESCE(s.name, 'Cabang') as s_name"), DB::raw("COALESCE(u.name, 'Kasir') as u_name"), DB::raw("COALESCE(c.name, 'Pelanggan Umum') as c_name"))
-            ->orderByDesc('o.created_at')->offset(max(0, ($page - 1) * $limit))->limit($limit)->get();
+        $offset = max(0, ($page - 1) * $limit);
+        $rawOrders = (clone $baseOrders)
+            ->select('o.id', 'o.store_id', 'o.user_id', 'o.customer_id', 'o.order_code', 'o.order_date', 'o.created_at', 'o.order_amount', 'o.payment_method', 'o.order_status')
+            ->orderByDesc('o.created_at')
+            ->orderByDesc('o.id')
+            ->offset($offset)
+            ->limit($limit)
+            ->get();
+
+        if ($page === 1 && $rawOrders->count() < $limit) {
+            $total = $rawOrders->count();
+        } else {
+            $countKey = "pos:dash:tx_total:{$tenantId}:".($storeId ?? 'all');
+            $total = (int) \Illuminate\Support\Facades\Cache::remember($countKey, 60, fn (): int => (int) (clone $baseOrders)->count());
+        }
+
+        $storeIds = $rawOrders->pluck('store_id')->filter()->unique()->all();
+        $userIds = $rawOrders->pluck('user_id')->filter()->unique()->all();
+        $customerIds = $rawOrders->pluck('customer_id')->filter()->unique()->all();
+
+        $storesMap = $storeIds !== []
+            ? DB::table('stores')->where('tenant_id', $tenantId)->whereIn('id', $storeIds)->pluck('name', 'id')->all()
+            : [];
+        $usersMap = $userIds !== []
+            ? DB::table('users')->where('tenant_id', $tenantId)->whereIn('id', $userIds)->pluck('name', 'id')->all()
+            : [];
+        $customersMap = $customerIds !== []
+            ? DB::table('customers')->where('tenant_id', $tenantId)->whereIn('id', $customerIds)->pluck('name', 'id')->all()
+            : [];
 
         $items = [];
-        foreach ($records as $r) {
+        foreach ($rawOrders as $r) {
             $amt = (float) $r->order_amount;
             $st = (string) $r->order_status;
             $items[] = [
                 'id' => $r->id, 'order_code' => $r->order_code, 'order_date' => $r->order_date,
-                'date_time' => Carbon::parse($r->created_at)->format('d M Y, H:i'), 'store_name' => $r->s_name,
-                'cashier_name' => $r->u_name, 'customer_name' => $r->c_name, 'payment_method' => strtoupper((string) ($r->payment_method ?? 'CASH')),
+                'date_time' => Carbon::parse($r->created_at)->format('d M Y, H:i'),
+                'store_name' => $storesMap[$r->store_id] ?? 'Cabang',
+                'cashier_name' => $usersMap[$r->user_id] ?? 'Kasir',
+                'customer_name' => $r->customer_id ? ($customersMap[$r->customer_id] ?? 'Pelanggan Umum') : 'Pelanggan Umum',
+                'payment_method' => strtoupper((string) ($r->payment_method ?? 'CASH')),
                 'total' => $amt, 'total_amount' => $amt, 'total_formatted' => 'Rp '.number_format($amt, 0, ',', '.'),
                 'order_status' => $st, 'status' => $st,
                 'badge_variant' => match ($st) {

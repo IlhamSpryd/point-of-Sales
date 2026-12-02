@@ -39,11 +39,30 @@
                     <span class="material-symbols-rounded text-[20px]">keyboard_arrow_down</span>
                 </div>
             </div>
+
+            <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <input type="date"
+                       wire:model.live="startDate"
+                       aria-label="Start Date"
+                       class="h-9 px-2.5 rounded-medium border border-input bg-background text-foreground text-xs font-semibold focus-visible:ring-1 focus-visible:ring-ring outline-none font-sans">
+                <span>-</span>
+                <input type="date"
+                       wire:model.live="endDate"
+                       aria-label="End Date"
+                       class="h-9 px-2.5 rounded-medium border border-input bg-background text-foreground text-xs font-semibold focus-visible:ring-1 focus-visible:ring-ring outline-none font-sans">
+                @if($startDate !== '' || $endDate !== '')
+                    <button type="button"
+                            wire:click="clearDates"
+                            class="h-9 px-2.5 rounded-medium border border-border bg-secondary text-foreground text-xs font-semibold hover:bg-accent transition-colors">
+                        All
+                    </button>
+                @endif
+            </div>
         </x-slot:filters>
     </x-erp.filter-bar>
 
     <x-erp.data-table
-        loading-target="filterIngredient, filterType, startDate, endDate"
+        loading-target="ingredient_id, type, startDate, endDate, clearDates"
         :is-empty="$movements->isEmpty()"
         empty-title="No Movement History"
         empty-description="Stock movement history will appear automatically when transactions, goods receipts, or adjustments occur."

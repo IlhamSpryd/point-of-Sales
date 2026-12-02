@@ -95,10 +95,7 @@ class DashboardController extends Controller
 
         $canSwitchArchetype = count(array_unique($allowedViews)) > 1;
 
-        // 2. Ambil metrik dasar (DashboardService) untuk kompatibilitas penuh komponen yang ada
-        $metrics = $this->dashboardService->getDashboardMetrics();
-
-        // 3. Konteks filter 5-tier
+        // 2. Konteks filter 5-tier
         $storeId = $request->filled('store_id') && is_numeric($request->query('store_id'))
             ? (int) $request->query('store_id')
             : null;
@@ -107,25 +104,33 @@ class DashboardController extends Controller
             : null;
         $period = (string) ($request->query('period') ?? '30d');
 
-        // 4. Pengambilan data spesifik archetype domain services
-        $executiveData = $this->executiveDashboardService->getMetrics($user, $period, $storeId, $companyId);
-        $managerData = $this->managerDashboardService->getMetrics($user, $storeId);
-        $cashierData = $this->cashierWorkspaceService->getWorkspaceData($user);
+        // 3. Pengambilan data HANYA untuk archetype aktif (eliminasi overhead 3 archetype non-aktif & legacy metrics)
+        $executiveData = [];
+        $managerData = [];
+        $cashierData = [];
 
-        // 5. Daftar cabang aktif untuk modal target cabang
+        if ($activeArchetype === 'branch_ops') {
+            $managerData = $this->managerDashboardService->getMetrics($user, $storeId);
+        } elseif (in_array($activeArchetype, ['cashier_workspace', 'cashier'], true)) {
+            $cashierData = $this->cashierWorkspaceService->getWorkspaceData($user);
+        } else {
+            $executiveData = $this->executiveDashboardService->getMetrics($user, $period, $storeId, $companyId);
+        }
+
+        // 4. Daftar cabang aktif untuk modal target cabang
         $availableStores = Store::where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
 
-        return view('dashboard', array_merge($metrics, [
+        return view('dashboard', [
             'activeArchetype' => $activeArchetype,
             'canSwitchArchetype' => $canSwitchArchetype,
             'executiveData' => $executiveData,
             'managerData' => $managerData,
             'cashierData' => $cashierData,
             'availableStores' => $availableStores,
-        ]));
+        ]);
     }
 
     /**

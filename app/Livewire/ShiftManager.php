@@ -281,7 +281,7 @@ class ShiftManager extends Component
         }
         $occupiedDeviceIds = $occupiedQuery->pluck('device_id')->map(fn ($id) => (int) $id)->toArray();
 
-        $userQuery = User::query();
+        $userQuery = User::query()->with('role');
         if ($tenantId !== null) {
             $userQuery->where('tenant_id', $tenantId);
         }

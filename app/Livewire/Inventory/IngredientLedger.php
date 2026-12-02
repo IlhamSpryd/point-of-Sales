@@ -7,6 +7,7 @@ use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\IngredientStockMovement;
 use App\Platform\Authorization\AbilityEvaluator;
 use App\Platform\Authorization\Scope;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -34,13 +35,44 @@ class IngredientLedger extends Component
     #[Url(history: true)]
     public string $type = '';
 
-    public function updatingIngredientId()
+    #[Url(history: true)]
+    public string $startDate = '';
+
+    #[Url(history: true)]
+    public string $endDate = '';
+
+    public function mount(): void
+    {
+        if ($this->startDate === '' && $this->endDate === '') {
+            $this->startDate = now()->subDays(29)->toDateString();
+            $this->endDate = now()->toDateString();
+        }
+    }
+
+    public function updatingIngredientId(): void
     {
         $this->resetPage();
     }
 
-    public function updatingType()
+    public function updatingType(): void
     {
+        $this->resetPage();
+    }
+
+    public function updatingStartDate(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatingEndDate(): void
+    {
+        $this->resetPage();
+    }
+
+    public function clearDates(): void
+    {
+        $this->startDate = '';
+        $this->endDate = '';
         $this->resetPage();
     }
 
@@ -55,14 +87,21 @@ class IngredientLedger extends Component
             : IngredientStockMovement::query();
 
         $movements = $query->with('ingredient')
-            ->when($this->ingredient_id, function ($query) {
+            ->when($this->ingredient_id !== '', function ($query) {
                 $query->where('ingredient_id', $this->ingredient_id);
             })
-            ->when($this->type, function ($query) {
+            ->when($this->type !== '', function ($query) {
                 $query->where('type', $this->type);
             })
-            ->latest('created_at')
-            ->paginate(15);
+            ->when($this->startDate !== '', function ($query) {
+                $query->where('created_at', '>=', Carbon::parse($this->startDate)->startOfDay());
+            })
+            ->when($this->endDate !== '', function ($query) {
+                $query->where('created_at', '<=', Carbon::parse($this->endDate)->endOfDay());
+            })
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->simplePaginate(15);
 
         return view('livewire.inventory.ingredient-ledger', [
             'movements' => $movements,

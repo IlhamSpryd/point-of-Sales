@@ -76,6 +76,10 @@ class JournalEntryManager extends Component
     public function mount(): void
     {
         $this->postingDate = now()->toDateString();
+        if ($this->dateFrom === '' && $this->dateTo === '') {
+            $this->dateFrom = now()->subDays(29)->toDateString();
+            $this->dateTo = now()->toDateString();
+        }
     }
 
     public function updatedSearch(): void
@@ -310,11 +314,11 @@ class JournalEntryManager extends Component
         }
 
         if ($this->dateFrom !== '') {
-            $query->whereDate('posting_date', '>=', $this->dateFrom);
+            $query->where('posting_date', '>=', $this->dateFrom);
         }
 
         if ($this->dateTo !== '') {
-            $query->whereDate('posting_date', '<=', $this->dateTo);
+            $query->where('posting_date', '<=', $this->dateTo);
         }
 
         $journals = $query->orderByDesc('posting_date')->orderByDesc('id')->paginate(15);

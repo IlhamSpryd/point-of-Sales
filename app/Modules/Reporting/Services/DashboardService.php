@@ -9,7 +9,6 @@ use App\Modules\Catalog\Contracts\CatalogLookupInterface;
 use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\IngredientRestockForecast;
 use App\Modules\Organization\Contracts\OrganizationLookupInterface;
-use App\Modules\Reporting\Services\Analytics\RestockPredictionService;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\OrderItem;
 use App\Modules\Sales\Models\Payment;
@@ -83,56 +82,70 @@ class DashboardService
             $lastMonth = $lastMonthDate->month;
             $lastYear = $lastMonthDate->year;
 
-            // 2. Query agregasi KPI
+            $monthStart = $now->copy()->startOfMonth();
+            $monthEnd = $now->copy()->endOfMonth();
+            $lastMonthStart = $lastMonthDate->copy()->startOfMonth();
+            $lastMonthEnd = $lastMonthDate->copy()->endOfMonth();
+
+            // 2. Query agregasi KPI (pisahkan range bulan berjalan/lalu agar index created_at terpakai)
             $kpi = (clone $orderQuery)->whereIn('order_status', $paidStatuses)
                 ->selectRaw("
                     COALESCE(SUM(order_amount), 0) as total_earnings,
                     COUNT(*) as total_orders,
-                    COALESCE(SUM(CASE WHEN MONTH(created_at) = ? AND YEAR(created_at) = ? THEN order_amount ELSE 0 END), 0) as this_month_earnings,
-                    COALESCE(SUM(CASE WHEN MONTH(created_at) = ? AND YEAR(created_at) = ? THEN order_amount ELSE 0 END), 0) as last_month_earnings,
-                    SUM(CASE WHEN MONTH(created_at) = ? AND YEAR(created_at) = ? THEN 1 ELSE 0 END) as this_month_orders,
-                    SUM(CASE WHEN MONTH(created_at) = ? AND YEAR(created_at) = ? THEN 1 ELSE 0 END) as last_month_orders,
                     SUM(CASE WHEN payment_method = 'cash' THEN 1 ELSE 0 END) as cash_orders,
                     SUM(CASE WHEN payment_method = 'qris' THEN 1 ELSE 0 END) as qris_orders,
                     SUM(CASE WHEN payment_method = 'ewallet' THEN 1 ELSE 0 END) as ewallet_orders,
                     SUM(CASE WHEN payment_method = 'card' THEN 1 ELSE 0 END) as card_orders
-                ", [$thisMonth, $thisYear, $lastMonth, $lastYear, $thisMonth, $thisYear, $lastMonth, $lastYear])
+                ")
                 ->first();
 
-            /** @var object{total_earnings: float|int|string, total_orders: int, this_month_earnings: float|int|string, last_month_earnings: float|int|string, this_month_orders: int, last_month_orders: int, cash_orders: int, qris_orders: int, ewallet_orders: int, card_orders: int} $kpi */
+            $monthWindowKpi = (clone $orderQuery)->whereIn('order_status', $paidStatuses)
+                ->whereBetween('created_at', [$lastMonthStart, $monthEnd])
+                ->selectRaw('
+                    COALESCE(SUM(CASE WHEN created_at >= ? AND created_at <= ? THEN order_amount ELSE 0 END), 0) as this_month_earnings,
+                    COALESCE(SUM(CASE WHEN created_at >= ? AND created_at <= ? THEN order_amount ELSE 0 END), 0) as last_month_earnings,
+                    SUM(CASE WHEN created_at >= ? AND created_at <= ? THEN 1 ELSE 0 END) as this_month_orders,
+                    SUM(CASE WHEN created_at >= ? AND created_at <= ? THEN 1 ELSE 0 END) as last_month_orders
+                ', [$monthStart, $monthEnd, $lastMonthStart, $lastMonthEnd, $monthStart, $monthEnd, $lastMonthStart, $lastMonthEnd])
+                ->first();
+
+            /** @var object{total_earnings: float|int|string, total_orders: int, cash_orders: int, qris_orders: int, ewallet_orders: int, card_orders: int} $kpi */
             $kpi = $kpi ?? (object) [
                 'total_earnings' => 0,
                 'total_orders' => 0,
-                'this_month_earnings' => 0,
-                'last_month_earnings' => 0,
-                'this_month_orders' => 0,
-                'last_month_orders' => 0,
                 'cash_orders' => 0,
                 'qris_orders' => 0,
                 'ewallet_orders' => 0,
                 'card_orders' => 0,
             ];
+            $thisMonthEarnings = (float) ($monthWindowKpi->this_month_earnings ?? 0);
+            $lastMonthEarnings = (float) ($monthWindowKpi->last_month_earnings ?? 0);
+            $thisMonthOrders = (int) ($monthWindowKpi->this_month_orders ?? 0);
+            $lastMonthOrders = (int) ($monthWindowKpi->last_month_orders ?? 0);
 
             $totalEarnings = (float) $kpi->total_earnings;
             $totalOrders = (int) $kpi->total_orders;
             $catalogCounts = $this->catalogLookup->getActiveAndLowStockProductCounts();
             $productsCount = $catalogCounts['active_count'];
 
-            $earningsDeltaPercent = (float) $kpi->last_month_earnings > 0
-                ? round((((float) $kpi->this_month_earnings - (float) $kpi->last_month_earnings) / (float) $kpi->last_month_earnings) * 100, 1)
+            $earningsDeltaPercent = $lastMonthEarnings > 0
+                ? round((($thisMonthEarnings - $lastMonthEarnings) / $lastMonthEarnings) * 100, 1)
                 : null;
-            $ordersDeltaPercent = (int) $kpi->last_month_orders > 0
-                ? round((((int) $kpi->this_month_orders - (int) $kpi->last_month_orders) / (int) $kpi->last_month_orders) * 100, 1)
+            $ordersDeltaPercent = $lastMonthOrders > 0
+                ? round((($thisMonthOrders - $lastMonthOrders) / $lastMonthOrders) * 100, 1)
                 : null;
 
             $lowStockCount = $catalogCounts['low_stock_count'];
             $lowStockPercent = $productsCount > 0 ? min(100, round(($lowStockCount / $productsCount) * 100)) : 0;
 
-            $soldThisMonth = (int) ((clone $orderItemQuery)->whereHas('order', function ($query) use ($thisMonth, $thisYear, $paidStatuses) {
-                $query->whereIn('order_status', $paidStatuses)
-                    ->whereMonth('created_at', $thisMonth)
-                    ->whereYear('created_at', $thisYear);
-            })->sum('qty'));
+            $soldThisMonth = (int) ((clone $orderItemQuery)
+                ->join('orders as o', function ($join): void {
+                    $join->on('order_items.order_id', '=', 'o.id')
+                        ->on('order_items.tenant_id', '=', 'o.tenant_id');
+                })
+                ->whereIn('o.order_status', $paidStatuses)
+                ->whereBetween('o.created_at', [$monthStart, $monthEnd])
+                ->sum('order_items.qty'));
 
             $returnedProducts = 0;
             if (Schema::hasTable('order_returns') && Schema::hasTable('order_return_items')) {
@@ -143,8 +156,13 @@ class DashboardService
                     })
                     ->where('orr.tenant_id', $tenantId)
                     ->where('orr.status', 'completed')
-                    ->whereMonth(DB::raw('COALESCE(orr.completed_at, orr.created_at)'), $thisMonth)
-                    ->whereYear(DB::raw('COALESCE(orr.completed_at, orr.created_at)'), $thisYear)
+                    ->where(function ($q) use ($monthStart, $monthEnd): void {
+                        $q->whereBetween('orr.completed_at', [$monthStart, $monthEnd])
+                            ->orWhere(function ($q2) use ($monthStart, $monthEnd): void {
+                                $q2->whereNull('orr.completed_at')
+                                    ->whereBetween('orr.created_at', [$monthStart, $monthEnd]);
+                            });
+                    })
                     ->when($activeStoreId !== null, fn ($q) => $q->where('orr.store_id', $activeStoreId))
                     ->sum('ori.quantity_returned');
             }
@@ -354,16 +372,14 @@ class DashboardService
                 ? round((($quarterEarnings - $prevQuarterEarnings) / $prevQuarterEarnings) * 100, 1)
                 : ($quarterEarnings > 0 ? 100.0 : 0.0);
 
-            // Agregasi pendapatan riil untuk 4 kuartal dalam tahun berjalan
-            $yearStart = $now->copy()->startOfYear();
-            $quarterTotals = [];
-            for ($q = 1; $q <= 4; $q++) {
-                $qStart = $yearStart->copy()->addMonths(($q - 1) * 3)->startOfDay();
-                $qEnd = $qStart->copy()->addMonths(3)->subSecond()->endOfDay();
-                $quarterTotals[$q] = (float) ((clone $orderQuery)
-                    ->whereIn('order_status', $paidStatuses)
-                    ->whereBetween('created_at', [$qStart, $qEnd])
-                    ->sum('order_amount'));
+            // Agregasi pendapatan riil untuk 4 kuartal dari kueri tahunan tunggal (hindari 4 scan tambahan)
+            $quarterTotals = [1 => 0.0, 2 => 0.0, 3 => 0.0, 4 => 0.0];
+            for ($m = 1; $m <= 12; $m++) {
+                $stat = $yearlySalesQuery->get($m);
+                if ($stat) {
+                    $qIdx = (int) ceil($m / 3);
+                    $quarterTotals[$qIdx] += (float) $stat->getAttribute('total');
+                }
             }
 
             $maxQuarter = max(1.0, ...array_values($quarterTotals));
@@ -429,27 +445,13 @@ class DashboardService
                 'total' => $totalPaidOrders,
             ];
 
-            // 6. Prakiraan Restock Bahan Baku
+            // 6. Prakiraan Restock Bahan Baku (TIDAK PERNAH menjalankan recomputeAll sinkron di request HTTP)
             $forecasts = IngredientRestockForecast::query()
                 ->whereHas('ingredient', fn ($q) => $q->where('is_active', true))
                 ->with('ingredient:id,name,unit,current_stock,reorder_level')
                 ->orderByRaw('projected_days_remaining IS NULL, projected_days_remaining ASC')
                 ->take(5)
                 ->get();
-
-            if ($forecasts->isEmpty()) {
-                try {
-                    app(RestockPredictionService::class)->recomputeAll();
-                    $forecasts = IngredientRestockForecast::query()
-                        ->whereHas('ingredient', fn ($q) => $q->where('is_active', true))
-                        ->with('ingredient:id,name,unit,current_stock,reorder_level')
-                        ->orderByRaw('projected_days_remaining IS NULL, projected_days_remaining ASC')
-                        ->take(5)
-                        ->get();
-                } catch (\Throwable $e) {
-                    // Silently ignore prediction compute errors
-                }
-            }
 
             $restockList = [];
             if ($forecasts->isNotEmpty()) {

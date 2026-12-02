@@ -341,7 +341,13 @@ class SalesAndPosMetricProvider
             ")
             ->where('tenant_id', $resolvedTenantId)
             ->where('status', 'completed')
-            ->whereBetween(DB::raw('COALESCE(completed_at, created_at)'), [$startUtc, $endUtc]);
+            ->where(function ($q) use ($startUtc, $endUtc): void {
+                $q->whereBetween('completed_at', [$startUtc, $endUtc])
+                    ->orWhere(function ($q2) use ($startUtc, $endUtc): void {
+                        $q2->whereNull('completed_at')
+                            ->whereBetween('created_at', [$startUtc, $endUtc]);
+                    });
+            });
 
         if ($storeId !== null) {
             $returnsQuery->where('store_id', $storeId);
