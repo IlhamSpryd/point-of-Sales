@@ -11,6 +11,7 @@ use App\Modules\Inventory\Models\ProductStockBalance;
 use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\Role;
+use App\Modules\Organization\Models\Setting;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
@@ -78,6 +79,9 @@ class OfflinePosIdempotentReplayTest extends TestCase
         ]);
 
         app(TenantContext::class)->setStoreId($this->storeA->id);
+
+        Setting::set('tax_rate', '0', 'float');
+        Setting::set('service_charge_rate', '0', 'float');
 
         $roleA = Role::create([
             'tenant_id' => $this->tenantA->id,
@@ -165,6 +169,9 @@ class OfflinePosIdempotentReplayTest extends TestCase
         app(TenantContext::class)->setTenantId($this->tenantA->id);
         app(TenantContext::class)->setCompanyId($this->companyA->id);
         app(TenantContext::class)->setStoreId($this->storeA->id);
+
+        Setting::set('tax_rate', '0', 'float');
+        Setting::set('service_charge_rate', '0', 'float');
     }
 
     /**
