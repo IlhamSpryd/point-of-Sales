@@ -710,12 +710,13 @@ class EnterpriseProductionUatTest extends TestCase
                 [
                     'offline_client_uuid' => $offlineUuid,
                     'payment_method' => 'cash',
-                    'order_amount' => 50000,
-                    'subtotal_amount' => 50000,
-                    'cash_received' => 100000,
-                    'order_change' => 50000,
+                    'order_amount' => 111000,
+                    'subtotal_amount' => 100000,
+                    'tax_amount' => 11000,
+                    'cash_received' => 150000,
+                    'order_change' => 39000,
                     'items' => [
-                        ['product_id' => $product->id, 'quantity' => 2, 'unit_price' => 25000, 'subtotal' => 50000],
+                        ['product_id' => $product->id, 'quantity' => 2, 'unit_price' => 50000, 'subtotal' => 100000],
                     ],
                 ],
             ],

@@ -16,11 +16,16 @@ trait HasUserRelation
     /**
      * @return BelongsTo<User, $this>
      */
-    protected function belongsToUser(?string $foreignKey = null, ?string $ownerKey = null): BelongsTo
+    protected function belongsToUser(?string $foreignKey = null, ?string $ownerKey = null, ?string $relation = null): BelongsTo
     {
         /** @var class-string<User> $model */
         $model = config('auth.providers.users.model', User::class);
 
-        return $this->belongsTo($model, $foreignKey, $ownerKey);
+        if ($relation === null) {
+            $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2);
+            $relation = $trace[1]['function'] ?? 'user';
+        }
+
+        return $this->belongsTo($model, $foreignKey, $ownerKey, $relation);
     }
 }

@@ -365,7 +365,7 @@ class BusinessAutomationFase3Test extends TestCase
                     'offline_client_uuid' => $clientUuid,
                     'order_type' => 'takeaway',
                     'payment_method' => 'cash',
-                    'cash_received' => 250000,
+                    'cash_received' => 300000,
                     'shift_id' => $shift->id,
                     'items' => [
                         [

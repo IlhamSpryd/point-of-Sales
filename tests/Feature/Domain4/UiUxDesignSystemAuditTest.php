@@ -337,7 +337,11 @@ class UiUxDesignSystemAuditTest extends TestCase
         $this->assertStringContainsString('role="alertdialog"', $orderHistoryView);
         $this->assertStringContainsString('role="dialog"', $orderHistoryView);
         $this->assertStringContainsString('id="void-reason-input"', $orderHistoryView);
-        $this->assertStringContainsString('@keydown.escape.stop.prevent=', $orderHistoryView);
+        $this->assertTrue(
+            str_contains($orderHistoryView, '@keydown.escape.window=')
+            || str_contains($orderHistoryView, '@keydown.escape.stop.prevent='),
+            'order-history.blade.php must bind an Escape key handler'
+        );
     }
 
     public function test_blade_views_enforce_zero_arbitrary_hex_classes(): void

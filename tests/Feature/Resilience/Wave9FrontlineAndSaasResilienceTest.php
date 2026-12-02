@@ -12,6 +12,7 @@ use App\Livewire\Kasir\CreateOrder;
 use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\UnitOfMeasure;
+use App\Modules\Organization\Models\Setting;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
@@ -233,6 +234,9 @@ class Wave9FrontlineAndSaasResilienceTest extends TestCase
             'stock' => 100,
             'is_active' => true,
         ]);
+
+        Setting::set('tax_rate', '0', 'float');
+        Setting::set('service_charge_rate', '0', 'float');
 
         $syncService = app(OfflineOrderSyncService::class);
         $clientUuid = (string) Str::uuid();
