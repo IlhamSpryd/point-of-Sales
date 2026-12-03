@@ -53,6 +53,15 @@ function getEchartsThemeTokens() {
     };
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function formatCompactIDR(val) {
     const num = Math.abs(Number(val) || 0);
     if (num >= 1000000000) return (num / 1000000000).toFixed(1).replace('.0', '') + ' M';
@@ -183,22 +192,37 @@ export default function dashboardEcharts(config = {}) {
         },
 
         buildOption(t) {
+            let option;
             switch (this.type) {
                 case 'revenue':
-                    return this.buildRevenueOption(t);
+                    option = this.buildRevenueOption(t);
+                    break;
                 case 'stacked-bar':
-                    return this.buildStackedBarOption(t);
+                    option = this.buildStackedBarOption(t);
+                    break;
                 case 'profitability':
-                    return this.buildProfitabilityOption(t);
+                    option = this.buildProfitabilityOption(t);
+                    break;
                 case 'waterfall':
-                    return this.buildWaterfallOption(t);
+                    option = this.buildWaterfallOption(t);
+                    break;
                 case 'heatmap':
-                    return this.buildHeatmapOption(t);
+                    option = this.buildHeatmapOption(t);
+                    break;
                 case 'sparkline':
-                    return this.buildSparklineOption(t);
+                    option = this.buildSparklineOption(t);
+                    break;
                 default:
-                    return this.buildRevenueOption(t);
+                    option = this.buildRevenueOption(t);
+                    break;
             }
+            return {
+                ...option,
+                aria: {
+                    enabled: true,
+                    ...(option?.aria || {}),
+                },
+            };
         },
 
         buildRevenueOption(t) {
@@ -224,15 +248,16 @@ export default function dashboardEcharts(config = {}) {
                     extraCssText: 'border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.12); padding: 6px 10px;',
                     formatter: (items) => {
                         if (!items || items.length === 0) return '';
-                        let out = `<div class="font-semibold text-xs mb-1.5">${items[0].axisValue}</div>`;
+                        let out = `<div class="font-semibold text-xs mb-1.5">${escapeHtml(items[0].axisValue)}</div>`;
                         items.forEach(it => {
                             const val = Number(it.value) || 0;
                             const formatted = 'Rp ' + Math.round(val).toLocaleString('id-ID');
+                            const color = escapeHtml(it.color);
                             out += `
                                 <div class="flex items-center justify-between gap-4 text-xs py-0.5">
-                                    <span class="flex items-center gap-1.5" style="color: ${it.color}">
-                                        <span class="w-1.5 h-1.5 rounded-full" style="background: ${it.color}"></span>
-                                        ${it.seriesName}
+                                    <span class="flex items-center gap-1.5" style="color: ${color}">
+                                        <span class="w-1.5 h-1.5 rounded-full" style="background: ${color}"></span>
+                                        ${escapeHtml(it.seriesName)}
                                     </span>
                                     <span class="font-semibold tabular-nums">${formatted}</span>
                                 </div>
@@ -345,7 +370,7 @@ export default function dashboardEcharts(config = {}) {
                     extraCssText: 'border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); padding: 10px 12px;',
                     formatter: (items) => {
                         if (!items || items.length === 0) return '';
-                        let out = `<div class="font-semibold text-xs mb-1.5">${items[0].axisValue}</div>`;
+                        let out = `<div class="font-semibold text-xs mb-1.5">${escapeHtml(items[0].axisValue)}</div>`;
                         let total = 0;
                         items.forEach(it => {
                             const val = Number(it.value) || 0;
@@ -353,11 +378,12 @@ export default function dashboardEcharts(config = {}) {
                             const formatted = isTx
                                 ? `${Math.round(val).toLocaleString('id-ID')} tx`
                                 : `Rp ${Math.round(val).toLocaleString('id-ID')}`;
+                            const color = escapeHtml(it.color);
                             out += `
                                 <div class="flex items-center justify-between gap-4 text-xs py-0.5">
-                                    <span class="flex items-center gap-1.5" style="color: ${it.color}">
-                                        <span class="w-2 h-2 rounded-full" style="background: ${it.color}"></span>
-                                        ${it.seriesName}
+                                    <span class="flex items-center gap-1.5" style="color: ${color}">
+                                        <span class="w-2 h-2 rounded-full" style="background: ${color}"></span>
+                                        ${escapeHtml(it.seriesName)}
                                     </span>
                                     <span class="font-semibold tabular-nums">${formatted}</span>
                                 </div>
@@ -446,17 +472,18 @@ export default function dashboardEcharts(config = {}) {
                     extraCssText: 'border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); padding: 10px 12px;',
                     formatter: (items) => {
                         if (!items || items.length === 0) return '';
-                        let out = `<div class="font-semibold text-xs mb-1.5">${items[0].axisValue}</div>`;
+                        let out = `<div class="font-semibold text-xs mb-1.5">${escapeHtml(items[0].axisValue)}</div>`;
                         items.forEach(it => {
-                            const isPct = it.seriesName.includes('Margin');
+                            const isPct = String(it.seriesName || '').includes('Margin');
                             const formatted = isPct
                                 ? `${Number(it.value).toFixed(1)}%`
                                 : `Rp ${Math.round(Number(it.value) || 0).toLocaleString('id-ID')}`;
+                            const color = escapeHtml(it.color);
                             out += `
                                 <div class="flex items-center justify-between gap-4 text-xs py-0.5">
-                                    <span class="flex items-center gap-1.5" style="color: ${it.color}">
-                                        <span class="w-2 h-2 rounded-full" style="background: ${it.color}"></span>
-                                        ${it.seriesName}
+                                    <span class="flex items-center gap-1.5" style="color: ${color}">
+                                        <span class="w-2 h-2 rounded-full" style="background: ${color}"></span>
+                                        ${escapeHtml(it.seriesName)}
                                     </span>
                                     <span class="font-semibold tabular-nums">${formatted}</span>
                                 </div>
@@ -584,7 +611,7 @@ export default function dashboardEcharts(config = {}) {
                         const st = steps[it.dataIndex];
                         const val = Number(st?.amount) || 0;
                         return `
-                            <div class="font-semibold text-xs mb-1">${it.name}</div>
+                            <div class="font-semibold text-xs mb-1">${escapeHtml(it.name)}</div>
                             <div class="text-xs tabular-nums font-bold" style="color: ${val < 0 ? t.cogsColor : t.accentColor}">
                                 Rp ${Math.round(val).toLocaleString('id-ID')}
                             </div>
@@ -669,9 +696,9 @@ export default function dashboardEcharts(config = {}) {
                     formatter: (params) => {
                         const h = hours[params.data[0]];
                         const day = days[params.data[1]];
-                        const v = params.data[2];
+                        const v = Number(params.data[2]) || 0;
                         return `
-                            <div class="font-semibold text-xs mb-0.5">${day}, ${h} WIB</div>
+                            <div class="font-semibold text-xs mb-0.5">${escapeHtml(day)}, ${escapeHtml(h)} WIB</div>
                             <div class="text-xs"><strong class="tabular-nums font-bold">${v}</strong> transaksi</div>
                             <div class="mt-1 text-[10px] text-muted-foreground border-t border-border pt-0.5">Klik sel jam untuk melihat tiket pesanan</div>
                         `;

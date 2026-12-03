@@ -29,9 +29,45 @@
         </div>
         
         <div class="flex items-center gap-3">
-            <div class="hidden md:flex items-center gap-2 px-3 py-1.5 bg-secondary border border-border rounded-lg shadow-sm text-sm font-bold">
-                <span class="w-2 h-2 rounded-full bg-positive animate-pulse"></span>
-                Connected
+            <div
+                x-data="{
+                    state: navigator.onLine ? (window.Echo?.connector?.pusher?.connection?.state === 'connected' ? 'connected' : (window.Echo ? 'reconnecting' : 'polling')) : 'offline',
+                    get label() {
+                        if (this.state === 'connected') return 'Connected';
+                        if (this.state === 'reconnecting') return 'Reconnecting';
+                        if (this.state === 'polling') return 'Polling (30s)';
+                        return 'Offline';
+                    },
+                    get dotClass() {
+                        if (this.state === 'connected') return 'bg-positive animate-pulse';
+                        if (this.state === 'reconnecting') return 'bg-warning animate-pulse';
+                        if (this.state === 'polling') return 'bg-info';
+                        return 'bg-destructive';
+                    },
+                    syncBrowserConnectivity() {
+                        if (!navigator.onLine) {
+                            this.state = 'offline';
+                        } else if (!window.Echo) {
+                            this.state = 'polling';
+                        } else {
+                            const raw = window.Echo?.connector?.pusher?.connection?.state;
+                            if (raw === 'connected') this.state = 'connected';
+                            else if (raw === 'connecting' || raw === 'initialized') this.state = 'reconnecting';
+                            else this.state = 'offline';
+                        }
+                    }
+                }"
+                @online.window="syncBrowserConnectivity()"
+                @offline.window="state = 'offline'"
+                @kds-echo-status.window="if ($event.detail?.state) state = $event.detail.state"
+                data-testid="kds-connection-badge"
+                :data-connection-state="state"
+                role="status"
+                aria-live="polite"
+                class="hidden md:flex items-center gap-2 px-3 py-1.5 bg-secondary border border-border rounded-lg shadow-sm text-sm font-bold"
+            >
+                <span class="w-2 h-2 rounded-full" :class="dotClass" aria-hidden="true"></span>
+                <span x-text="label">Polling (30s)</span>
             </div>
             <div class="px-3 py-1.5 bg-primary text-card-foreground rounded-lg text-sm font-bold tabular-nums shadow-sm">
                 {{ now()->format('H:i') }}

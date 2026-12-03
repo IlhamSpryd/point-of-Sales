@@ -59,29 +59,49 @@
     x-data="{
         modalOpen: @if($cleanWireModel) $wire.entangle(@js($cleanWireModel), true) @else @js($initialOpenState) @endif,
         modalId: @js($modalId),
+        _hasScrollLock: false,
+        syncScrollLock(isOpen) {
+            if (!window.__apeironAcquireScrollLock) {
+                window.__apeironScrollLockCount = window.__apeironScrollLockCount || 0;
+                window.__apeironAcquireScrollLock = () => {
+                    window.__apeironScrollLockCount = (window.__apeironScrollLockCount || 0) + 1;
+                    document.body.style.overflow = 'hidden';
+                };
+                window.__apeironReleaseScrollLock = () => {
+                    window.__apeironScrollLockCount = Math.max(0, (window.__apeironScrollLockCount || 0) - 1);
+                    if (window.__apeironScrollLockCount === 0) {
+                        document.body.style.overflow = '';
+                    }
+                };
+            }
+            if (isOpen && !this._hasScrollLock) {
+                this._hasScrollLock = true;
+                window.__apeironAcquireScrollLock();
+            } else if (!isOpen && this._hasScrollLock) {
+                this._hasScrollLock = false;
+                window.__apeironReleaseScrollLock();
+            }
+        },
         closeModal() {
             this.modalOpen = false;
             @if ($safeOnClose)
                 {!! $safeOnClose !!}
             @endif
+        },
+        destroy() {
+            this.syncScrollLock(false);
         }
     }"
     x-modelable="modalOpen"
     {{ $attributes->whereStartsWith('x-model') }}
     x-init="
-        if (this.modalOpen) {
-            document.body.style.overflow = 'hidden';
-        }
-        $watch('modalOpen', function (value) {
-            if (value) {
-                document.body.style.overflow = 'hidden';
-            } else {
-                document.body.style.overflow = '';
-            }
+        syncScrollLock(Boolean(modalOpen));
+        $watch('modalOpen', (value) => {
+            syncScrollLock(Boolean(value));
         });
         if (typeof $cleanup === 'function') {
-            $cleanup(function () {
-                document.body.style.overflow = '';
+            $cleanup(() => {
+                syncScrollLock(false);
             });
         }
     "
@@ -107,6 +127,7 @@
             class="fixed inset-0 flex h-dvh w-screen items-center justify-center"
             style="z-index: {{ $zIndex }}"
         >
+            <span class="sr-only" aria-live="polite" x-text="modalOpen ? ((modalId || 'Dialog') + ' opened') : ''"></span>
             <div
                 x-show="typeof modalOpen !== 'undefined' && modalOpen"
                 @if (! $instant)

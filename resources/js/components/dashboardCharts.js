@@ -63,6 +63,31 @@ export function formatPercent(num) {
 }
 
 /**
+ * Escape HTML special characters for safe fallback formatting.
+ */
+export function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function appendSvgText(parent, { x, y, textAnchor, className, text }) {
+    if (!parent) return;
+    const el = document.createElementNS(SVG_NS, 'text');
+    el.setAttribute('x', String(x));
+    el.setAttribute('y', String(y));
+    if (textAnchor) el.setAttribute('text-anchor', textAnchor);
+    if (className) el.setAttribute('class', className);
+    el.textContent = String(text ?? '');
+    parent.appendChild(el);
+}
+
+/**
  * Color token resolver ensuring strict design token compliance
  */
 export function resolveColorToken(token, fallbackIndex = 0) {
@@ -88,7 +113,16 @@ export function resolveColorToken(token, fallbackIndex = 0) {
         success: 'var(--chart-accent, #10A37F)',
     };
 
-    return tokenMap[token] || token || palette[fallbackIndex % palette.length];
+    if (tokenMap[token]) {
+        return tokenMap[token];
+    }
+
+    const raw = String(token).trim();
+    if (/^(?:var\(--[a-zA-Z0-9_-]+(?:\s*,\s*#[0-9a-fA-F]{3,8})?\)|#[0-9a-fA-F]{3,8}|currentColor)$/.test(raw)) {
+        return raw;
+    }
+
+    return palette[fallbackIndex % palette.length];
 }
 
 /**
@@ -489,26 +523,44 @@ export default function dashboardChart(config = {}) {
         updateTooltip(index, label) {
             if (!this.tipEl) return;
 
-            let content = `<div class="font-semibold text-foreground mb-1.5 pb-1 border-b border-border">${label}</div>`;
+            const fragment = document.createDocumentFragment();
+
+            const header = document.createElement('div');
+            header.className = 'font-semibold text-foreground mb-1.5 pb-1 border-b border-border';
+            header.textContent = String(label ?? '');
+            fragment.appendChild(header);
+
+            const appendRow = (name, color, formattedValue) => {
+                const row = document.createElement('div');
+                row.className = 'flex items-center justify-between gap-6 py-0.5';
+
+                const left = document.createElement('span');
+                left.className = 'flex items-center gap-1.5 text-muted-foreground';
+
+                const dot = document.createElement('span');
+                dot.className = 'inline-block w-2 h-2 rounded-full shrink-0';
+                dot.style.backgroundColor = color;
+
+                left.appendChild(dot);
+                left.appendChild(document.createTextNode(String(name ?? '')));
+
+                const right = document.createElement('b');
+                right.className = 'font-semibold tabular-nums text-foreground';
+                right.textContent = String(formattedValue ?? '');
+
+                row.appendChild(left);
+                row.appendChild(right);
+                fragment.appendChild(row);
+            };
 
             if (this.type === 'line' || this.type === 'stacked-bar') {
                 const series = this.chartData.series || [];
-                content += series
-                    .map((s, sIdx) => {
-                        const rawVal = s.values ? s.values[index] : 0;
-                        const val = Number.isFinite(Number(rawVal)) ? Number(rawVal) : 0;
-                        const col = resolveColorToken(s.colorToken, sIdx);
-                        return `
-                            <div class="flex items-center justify-between gap-6 py-0.5">
-                                <span class="flex items-center gap-1.5 text-muted-foreground">
-                                    <span class="inline-block w-2 h-2 rounded-full shrink-0" style="background-color: ${col}"></span>
-                                    ${s.name || 'Series'}
-                                </span>
-                                <b class="font-semibold tabular-nums text-foreground">${this.formatValue(val)}</b>
-                            </div>
-                        `;
-                    })
-                    .join('');
+                series.forEach((s, sIdx) => {
+                    const rawVal = s.values ? s.values[index] : 0;
+                    const val = Number.isFinite(Number(rawVal)) ? Number(rawVal) : 0;
+                    const col = resolveColorToken(s.colorToken, sIdx);
+                    appendRow(s.name || 'Series', col, this.formatValue(val));
+                });
             } else if (this.type === 'combo') {
                 const bSeries = this.chartData.barSeries;
                 const lSeries = this.chartData.lineSeries;
@@ -516,33 +568,17 @@ export default function dashboardChart(config = {}) {
                     const rawBVal = bSeries.values?.[index] ?? 0;
                     const bVal = Number.isFinite(Number(rawBVal)) ? Number(rawBVal) : 0;
                     const bCol = resolveColorToken(bSeries.colorToken, 0);
-                    content += `
-                        <div class="flex items-center justify-between gap-6 py-0.5">
-                            <span class="flex items-center gap-1.5 text-muted-foreground">
-                                <span class="inline-block w-2 h-2 rounded-full shrink-0" style="background-color: ${bCol}"></span>
-                                ${bSeries.name || 'Bar'}
-                            </span>
-                            <b class="font-semibold tabular-nums text-foreground">${formatIDR(bVal)}</b>
-                        </div>
-                    `;
+                    appendRow(bSeries.name || 'Bar', bCol, formatIDR(bVal));
                 }
                 if (lSeries) {
                     const rawLVal = lSeries.values?.[index] ?? 0;
                     const lVal = Number.isFinite(Number(rawLVal)) ? Number(rawLVal) : 0;
                     const lCol = resolveColorToken(lSeries.colorToken, 1);
-                    content += `
-                        <div class="flex items-center justify-between gap-6 py-0.5">
-                            <span class="flex items-center gap-1.5 text-muted-foreground">
-                                <span class="inline-block w-2 h-2 rounded-full shrink-0" style="background-color: ${lCol}"></span>
-                                ${lSeries.name || 'Margin'}
-                            </span>
-                            <b class="font-semibold tabular-nums text-foreground">${formatPercent(lVal)}</b>
-                        </div>
-                    `;
+                    appendRow(lSeries.name || 'Margin', lCol, formatPercent(lVal));
                 }
             }
 
-            this.tipEl.innerHTML = content;
+            this.tipEl.replaceChildren(fragment);
             this.tipEl.classList.remove('hidden');
 
             // Position tooltip dynamically
@@ -694,7 +730,14 @@ export default function dashboardChart(config = {}) {
             this.svgEl.setAttribute('viewBox', `0 0 ${this.width} ${this.height}`);
 
             if (n === 0 || series.length === 0) {
-                this.svgEl.innerHTML = `<text x="${this.width / 2}" y="${this.height / 2}" text-anchor="middle" class="text-muted-foreground text-xs fill-current">No data available</text>`;
+                this.svgEl.replaceChildren();
+                appendSvgText(this.svgEl, {
+                    x: this.width / 2,
+                    y: this.height / 2,
+                    textAnchor: 'middle',
+                    className: 'text-muted-foreground text-xs fill-current',
+                    text: 'No data available',
+                });
                 return;
             }
 
@@ -703,19 +746,24 @@ export default function dashboardChart(config = {}) {
 
             // 1. Grid lines and Y labels
             let gridHtml = '';
+            const yLabelNodes = [];
             const steps = [0, 0.25, 0.5, 0.75, 1];
             for (const pct of steps) {
                 const y = (padTop + plotH - pct * plotH).toFixed(1);
                 const val = maxVal * pct;
                 const label = this.options.currency ? formatCompactIDR(val) : formatNumber(val);
-                gridHtml += `
-                    <line x1="${padLeft}" x2="${padLeft + plotW}" y1="${y}" y2="${y}" stroke="currentColor" class="text-border" stroke-width="1" stroke-dasharray="3 3" />
-                    <text x="${padLeft - 8}" y="${+y + 4}" text-anchor="end" class="text-muted-foreground text-[11px] font-mono fill-current">${label}</text>
-                `;
+                gridHtml += `<line x1="${padLeft}" x2="${padLeft + plotW}" y1="${y}" y2="${y}" stroke="currentColor" class="text-border" stroke-width="1" stroke-dasharray="3 3" />`;
+                yLabelNodes.push({
+                    x: padLeft - 8,
+                    y: +y + 4,
+                    textAnchor: 'end',
+                    className: 'text-muted-foreground text-[11px] font-mono fill-current',
+                    text: label,
+                });
             }
 
-            // 2. X-axis labels (prevent end-label collisions)
-            let xLabelsHtml = '';
+            // 2. X-axis labels (prevent end-label collisions, rendered strictly via textContent)
+            const xLabelNodes = [];
             const minLabelDist = 72;
             const maxLabels = Math.max(2, Math.floor(plotW / minLabelDist));
             const step = Math.max(1, Math.ceil(n / maxLabels));
@@ -727,9 +775,13 @@ export default function dashboardChart(config = {}) {
                 const shouldPrint = isLast || (isStep && (lastIdx - i) >= Math.ceil(step * 0.65));
                 if (shouldPrint) {
                     const x = padLeft + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
-                    xLabelsHtml += `
-                        <text x="${x.toFixed(1)}" y="${this.height - 8}" text-anchor="middle" class="text-muted-foreground text-[11px] font-sans fill-current">${lbl}</text>
-                    `;
+                    xLabelNodes.push({
+                        x: x.toFixed(1),
+                        y: this.height - 8,
+                        textAnchor: 'middle',
+                        className: 'text-muted-foreground text-[11px] font-sans fill-current',
+                        text: lbl,
+                    });
                 }
             });
 
@@ -764,11 +816,15 @@ export default function dashboardChart(config = {}) {
 
             this.svgEl.innerHTML = `
                 <g class="chart-grid">${gridHtml}</g>
-                <g class="chart-x-labels">${xLabelsHtml}</g>
+                <g class="chart-x-labels"></g>
                 <g class="chart-series">${seriesHtml}</g>
                 <g data-chart-hover-layer="true"></g>
                 <rect x="${padLeft}" y="${padTop}" width="${plotW}" height="${plotH}" fill="transparent" class="cursor-crosshair" />
             `;
+            const gridGroup = this.svgEl.querySelector('.chart-grid');
+            const xGroup = this.svgEl.querySelector('.chart-x-labels');
+            yLabelNodes.forEach((item) => appendSvgText(gridGroup, item));
+            xLabelNodes.forEach((item) => appendSvgText(xGroup, item));
         },
 
         renderStackedBarSvg() {
@@ -786,7 +842,14 @@ export default function dashboardChart(config = {}) {
             this.svgEl.setAttribute('viewBox', `0 0 ${this.width} ${this.height}`);
 
             if (n === 0 || series.length === 0) {
-                this.svgEl.innerHTML = `<text x="${this.width / 2}" y="${this.height / 2}" text-anchor="middle" class="text-muted-foreground text-xs fill-current">No data available</text>`;
+                this.svgEl.replaceChildren();
+                appendSvgText(this.svgEl, {
+                    x: this.width / 2,
+                    y: this.height / 2,
+                    textAnchor: 'middle',
+                    className: 'text-muted-foreground text-xs fill-current',
+                    text: 'No data available',
+                });
                 return;
             }
 
@@ -802,19 +865,24 @@ export default function dashboardChart(config = {}) {
 
             // 1. Grid lines and Y labels
             let gridHtml = '';
+            const yLabelNodes = [];
             const steps = [0, 0.25, 0.5, 0.75, 1];
             for (const pct of steps) {
                 const y = (padTop + plotH - pct * plotH).toFixed(1);
                 const val = maxVal * pct;
                 const label = this.options.currency ? formatCompactIDR(val) : formatNumber(val);
-                gridHtml += `
-                    <line x1="${padLeft}" x2="${padLeft + plotW}" y1="${y}" y2="${y}" stroke="currentColor" class="text-border" stroke-width="1" stroke-dasharray="3 3" />
-                    <text x="${padLeft - 8}" y="${+y + 4}" text-anchor="end" class="text-muted-foreground text-[11px] font-mono fill-current">${label}</text>
-                `;
+                gridHtml += `<line x1="${padLeft}" x2="${padLeft + plotW}" y1="${y}" y2="${y}" stroke="currentColor" class="text-border" stroke-width="1" stroke-dasharray="3 3" />`;
+                yLabelNodes.push({
+                    x: padLeft - 8,
+                    y: +y + 4,
+                    textAnchor: 'end',
+                    className: 'text-muted-foreground text-[11px] font-mono fill-current',
+                    text: label,
+                });
             }
 
-            // 2. X-axis labels (prevent end-label collisions)
-            let xLabelsHtml = '';
+            // 2. X-axis labels (prevent end-label collisions, rendered strictly via textContent)
+            const xLabelNodes = [];
             const bw = plotW / n;
             const barW = Math.min(bw * 0.65, 36);
             const minLabelDist = 72;
@@ -828,9 +896,13 @@ export default function dashboardChart(config = {}) {
                 const shouldPrint = isLast || (isStep && (lastIdx - i) >= Math.ceil(step * 0.65));
                 if (shouldPrint) {
                     const cx = padLeft + i * bw + bw / 2;
-                    xLabelsHtml += `
-                        <text x="${cx.toFixed(1)}" y="${this.height - 8}" text-anchor="middle" class="text-muted-foreground text-[11px] font-sans fill-current">${lbl}</text>
-                    `;
+                    xLabelNodes.push({
+                        x: cx.toFixed(1),
+                        y: this.height - 8,
+                        textAnchor: 'middle',
+                        className: 'text-muted-foreground text-[11px] font-sans fill-current',
+                        text: lbl,
+                    });
                 }
             });
 
@@ -860,11 +932,15 @@ export default function dashboardChart(config = {}) {
 
             this.svgEl.innerHTML = `
                 <g class="chart-grid">${gridHtml}</g>
-                <g class="chart-x-labels">${xLabelsHtml}</g>
+                <g class="chart-x-labels"></g>
                 <g class="chart-bars">${barsHtml}</g>
                 <g data-chart-hover-layer="true"></g>
                 <rect x="${padLeft}" y="${padTop}" width="${plotW}" height="${plotH}" fill="transparent" class="cursor-crosshair" />
             `;
+            const gridGroup = this.svgEl.querySelector('.chart-grid');
+            const xGroup = this.svgEl.querySelector('.chart-x-labels');
+            yLabelNodes.forEach((item) => appendSvgText(gridGroup, item));
+            xLabelNodes.forEach((item) => appendSvgText(xGroup, item));
         },
 
         renderComboSvg() {
@@ -881,7 +957,14 @@ export default function dashboardChart(config = {}) {
             this.svgEl.setAttribute('viewBox', `0 0 ${this.width} ${this.height}`);
 
             if (n === 0) {
-                this.svgEl.innerHTML = `<text x="${this.width / 2}" y="${this.height / 2}" text-anchor="middle" class="text-muted-foreground text-xs fill-current">No data available</text>`;
+                this.svgEl.replaceChildren();
+                appendSvgText(this.svgEl, {
+                    x: this.width / 2,
+                    y: this.height / 2,
+                    textAnchor: 'middle',
+                    className: 'text-muted-foreground text-xs fill-current',
+                    text: 'No data available',
+                });
                 return;
             }
 
@@ -895,20 +978,31 @@ export default function dashboardChart(config = {}) {
 
             // 1. Grid lines, Left Y labels (IDR), Right Y labels (Margin %)
             let gridHtml = '';
+            const yLabelNodes = [];
             const steps = [0, 0.25, 0.5, 0.75, 1];
             for (const pct of steps) {
                 const y = (padTop + plotH - pct * plotH).toFixed(1);
                 const bVal = bMax * pct;
                 const lVal = Math.round(pct * 100);
-                gridHtml += `
-                    <line x1="${padLeft}" x2="${padLeft + plotW}" y1="${y}" y2="${y}" stroke="currentColor" class="text-border" stroke-width="1" stroke-dasharray="3 3" />
-                    <text x="${padLeft - 8}" y="${+y + 4}" text-anchor="end" class="text-muted-foreground text-[11px] font-mono fill-current">${formatCompactIDR(bVal)}</text>
-                    <text x="${padLeft + plotW + 8}" y="${+y + 4}" text-anchor="start" class="text-muted-foreground text-[11px] font-mono fill-current">${lVal}%</text>
-                `;
+                gridHtml += `<line x1="${padLeft}" x2="${padLeft + plotW}" y1="${y}" y2="${y}" stroke="currentColor" class="text-border" stroke-width="1" stroke-dasharray="3 3" />`;
+                yLabelNodes.push({
+                    x: padLeft - 8,
+                    y: +y + 4,
+                    textAnchor: 'end',
+                    className: 'text-muted-foreground text-[11px] font-mono fill-current',
+                    text: formatCompactIDR(bVal),
+                });
+                yLabelNodes.push({
+                    x: padLeft + plotW + 8,
+                    y: +y + 4,
+                    textAnchor: 'start',
+                    className: 'text-muted-foreground text-[11px] font-mono fill-current',
+                    text: `${lVal}%`,
+                });
             }
 
-            // 2. X-axis labels (prevent end-label collisions)
-            let xLabelsHtml = '';
+            // 2. X-axis labels (prevent end-label collisions, rendered strictly via textContent)
+            const xLabelNodes = [];
             const bw = plotW / n;
             const barW = Math.min(bw * 0.6, 32);
             const minLabelDist = 72;
@@ -922,9 +1016,13 @@ export default function dashboardChart(config = {}) {
                 const shouldPrint = isLast || (isStep && (lastIdx - i) >= Math.ceil(step * 0.65));
                 if (shouldPrint) {
                     const cx = padLeft + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
-                    xLabelsHtml += `
-                        <text x="${cx.toFixed(1)}" y="${this.height - 8}" text-anchor="middle" class="text-muted-foreground text-[11px] font-sans fill-current">${lbl}</text>
-                    `;
+                    xLabelNodes.push({
+                        x: cx.toFixed(1),
+                        y: this.height - 8,
+                        textAnchor: 'middle',
+                        className: 'text-muted-foreground text-[11px] font-sans fill-current',
+                        text: lbl,
+                    });
                 }
             });
 
@@ -958,12 +1056,16 @@ export default function dashboardChart(config = {}) {
 
             this.svgEl.innerHTML = `
                 <g class="chart-grid">${gridHtml}</g>
-                <g class="chart-x-labels">${xLabelsHtml}</g>
+                <g class="chart-x-labels"></g>
                 <g class="chart-bars">${barsHtml}</g>
                 <g class="chart-line">${lineHtml}</g>
                 <g data-chart-hover-layer="true"></g>
                 <rect x="${padLeft}" y="${padTop}" width="${plotW}" height="${plotH}" fill="transparent" class="cursor-crosshair" />
             `;
+            const gridGroup = this.svgEl.querySelector('.chart-grid');
+            const xGroup = this.svgEl.querySelector('.chart-x-labels');
+            yLabelNodes.forEach((item) => appendSvgText(gridGroup, item));
+            xLabelNodes.forEach((item) => appendSvgText(xGroup, item));
         },
     };
 }

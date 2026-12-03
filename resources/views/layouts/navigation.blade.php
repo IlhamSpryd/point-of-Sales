@@ -71,7 +71,7 @@
         }
     "
     :class="[ isMobile ? (sidebarMobileOpen ? 'fixed inset-y-0 left-0 translate-x-0 shadow-2xl z-40' : 'fixed inset-y-0 left-0 -translate-x-full z-40') : 'relative translate-x-0 z-30', wide ? (isMobile ? 'w-72' : 'w-60') : 'w-14' ]"
-    class="h-full flex flex-col bg-[var(--chrome-surface)] text-shell-foreground select-none overflow-x-hidden transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]">
+    class="h-full flex flex-col bg-chrome-surface text-shell-foreground select-none overflow-x-hidden transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]">
 
     {{-- Header: DEMURE Luxury Brand Logo + Seamless Collapse/Expand Toggle --}}
     <div class="h-14 flex items-center shrink-0 transition-all duration-200" :class="wide ? 'justify-between px-3.5' : 'justify-center px-0'">
@@ -173,7 +173,7 @@
                             :href="$hubUrl"
                             :active="$isActive"
                             :label="$hub->label"
-                            class="w-9 h-9 min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] md:w-9 md:h-9 justify-center rounded-[var(--radius-control)] active:scale-95 focus-visible:ring-inset-0 motion-reduce:transition-none {{ $isActive ? 'bg-accent text-accent-foreground shadow-2xs font-semibold' : '' }}">
+                            class="w-9 h-9 min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] md:w-9 md:h-9 justify-center rounded-control active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-shell-ring motion-reduce:transition-none {{ $isActive ? 'bg-accent text-accent-foreground shadow-2xs font-semibold' : '' }}">
                             <span class="material-symbols-rounded text-[18px] {{ $isActive ? 'text-accent-foreground' : 'text-muted-foreground group-hover:text-foreground' }}" aria-hidden="true">{{ $hub->icon }}</span>
                             <span class="sr-only">{{ $hub->label }}</span>
                         </x-erp.nav-link>
@@ -226,7 +226,7 @@
                                 :href="$hubUrl"
                                 :active="$isActive"
                                 :label="$hub->label"
-                                class="w-9 h-9 min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] md:w-9 md:h-9 justify-center rounded-[var(--radius-control)] active:scale-95 focus-visible:ring-inset-0 motion-reduce:transition-none {{ $isActive ? 'bg-accent text-accent-foreground shadow-2xs font-semibold' : '' }}">
+                                class="w-9 h-9 min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] md:w-9 md:h-9 justify-center rounded-control active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-shell-ring motion-reduce:transition-none {{ $isActive ? 'bg-accent text-accent-foreground shadow-2xs font-semibold' : '' }}">
                                 <span class="material-symbols-rounded text-[18px] {{ $isActive ? 'text-accent-foreground' : 'text-muted-foreground group-hover:text-foreground' }}" aria-hidden="true">{{ $hub->icon }}</span>
                                 <span class="sr-only">{{ $hub->label }}</span>
                             </x-erp.nav-link>

@@ -94,6 +94,14 @@ export default function erpChart({ chartId, options = {} } = {}) {
                     return;
                 }
 
+                if (!this.$refs.container.hasAttribute('role')) {
+                    this.$refs.container.setAttribute('role', 'img');
+                }
+                if (!this.$refs.container.hasAttribute('aria-label')) {
+                    const fallbackLabel = this.chartOptions?.aria?.label || this.chartOptions?.title?.text || 'Analytics chart';
+                    this.$refs.container.setAttribute('aria-label', String(fallbackLabel));
+                }
+
                 // Inisialisasi ECharts murni tanpa dibungkus Proxy Alpine
                 chartInstance = echarts.init(this.$refs.container, null, {
                     renderer: 'canvas',
@@ -137,10 +145,10 @@ export default function erpChart({ chartId, options = {} } = {}) {
                 }
 
                 // Integrasi reaktif dengan event Livewire tanpa reload halaman
-                if (typeof window !== 'undefined' && window.Livewire && chartId) {
+                if (typeof window !== 'undefined' && window.Livewire && chartId && !isDisposed) {
                     if (typeof window.Livewire.on === 'function') {
                         const listenerResult = window.Livewire.on(`update-chart-${chartId}`, (payload) => {
-                            if (chartInstance && payload) {
+                            if (!isDisposed && chartInstance && payload) {
                                 const newOptions = payload.options || payload;
                                 this.chartOptions = newOptions;
                                 chartInstance.setOption(this.applyDesignTokens(newOptions), false);
@@ -149,11 +157,16 @@ export default function erpChart({ chartId, options = {} } = {}) {
 
                         // Livewire 3/4 mengembalikan fungsi unsubscribe
                         if (typeof listenerResult === 'function') {
-                            unsubscribeLivewire = listenerResult;
+                            if (isDisposed) {
+                                listenerResult();
+                            } else {
+                                unsubscribeLivewire = listenerResult;
+                            }
                         }
                     }
                 }
             } catch (err) {
+                this.loading = false;
                 console.error('[erpChart] Failed to initialize dynamic chart:', err);
             }
         },
@@ -201,6 +214,11 @@ export default function erpChart({ chartId, options = {} } = {}) {
             let accent = getVal('--chart-accent', isDark ? '#5EEAD4' : '#0F766E');
 
             const merged = { ...baseOptions };
+
+            merged.aria = {
+                enabled: true,
+                ...(merged.aria || {}),
+            };
 
             merged.textStyle = {
                 fontFamily: '"Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif',

@@ -3,15 +3,45 @@
     data-echo-required="true"
     x-data="{
         echoChannelName: null,
+        pusherConnection: null,
+        stateChangeHandler: null,
+        emitConnectionState(rawState) {
+            let normalized = 'offline';
+            if (!navigator.onLine) {
+                normalized = 'offline';
+            } else if (!rawState) {
+                normalized = 'polling';
+            } else if (rawState === 'connected') {
+                normalized = 'connected';
+            } else if (rawState === 'connecting' || rawState === 'initialized') {
+                normalized = 'reconnecting';
+            }
+            window.dispatchEvent(new CustomEvent('kds-echo-status', { detail: { state: normalized } }));
+        },
         async init() {
             const tenantId = {{ (int) ($tenantId ?? 0) }};
             if (tenantId <= 0) {
+                this.emitConnectionState(null);
                 return;
             }
             const echo = window.Echo || (typeof window.loadEcho === 'function' ? await window.loadEcho() : null);
             if (!echo) {
+                this.emitConnectionState(null);
                 return;
             }
+
+            const conn = echo.connector?.pusher?.connection || null;
+            if (conn) {
+                this.pusherConnection = conn;
+                this.emitConnectionState(conn.state);
+                this.stateChangeHandler = ({ current }) => this.emitConnectionState(current);
+                if (typeof conn.bind === 'function') {
+                    conn.bind('state_change', this.stateChangeHandler);
+                }
+            } else {
+                this.emitConnectionState('connected');
+            }
+
             const channelName = {{ (int) ($storeId ?? 0) }} > 0
                 ? 'kds.tenant.{{ (int) ($tenantId ?? 0) }}.store.{{ (int) ($storeId ?? 0) }}'
                 : 'kds.tenant.{{ (int) ($tenantId ?? 0) }}';
@@ -25,6 +55,11 @@
                 });
         },
         destroy() {
+            if (this.pusherConnection && this.stateChangeHandler && typeof this.pusherConnection.unbind === 'function') {
+                this.pusherConnection.unbind('state_change', this.stateChangeHandler);
+            }
+            this.pusherConnection = null;
+            this.stateChangeHandler = null;
             if (this.echoChannelName && window.Echo) {
                 window.Echo.leave(this.echoChannelName);
                 this.echoChannelName = null;

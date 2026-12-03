@@ -146,6 +146,118 @@ class FrontendHygieneGuardrailTest extends TestCase
         );
     }
 
+    /**
+     * F-07: Prohibit arbitrary CSS variable color/border/ring utilities (e.g. bg-[var(--chrome-surface)]).
+     * Use canonical Tailwind v4 semantic utilities (e.g. bg-chrome-surface) instead.
+     */
+    public function test_no_arbitrary_css_var_color_utilities_in_views(): void
+    {
+        $violations = [];
+        $pattern = '/\b(?:bg|text|border|ring|fill|stroke)-\[var\(--[^\]]+\)\]/';
+
+        foreach ($this->iterateBladeFiles() as $file) {
+            $content = file_get_contents($file);
+            if ($content !== false && preg_match_all($pattern, $content, $allMatches)) {
+                $relative = str_replace($this->projectRoot.'/', '', $file);
+                foreach (array_unique($allMatches[0]) as $token) {
+                    $violations[] = "{$relative}: {$token}";
+                }
+            }
+        }
+
+        $this->assertEmpty(
+            $violations,
+            "Arbitrary CSS var() utilities found in Blade views (use semantic theme tokens instead):\n"
+            .implode("\n", $violations)
+        );
+    }
+
+    /**
+     * F-07: Prohibit directional/raw gray-zinc-slate border utilities (e.g. border-t-gray-700) in Blade views.
+     */
+    public function test_no_directional_raw_gray_border_classes_in_views(): void
+    {
+        $violations = [];
+        $pattern = '/\bborder-(?:t|b|l|r)-(?:gray|zinc|slate|neutral|red|blue|green|emerald|amber|indigo|purple)-\d+\b/';
+
+        foreach ($this->iterateBladeFiles() as $file) {
+            $content = file_get_contents($file);
+            if ($content !== false && preg_match_all($pattern, $content, $allMatches)) {
+                $relative = str_replace($this->projectRoot.'/', '', $file);
+                foreach (array_unique($allMatches[0]) as $token) {
+                    $violations[] = "{$relative}: {$token}";
+                }
+            }
+        }
+
+        $this->assertEmpty(
+            $violations,
+            "Directional raw palette border classes found in Blade views (use border-t-foreground / border-border instead):\n"
+            .implode("\n", $violations)
+        );
+    }
+
+    /**
+     * F-07: Prohibit invalid Tailwind utility `ring-inset-0` in Blade views.
+     */
+    public function test_no_invalid_ring_inset_zero_in_views(): void
+    {
+        $violations = [];
+        $pattern = '/\bring-inset-0\b/';
+
+        foreach ($this->iterateBladeFiles() as $file) {
+            $content = file_get_contents($file);
+            if ($content !== false && preg_match_all($pattern, $content, $allMatches)) {
+                $relative = str_replace($this->projectRoot.'/', '', $file);
+                foreach (array_unique($allMatches[0]) as $token) {
+                    $violations[] = "{$relative}: {$token}";
+                }
+            }
+        }
+
+        $this->assertEmpty(
+            $violations,
+            "Invalid `ring-inset-0` class found in Blade views (use `focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-shell-ring`):\n"
+            .implode("\n", $violations)
+        );
+    }
+
+    /**
+     * F-06 & F-07: Ensure `@theme inline` in tokens.css has zero duplicate token declarations
+     * and app.css contains zero hardcoded hex background/color declarations.
+     */
+    public function test_tokens_css_has_zero_duplicate_theme_inline_definitions_and_app_css_has_no_hardcoded_hex(): void
+    {
+        $tokensCss = file_get_contents($this->projectRoot.'/resources/css/tokens.css') ?: '';
+        $this->assertNotSame('', $tokensCss);
+
+        $this->assertSame(
+            1,
+            preg_match('/@theme\s+inline\s*\{(?<body>.*?)\n\}/s', $tokensCss, $themeBlock),
+            'tokens.css must declare a single @theme inline block.'
+        );
+
+        preg_match_all('/^\s*(--[a-zA-Z0-9_-]+)\s*:/m', $themeBlock['body'], $propMatches);
+        $counts = array_count_values($propMatches[1]);
+        $duplicates = array_keys(array_filter($counts, static fn (int $c): bool => $c > 1));
+
+        $this->assertSame(
+            [],
+            $duplicates,
+            'Duplicate token declarations found inside @theme inline in resources/css/tokens.css: '.implode(', ', $duplicates)
+        );
+
+        $appCss = file_get_contents($this->projectRoot.'/resources/css/app.css') ?: '';
+        $appCssNoComments = (string) preg_replace('/\/\*.*?\*\//s', '', $appCss);
+        preg_match_all('/#[0-9a-fA-F]{3,8}\b/', $appCssNoComments, $hexMatches);
+
+        $this->assertSame(
+            [],
+            $hexMatches[0],
+            'Hardcoded hex color literals found in resources/css/app.css (use CSS tokens instead): '.implode(', ', $hexMatches[0])
+        );
+    }
+
     // ---------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------
