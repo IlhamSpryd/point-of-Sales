@@ -2,7 +2,8 @@
  * Apeiron POS — Service Worker (FE-PWA-01 / DEC-006)
  * Resilience, offline caching, and PWA standalone kiosk capabilities.
  */
-const CACHE_NAME = 'apeiron-pos-v4';
+const CACHE_VERSION = '2026-12-03-w11b';
+const CACHE_NAME = `apeiron-pos-${CACHE_VERSION}`;
 const PRECACHE_ASSETS = [
     '/offline.html',
     '/fonts/material-symbols-rounded.woff2',
@@ -66,21 +67,39 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // HTML Navigation requests: Network-first with POS shell caching & fallback to /offline.html
+    // F-18: NEVER cache authenticated HTML responses (e.g. /transaction*) in Cache Storage
+    // to prevent cross-tenant HTML/price/CSRF leakage on shared POS devices.
+    // HTML navigation uses network-first with static unauthenticated /offline.html fallback only.
     const acceptHeader = event.request.headers.get('accept') || '';
     if (event.request.mode === 'navigate' || acceptHeader.includes('text/html')) {
         event.respondWith(
-            fetch(event.request).then((networkResponse) => {
-                if (networkResponse && networkResponse.status === 200 && !networkResponse.redirected && url.pathname.startsWith('/transaction')) {
-                    const responseClone = networkResponse.clone();
-                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseClone));
-                }
-                return networkResponse;
-            }).catch(() => {
-                return caches.match(event.request).then((cached) => {
-                    return cached || caches.match('/offline.html');
-                });
-            })
+            fetch(event.request).catch(() => caches.match('/offline.html'))
+        );
+    }
+});
+
+self.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'APEIRON_PURGE_AUTH_CACHES') {
+        event.waitUntil(
+            caches.keys().then((keys) => Promise.all(
+                keys.map((key) =>
+                    caches.open(key).then((cache) =>
+                        cache.keys().then((requests) =>
+                            Promise.all(
+                                requests
+                                    .filter((req) => {
+                                        const pathname = new URL(req.url).pathname;
+                                        return !PRECACHE_ASSETS.includes(pathname)
+                                            && !pathname.startsWith('/build/assets/')
+                                            && !pathname.startsWith('/fonts/')
+                                            && !pathname.startsWith('/vendor/');
+                                    })
+                                    .map((req) => cache.delete(req))
+                            )
+                        )
+                    )
+                )
+            ))
         );
     }
 });

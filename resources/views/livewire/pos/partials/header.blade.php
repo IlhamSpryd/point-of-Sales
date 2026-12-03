@@ -16,29 +16,64 @@
             </span>
         </div>
 
-        <!-- Offline Connectivity & Pending Queue Badge (P0-03) -->
+        <!-- Offline Connectivity, Pending & Failed/Quarantined Queue Badge (P0-03 / F-02) -->
         <div
             x-data="{
                 online: navigator.onLine,
                 pendingCount: window.ApeironOfflinePos?.getCachedPendingCount?.() ?? 0,
+                failedCount: window.ApeironOfflinePos?.getCachedFailedCount?.() ?? 0,
+                failedOrders: [],
+                showFailedPanel: false,
                 syncing: false,
+                async refreshFailedList() {
+                    if (!window.ApeironOfflinePos?.getFailedOrders) return;
+                    this.failedOrders = await window.ApeironOfflinePos.getFailedOrders().catch(() => []);
+                    this.failedCount = this.failedOrders.length;
+                },
                 syncNow() {
                     if (!this.online || this.syncing || !window.ApeironOfflinePos) return;
                     this.syncing = true;
                     window.ApeironOfflinePos.syncPendingOrders()
                         .catch(() => {})
-                        .finally(() => { this.syncing = false; });
+                        .finally(() => {
+                            this.syncing = false;
+                            this.refreshFailedList();
+                        });
+                },
+                async retryFailed(uuid = null) {
+                    if (!this.online || this.syncing || !window.ApeironOfflinePos?.retryFailedOrders) return;
+                    this.syncing = true;
+                    try {
+                        await window.ApeironOfflinePos.retryFailedOrders(uuid);
+                    } catch (_) {
+                    } finally {
+                        this.syncing = false;
+                        await this.refreshFailedList();
+                        if (this.failedCount === 0) this.showFailedPanel = false;
+                    }
+                },
+                async discardFailed(uuid) {
+                    if (!window.ApeironOfflinePos?.removeOrder) return;
+                    await window.ApeironOfflinePos.removeOrder(uuid);
+                    await this.refreshFailedList();
+                    if (this.failedCount === 0) this.showFailedPanel = false;
                 }
             }"
             x-init="
-                this.pendingCount = window.ApeironOfflinePos?.getCachedPendingCount?.() ?? 0;
+                pendingCount = window.ApeironOfflinePos?.getCachedPendingCount?.() ?? 0;
+                failedCount = window.ApeironOfflinePos?.getCachedFailedCount?.() ?? 0;
                 window.ApeironOfflinePos?.notifyQueueChanged?.();
+                refreshFailedList();
             "
             @pos-connectivity-changed.window="online = Boolean($event.detail?.online)"
             @online.window="online = true"
             @offline.window="online = false"
-            @offline-queue-updated.window="pendingCount = Number($event.detail?.count ?? 0)"
-            class="flex items-center gap-1.5"
+            @offline-queue-updated.window="
+                pendingCount = Number($event.detail?.pendingCount ?? $event.detail?.count ?? 0);
+                failedCount = Number($event.detail?.failedCount ?? 0);
+                if (showFailedPanel || failedCount > 0) { refreshFailedList(); }
+            "
+            class="relative flex items-center gap-1.5"
         >
             <span
                 x-show="!online"
@@ -64,6 +99,76 @@
                 <span>Pending Sync:</span>
                 <span data-testid="offline-queue-count" x-text="pendingCount"></span>
             </button>
+
+            <button
+                type="button"
+                x-show="failedCount > 0"
+                x-cloak
+                data-testid="offline-failed-badge"
+                @click="showFailedPanel = !showFailedPanel; if (showFailedPanel) refreshFailedList()"
+                :aria-expanded="showFailedPanel.toString()"
+                title="Quarantined offline orders rejected by server"
+                class="inline-flex items-center gap-1.5 px-2.5 min-h-[36px] rounded-lg border border-destructive-border bg-destructive-muted text-destructive hover:bg-destructive-muted/80 text-xs font-semibold tabular-nums whitespace-nowrap transition-colors cursor-pointer"
+            >
+                <span class="material-symbols-rounded text-[14px]" aria-hidden="true">error</span>
+                <span>Failed Sync:</span>
+                <span data-testid="offline-failed-count" x-text="failedCount"></span>
+            </button>
+
+            <div
+                x-show="showFailedPanel && failedCount > 0"
+                x-cloak
+                @click.outside="showFailedPanel = false"
+                @keydown.escape.window="showFailedPanel = false"
+                role="region"
+                aria-label="Quarantined offline orders"
+                data-testid="offline-failed-panel"
+                class="absolute left-0 top-full mt-2 w-80 sm:w-96 z-40 rounded-xl border border-border-strong bg-popover text-popover-foreground shadow-popover p-3 space-y-2.5"
+            >
+                <div class="flex items-center justify-between gap-2 border-b border-border pb-2">
+                    <div>
+                        <p class="text-xs font-bold text-foreground">Quarantined Offline Orders</p>
+                        <p class="text-[11px] text-muted-foreground">Rejected items isolated so valid orders still sync.</p>
+                    </div>
+                    <button
+                        type="button"
+                        @click="retryFailed()"
+                        :disabled="!online || syncing"
+                        class="px-2.5 py-1 rounded-md bg-primary text-primary-foreground text-[11px] font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                        Retry All
+                    </button>
+                </div>
+
+                <div class="max-h-56 overflow-y-auto space-y-2 custom-scrollbar">
+                    <template x-for="item in failedOrders" :key="item.offline_client_uuid">
+                        <div class="rounded-lg border border-border bg-card p-2.5 space-y-1.5 text-xs">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-semibold text-foreground tabular-nums truncate" x-text="item.offline_client_uuid"></span>
+                                <span class="text-[11px] text-muted-foreground tabular-nums shrink-0" x-text="'Retries: ' + (item.retry_count || 1)"></span>
+                            </div>
+                            <p class="text-[11px] text-destructive break-words" x-text="item.last_error || 'Server rejected payload'"></p>
+                            <div class="flex items-center justify-end gap-1.5 pt-1">
+                                <button
+                                    type="button"
+                                    @click="retryFailed(item.offline_client_uuid)"
+                                    :disabled="!online || syncing"
+                                    class="px-2 py-1 rounded bg-secondary text-foreground hover:bg-muted text-[11px] font-medium disabled:opacity-50 cursor-pointer"
+                                >
+                                    Retry
+                                </button>
+                                <button
+                                    type="button"
+                                    @click="discardFailed(item.offline_client_uuid)"
+                                    class="px-2 py-1 rounded border border-destructive-border text-destructive hover:bg-destructive-muted text-[11px] font-medium cursor-pointer"
+                                >
+                                    Discard
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
         </div>
     </div>
 

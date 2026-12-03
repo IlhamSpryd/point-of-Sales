@@ -211,7 +211,9 @@ class Wave10BOfflineSyncHardeningTest extends TestCase
         $this->assertStringContainsString('window.ApeironShiftId', $createOrderBlade);
 
         $this->assertStringContainsString("'/js/pos-offline-queue.js'", $sw, 'Service Worker harus mem-precache entry offline queue POS.');
-        $this->assertStringContainsString("startsWith('/transaction')", $sw, 'Service Worker harus menyimpan cache shell POS /transaction.');
+        $this->assertStringContainsString("'/offline.html'", $sw, 'Service Worker harus fallback ke /offline.html statis.');
+        $this->assertStringNotContainsString("startsWith('/transaction')", $sw, 'Service Worker dilarang meng-cache HTML terautentikasi /transaction (F-18 multi-tenant isolation).');
+        $this->assertStringContainsString('APEIRON_PURGE_AUTH_CACHES', $sw, 'Service Worker harus mendukung pembersihan cache autentikasi saat logout.');
     }
 
     public function test_offline_sync_handles_minor_stock_and_catalog_variance_but_rejects_extreme_underpayment(): void
