@@ -523,3 +523,45 @@ $key = (string) config('services.midtrans.server_key', '');
 echo json_encode(hash('sha512', '${orderId}${statusCode}${grossAmount}' . $key));
 `);
 }
+
+export function countOrdersForUser(userId: number): number {
+    return runPhpJson<number>(`
+use Illuminate\\Support\\Facades\\DB;
+echo json_encode((int) DB::table('orders')->where('user_id', ${userId})->count());
+`);
+}
+
+export function temporarilyCloseOpenShiftForUser(userId: number): number | null {
+    return runPhpJson<number | null>(`
+use Illuminate\\Support\\Facades\\DB;
+$shiftId = DB::table('shifts')
+    ->where(function ($q) {
+        $q->where('active_cashier_id', ${userId})
+          ->orWhere(function ($sub) {
+              $sub->whereNull('active_cashier_id')->where('user_id', ${userId});
+          });
+    })
+    ->where('status', 'open')
+    ->value('id');
+if (!$shiftId) {
+    echo 'null';
+    exit;
+}
+DB::table('shifts')->where('id', $shiftId)->update([
+    'status' => 'closed',
+    'closed_at' => now(),
+]);
+echo json_encode((int) $shiftId);
+`);
+}
+
+export function reopenShiftById(shiftId: number): void {
+    runPhpJson<boolean>(`
+use Illuminate\\Support\\Facades\\DB;
+DB::table('shifts')->where('id', ${shiftId})->update([
+    'status' => 'open',
+    'closed_at' => null,
+]);
+echo 'true';
+`);
+}
