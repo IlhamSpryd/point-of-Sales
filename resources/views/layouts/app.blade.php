@@ -97,30 +97,55 @@
             navigating: false,
             navProgress: 0,
             navTimer: null,
+            navSafetyTimer: null,
+            navResetTimer: null,
             startNav() {
+                clearInterval(this.navTimer);
+                clearTimeout(this.navSafetyTimer);
+                clearTimeout(this.navResetTimer);
                 this.navigating = true;
                 this.navProgress = 20;
-                clearInterval(this.navTimer);
                 this.navTimer = setInterval(() => {
                     if (this.navProgress < 85) this.navProgress += 12;
                 }, 100);
+                // F-03: Deterministic safety timeout ensures navigation lock can never hang permanently
+                this.navSafetyTimer = setTimeout(() => {
+                    this.endNav(true);
+                }, 10000);
             },
-            endNav() {
-                this.navProgress = 100;
+            endNav(immediate = false) {
                 clearInterval(this.navTimer);
-                setTimeout(() => {
+                this.navTimer = null;
+                clearTimeout(this.navSafetyTimer);
+                this.navSafetyTimer = null;
+                clearTimeout(this.navResetTimer);
+                this.navResetTimer = null;
+
+                if (immediate) {
                     this.navigating = false;
                     this.navProgress = 0;
+                    return;
+                }
+
+                this.navProgress = 100;
+                this.navResetTimer = setTimeout(() => {
+                    this.navigating = false;
+                    this.navProgress = 0;
+                    this.navResetTimer = null;
                 }, 160);
                 const main = document.getElementById('main-content');
                 if (main) main.scrollTop = 0;
             }
         }"
-        x-init="expanded = (localStorage.getItem('sidebarExpanded') !== null) ? (localStorage.getItem('sidebarExpanded') === 'true') : (window.innerWidth >= 1024); $watch('expanded', val => localStorage.setItem('sidebarExpanded', val))"
+        x-init="expanded = (localStorage.getItem('sidebarExpanded') !== null) ? (localStorage.getItem('sidebarExpanded') === 'true') : (window.innerWidth >= 1024); $watch('expanded', val => localStorage.setItem('sidebarExpanded', val)); if (typeof $cleanup === 'function') { $cleanup(() => endNav(true)); }"
         x-effect="if (sidebarMobileOpen) { document.body.classList.add('overflow-hidden'); } else { document.body.classList.remove('overflow-hidden'); }"
         @resize.window.debounce.100ms="isMobile = window.innerWidth < 768"
         x-on:livewire:navigating.window="startNav()"
         x-on:livewire:navigated.window="endNav()"
+        x-on:livewire:navigate-failed.window="endNav(true)"
+        x-on:pagehide.window="endNav(true)"
+        x-on:visibilitychange.window="if (document.visibilityState === 'hidden') endNav(true)"
+        x-on:keydown.escape.window="if (navigating) endNav(true)"
         class="flex w-full h-full bg-shell">
 
         {{-- Minimal Enterprise SaaS Navigation Progress Indicator --}}
@@ -135,10 +160,10 @@
         @include('layouts.navigation')
 
         <!-- Main Content Wrapper (Unified Curved Shell Frame with Inset Workspace Canvas) -->
-        <div class="flex-1 flex flex-col h-full overflow-hidden transition-all duration-300 bg-[var(--chrome-surface)]" id="main-wrapper">
+        <div class="flex-1 flex flex-col h-full overflow-hidden transition-all duration-300 bg-chrome-surface" id="main-wrapper">
 
             <!-- Sticky h-14 Top Navbar (Clean Executive Layout, 56px) -->
-            <header class="h-14 shrink-0 bg-[var(--chrome-surface)] text-foreground flex items-center justify-between px-5 z-30 sticky top-0 select-none">
+            <header class="h-14 shrink-0 bg-chrome-surface text-foreground flex items-center justify-between px-5 z-30 sticky top-0 select-none">
                 
                 <!-- Left: Mobile Drawer Trigger + Active Branch & Context Breadcrumbs -->
                 <div class="flex items-center gap-3 min-w-0">
@@ -270,6 +295,7 @@
             <main
                 class="flex-1 overflow-y-auto overflow-x-hidden w-full bg-shell flex flex-col lg:rounded-tl-[20px] lg:border-t lg:border-l border-border {{ $isFullBleedWorkspace ? '' : 'px-5 sm:px-6 lg:px-7 pt-4 pb-8' }}"
                 :class="{ 'opacity-60 transition-opacity duration-150 pointer-events-none': navigating }"
+                :aria-busy="navigating ? 'true' : 'false'"
                 id="main-content"
                 data-gsap="page-enter">
                 <!-- Page Heading -->
@@ -291,11 +317,14 @@
     <x-erp.confirm-dialog />
     <x-erp.command-palette />
 
-    {{-- Safe PWA Service Worker Registration --}}
+    {{-- Safe PWA Service Worker Registration (Auto-versioned via asset/SW mtime hash) --}}
+    @php
+        $swAssetHash = substr(md5((string) (@filemtime(public_path('sw.js')) ?: '0') . '|' . (string) (@filemtime(public_path('build/manifest.json')) ?: '0')), 0, 12);
+    @endphp
     <script>
         if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
             window.addEventListener('load', function () {
-                navigator.serviceWorker.register('{{ asset('sw.js') }}').catch(function (err) {
+                navigator.serviceWorker.register('{{ asset('sw.js') }}?v={{ $swAssetHash }}').catch(function (err) {
                     console.warn('[PWA] Service Worker registration failed:', err);
                 });
             });

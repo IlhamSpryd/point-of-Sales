@@ -16,6 +16,7 @@ use App\Modules\Sales\Application\Services\PosTableAndCustomerSyncService;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Table;
 use App\Modules\Sales\Services\TransactionService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -184,6 +185,7 @@ trait ManagesPosPaymentAndSplitBill
 
     /**
      * @param  array<int, array{method: string, amount: int, amount_tendered?: int|null, change_amount?: int|null, card_number?: string|null, reference_number?: string|null, pin?: string|null, use_midtrans_gateway?: bool|null}>  $legs
+     * @return array{ok: bool, message?: string}|\Illuminate\Http\RedirectResponse
      */
     public function submitOrder(array $legs = [], ?string $idempotencyKey = null, bool $useMidtransGateway = false)
     {
@@ -207,30 +209,34 @@ trait ManagesPosPaymentAndSplitBill
 
         $currentStoreId = app(TenantContext::class)->getStoreId();
         if ($this->activeStoreId !== null && $currentStoreId !== null && (int) $this->activeStoreId !== (int) $currentStoreId) {
-            $this->addError('cart', 'Active branch has changed in your session. Please refresh the page before proceeding.');
-
-            return;
+            return $this->failCheckoutSubmission('Active branch has changed in your session. Please refresh the page before proceeding.');
         }
 
         if (! $this->isTablesEnabled() || $this->orderType !== 'dine_in') {
             $this->tableId = null;
         }
 
-        if ($this->customerId) {
-            Customer::findOrFail($this->customerId);
-        }
-        if ($this->selectedDiscountId) {
-            Discount::findOrFail($this->selectedDiscountId);
-        }
-        if ($this->tableId) {
-            Table::where('is_active', true)->findOrFail($this->tableId);
-        }
+        try {
+            if ($this->customerId) {
+                Customer::findOrFail($this->customerId);
+            }
+            if ($this->selectedDiscountId) {
+                Discount::findOrFail($this->selectedDiscountId);
+            }
+            if ($this->tableId) {
+                Table::where('is_active', true)->findOrFail($this->tableId);
+            }
 
-        if (! $this->pendingOrderId && $this->orderType === 'dine_in' && $this->isTablesEnabled()) {
-            $rules['tableId'] = ['required'];
-        }
+            if (! $this->pendingOrderId && $this->orderType === 'dine_in' && $this->isTablesEnabled()) {
+                $rules['tableId'] = ['required'];
+            }
 
-        $this->validate($rules);
+            $this->validate($rules);
+        } catch (ValidationException $e) {
+            return $this->failValidationSubmission($e);
+        } catch (ModelNotFoundException) {
+            return $this->failCheckoutSubmission('Selected customer, discount, or table is no longer available.');
+        }
 
         if ($idempotencyKey && Order::where('idempotency_key', $idempotencyKey)->exists()) {
             return redirect()->route('transaction.receipt', Order::where('idempotency_key', $idempotencyKey)->value('order_code'));
@@ -240,9 +246,7 @@ trait ManagesPosPaymentAndSplitBill
         if ($idempotencyKey) {
             $lock = Cache::lock('order_idempotency_'.$idempotencyKey, 10);
             if (! $lock->get()) {
-                $this->addError('cart', 'A similar transaction is currently processing, please try again.');
-
-                return;
+                return $this->failCheckoutSubmission('A similar transaction is currently processing, please try again.');
             }
         }
 
@@ -357,25 +361,49 @@ trait ManagesPosPaymentAndSplitBill
 
             $this->resetCheckoutCartState();
 
-            return;
+            return ['ok' => true];
 
         } catch (\Exception $e) {
             DB::rollBack();
             if ($e instanceof ValidationException) {
-                $this->addError('cart', collect($e->errors())->flatten()->first());
+                return $this->failValidationSubmission($e);
             } elseif ($e instanceof \DomainException) {
-                $this->addError('cart', $e->getMessage());
+                $message = $e->getMessage();
             } else {
                 Log::error('CreateOrder submitOrder error: '.$e->getMessage(), ['exception' => $e]);
-                $this->addError('cart', 'A system error occurred while processing the transaction. Please try again.');
+                $message = 'A system error occurred while processing the transaction. Please try again.';
             }
 
-            return;
+            return $this->failCheckoutSubmission($message);
         } finally {
             if ($lock) {
                 $lock->release();
             }
         }
+    }
+
+    /** @return array{ok: false, message: string} */
+    private function failValidationSubmission(ValidationException $e): array
+    {
+        $message = (string) (collect($e->errors())->flatten()->first() ?: $e->getMessage() ?: 'Order validation failed.');
+        foreach ($e->errors() as $field => $messages) {
+            $this->addError((string) $field, (string) ($messages[0] ?? $message));
+        }
+        if (empty($e->errors())) {
+            $this->addError('cart', $message);
+        }
+        $this->dispatch('checkout-submit-failed', message: $message);
+
+        return ['ok' => false, 'message' => $message];
+    }
+
+    /** @return array{ok: false, message: string} */
+    private function failCheckoutSubmission(string $message, string $field = 'cart'): array
+    {
+        $this->addError($field, $message);
+        $this->dispatch('checkout-submit-failed', message: $message);
+
+        return ['ok' => false, 'message' => $message];
     }
 
     /**

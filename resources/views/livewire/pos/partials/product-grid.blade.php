@@ -227,18 +227,11 @@
         @endif
     </div>
 
-    <!-- Quick POS Shortcut Helper Tray -->
+    <!-- Quick POS Shortcut Helper Tray (Single Source of Truth: config/pos.php) -->
     <div class="shrink-0 mt-2 px-3.5 py-2 rounded-lg bg-muted border border-border flex items-center justify-between select-none">
         <div class="flex items-center gap-2">
             <span class="text-xs font-medium text-foreground">Shortcuts:</span>
-            <span class="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
-                <x-ui.kbd>F2</x-ui.kbd> Search &bull;
-                <x-ui.kbd>F4</x-ui.kbd> Pay &bull;
-                <x-ui.kbd>F5</x-ui.kbd> Exact Cash &bull;
-                <x-ui.kbd>F8</x-ui.kbd> Park &bull;
-                <x-ui.kbd>F9</x-ui.kbd> Parked List &bull;
-                <x-ui.kbd>Esc</x-ui.kbd> Close
-            </span>
+            @include('livewire.pos.partials.shortcut-legend', ['compact' => true])
         </div>
         <button type="button" wire:click="$set('isParkModalOpen', true)"
             class="px-2.5 py-1 rounded-md bg-card border border-border hover:bg-muted text-foreground text-xs font-medium transition-colors shadow-xs cursor-pointer">

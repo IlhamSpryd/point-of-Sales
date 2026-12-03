@@ -56,4 +56,14 @@ return [
     ],
     // Prefix identifier staf (format: <prefix>-<tenant_id>-<nomor>).
     'employee_id_prefix' => env('POS_EMPLOYEE_ID_PREFIX', 'YVL-EMP'),
+
+    // Canonical POS keyboard shortcut definitions (single source of truth for UI legends & handlers).
+    'shortcuts' => [
+        ['key' => 'F2', 'label' => 'Search Products', 'short' => 'Search'],
+        ['key' => 'F4', 'label' => 'Process Payment', 'short' => 'Pay'],
+        ['key' => 'Alt+Enter', 'label' => 'Exact Cash', 'short' => 'Exact Cash'],
+        ['key' => 'F8', 'label' => 'Park Cart', 'short' => 'Park'],
+        ['key' => 'F9', 'label' => 'Parked Carts', 'short' => 'Parked List'],
+        ['key' => 'Esc', 'label' => 'Close Modal', 'short' => 'Close'],
+    ],
 ];

@@ -319,8 +319,13 @@
                 </div>
             </div>
 
-            <!-- Error message if any -->
-            <p x-show="errorMsg" x-cloak class="text-xs font-semibold text-destructive bg-destructive-muted p-2.5 rounded-lg border border-destructive" x-text="errorMsg"></p>
+            <!-- Error message if any (always visible inside modal above footer, never obscured by backdrop) -->
+        </div>
+
+        <div x-show="!receiptReady && errorMsg" x-cloak class="px-5 py-2.5 bg-card border-t border-border shrink-0">
+            <p role="alert" aria-live="assertive" data-testid="checkout-error-msg"
+                class="text-xs font-semibold text-destructive bg-destructive-muted p-2.5 rounded-lg border border-destructive-border"
+                x-text="errorMsg"></p>
         </div>
 
         <!-- Receipt Fallback State (FE-UX-02 / Browser Popup Blocked Protection) -->
@@ -588,7 +593,34 @@
                         this.awaitingMidtransOrderCode = null;
                         this.awaitingSnapToken = null;
                     }),
+
+                    Livewire.on('checkout-submit-failed', (e) => {
+                        const payload = Array.isArray(e) ? e[0] : (e?.detail ?? e);
+                        const message = payload?.message || 'Unable to complete cashier payment. Please try again.';
+                        this.errorMsg = message;
+                        this.submitting = false;
+                    }),
                 ];
+            },
+
+            extractWireErrorMessage(wire) {
+                try {
+                    const errors = wire?.__instance?.snapshot?.memo?.errors;
+                    if (errors && typeof errors === 'object') {
+                        for (const msgs of Object.values(errors)) {
+                            if (Array.isArray(msgs) && msgs.length > 0) {
+                                return String(msgs[0]);
+                            }
+                        }
+                    }
+                    if (typeof wire?.$errors?.all === 'function') {
+                        const all = wire.$errors.all();
+                        if (Array.isArray(all) && all.length > 0) {
+                            return String(all[0]);
+                        }
+                    }
+                } catch (_) {}
+                return '';
             },
 
             openSnapPopup() {
@@ -842,21 +874,30 @@
                 try {
                     const isCashOnly = this.method === 'cash' && !useMidtransGateway;
                     if (!navigator.onLine && isCashOnly) {
-                        const queued = await this.queueOfflineOrder(payload, true);
-                        if (queued) {
-                            return;
-                        }
+                        await this.queueOfflineOrder(payload, true);
+                        return;
                     }
 
-                    await wire.call('submitOrder', payload, this.idempotencyKey, useMidtransGateway);
-                    if (isCashOnly) {
+                    const result = await wire.call('submitOrder', payload, this.idempotencyKey, useMidtransGateway);
+                    if (result && result.ok === false) {
+                        this.errorMsg = result.message || this.errorMsg || 'Unable to complete cashier payment. Please try again.';
+                        return;
+                    }
+
+                    const bagError = this.extractWireErrorMessage(wire);
+                    if (bagError) {
+                        this.errorMsg = bagError;
+                        return;
+                    }
+
+                    if (isCashOnly && !this.errorMsg) {
                         this.idempotencyKey = null;
                     }
                 } catch (err) {
                     const isCashOnly = this.method === 'cash' && !useMidtransGateway;
                     const offlineQueued = isCashOnly ? await this.queueOfflineOrder(payload, this.isNetworkFailure(err)) : false;
 
-                    if (!offlineQueued) {
+                    if (!offlineQueued && !this.errorMsg) {
                         this.errorMsg = err?.message || 'Unable to complete cashier payment. Please try again.';
                     }
                 } finally {
@@ -908,6 +949,9 @@
                     }
 
                     const draftUuid = this.idempotencyKey || window.ApeironOfflinePos.generateUuid();
+                    if (!this.idempotencyKey) {
+                        this.idempotencyKey = draftUuid;
+                    }
                     const orderType = wire?.orderType || 'takeaway';
 
                     const record = await window.ApeironOfflinePos.enqueueOrder({
@@ -921,6 +965,16 @@
                         payments: payload,
                         cash_received: payload[0]?.amount_tendered ?? this.amountRaw,
                     });
+
+                    // F-01: Mandatory IndexedDB read-back verification before clearing modal/cart/idempotencyKey
+                    const pendingOrders = typeof window.ApeironOfflinePos.getPendingOrders === 'function'
+                        ? await window.ApeironOfflinePos.getPendingOrders()
+                        : [];
+                    const persisted = Array.isArray(pendingOrders)
+                        && pendingOrders.some((entry) => entry && entry.offline_client_uuid === record.offline_client_uuid);
+                    if (!persisted) {
+                        throw new Error('Offline transaction was not confirmed in local storage. Modal kept open so you can retry.');
+                    }
 
                     this.errorMsg = '';
                     this.receiptReady = false;
@@ -951,6 +1005,7 @@
                     return true;
                 } catch (e) {
                     console.error('[OFFLINE POS] Gagal menyimpan transaksi luring:', e);
+                    this.errorMsg = e?.message || 'Failed to persist offline order to device storage. Please keep this modal open and retry.';
                     return false;
                 }
             },

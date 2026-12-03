@@ -34,6 +34,52 @@
     bumpCartCursor(dir) {
         if (this.cartCursor < 0) { this.moveCartCursor(1); return; }
         this.$wire.updateCartQty(this.cartCursor, dir);
+    },
+    isTextEntryTarget(el) {
+        return Boolean(el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable));
+    },
+    hasBlockingModalOpen() {
+        const dialogs = document.querySelectorAll('[aria-modal]');
+        return Array.from(dialogs).some((el) => {
+            const role = el.getAttribute('role');
+            if (role !== 'dialog' && role !== 'alertdialog') return false;
+            const style = window.getComputedStyle(el);
+            return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
+        });
+    },
+    handlePosShortcut(e) {
+        // F-11: Never intercept browser reload F5 to execute unconfirmed fast-cash sales.
+        if (e.key === 'F5' || this.hasBlockingModalOpen()) {
+            return;
+        }
+        const editing = this.isTextEntryTarget(e.target);
+        if (e.key === 'F2') {
+            e.preventDefault();
+            this.focusSearch();
+            return;
+        }
+        if (editing) {
+            return;
+        }
+        if (e.key === 'F4') {
+            e.preventDefault();
+            this.triggerPay();
+        } else if (e.altKey && e.key === 'Enter') {
+            e.preventDefault();
+            this.$wire.fastCashPay(0);
+        } else if (e.key === 'F8') {
+            e.preventDefault();
+            this.$wire.set('isParkModalOpen', true);
+        } else if (e.key === 'F9') {
+            e.preventDefault();
+            this.$wire.set('isParkedListOpen', true);
+        } else if (e.key === '+' || e.key === '=') {
+            e.preventDefault();
+            this.bumpCartCursor(1);
+        } else if (e.key === '-') {
+            e.preventDefault();
+            this.bumpCartCursor(-1);
+        }
     }
 }"
     x-init="
@@ -110,19 +156,10 @@
     
     "
     @destroy="window.apeironPosCartDirty = false"
-    {{-- R-009 / WCAG AAA: navigasi keranjang penuh via keyboard — panah atas/bawah memilih baris, +/- mengubah kuantitas. --}}
-    @keydown.window.arrowdown.prevent="moveCartCursor(1)"
-    @keydown.window.arrowup.prevent="moveCartCursor(-1)"
-    @keydown.window="
-        if (['INPUT', 'TEXTAREA', 'SELECT'].includes($event.target?.tagName) || $event.target?.isContentEditable) return;
-        if ($event.key === '+' || $event.key === '=') { $event.preventDefault(); bumpCartCursor(1); }
-        else if ($event.key === '-') { $event.preventDefault(); bumpCartCursor(-1); }
-    "
-    @keydown.window.f2.prevent="focusSearch()"
-    @keydown.window.f4.prevent="triggerPay()"
-    @keydown.window.f5.prevent="$wire.fastCashPay(0)"
-    @keydown.window.f8.prevent="$wire.set('isParkModalOpen', true)"
-    @keydown.window.f9.prevent="$wire.set('isParkedListOpen', true)"
+    {{-- R-009 / WCAG AAA: navigasi keranjang penuh via keyboard — panah atas/bawah memilih baris, +/- mengubah kuantitas, Alt+Enter exact cash. --}}
+    @keydown.window.arrowdown="if (!isTextEntryTarget($event.target) && !hasBlockingModalOpen()) { $event.preventDefault(); moveCartCursor(1); }"
+    @keydown.window.arrowup="if (!isTextEntryTarget($event.target) && !hasBlockingModalOpen()) { $event.preventDefault(); moveCartCursor(-1); }"
+    @keydown.window="handlePosShortcut($event)"
     @offline-orders-synced.window="
         window.apeironPosCartDirty = false;
         if (window.__apeironQueuedOfflineDraft && ($wire.cart || []).length > 0) {

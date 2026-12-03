@@ -130,7 +130,7 @@
             <div class="p-2 rounded-xl bg-muted/60 border border-border space-y-1.5 my-0.5">
                 <div class="flex items-center justify-between text-xs text-foreground font-semibold">
                     <span>Fast Cash Tender</span>
-                    <span class="text-xs font-sans text-muted-foreground tabular-nums">F5 Exact</span>
+                    <span class="text-xs font-sans text-muted-foreground tabular-nums">Alt+Enter Exact</span>
                 </div>
                 <div class="grid grid-cols-3 gap-1.5">
                     <button type="button" wire:click.prevent="fastCashPay(0)" wire:loading.attr="disabled"
