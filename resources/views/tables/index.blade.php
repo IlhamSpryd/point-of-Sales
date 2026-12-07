@@ -19,30 +19,47 @@
             }
         }">
         @php
-            $activeStoreId = app(\App\Core\Context\TenantContext::class)->getStoreId();
-            $activeStore = $activeStoreId ? \App\Modules\Organization\Models\Store::find($activeStoreId) : null;
+            $activeStoreId = ($isAllBranchesMode ?? false) ? null : app(\App\Core\Context\TenantContext::class)->getStoreId();
+            $activeStore = $activeStore ?? ($activeStoreId ? \App\Modules\Organization\Models\Store::find($activeStoreId) : null);
+            $isAllBranchesMode = (bool) ($isAllBranchesMode ?? ($activeStoreId === null));
+            $fnbBranches = $fnbBranches ?? collect();
         @endphp
+
+        <x-erp.module-sub-nav module="pos-ops" />
 
         <!-- Header -->
         <x-erp.page-header
             title="Table Management"
             description="Manage operational floor plans, table layouts, and self-ordering QR codes for your branches.">
             <x-slot:breadcrumbs>
-                <x-ui.breadcrumbs.item href="{{ route('orders.index') }}">Dashboard</x-ui.breadcrumbs.item>
-                <x-ui.breadcrumbs.item active>Tables</x-ui.breadcrumbs.item>
+                <x-ui.breadcrumbs.item href="{{ route('orders.index') }}">Frontline Desk</x-ui.breadcrumbs.item>
+                <x-ui.breadcrumbs.item active>Table Management</x-ui.breadcrumbs.item>
             </x-slot:breadcrumbs>
 
             <x-slot:actions>
                 <div class="flex items-center gap-3">
-                    @if($activeStore)
-                        <div class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-secondary text-foreground border border-border">
-                            <span class="material-symbols-rounded text-[16px] text-muted-foreground">storefront</span>
-                            <span>{{ $activeStore->name }}</span>
+                    @if($isAllBranchesMode)
+                        <div data-testid="tables-all-branches-pill" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-warning-muted text-warning border border-warning-border">
+                            <span class="material-symbols-rounded text-[16px]" aria-hidden="true">domain</span>
+                            <span>All Branches (Select Branch)</span>
                         </div>
+                        <x-ui.button type="button" variant="primary" disabled aria-disabled="true"
+                            data-testid="add-table-disabled-btn"
+                            title="Pilih cabang F&B spesifik terlebih dahulu untuk menambah meja"
+                            class="gap-2 opacity-50 cursor-not-allowed">
+                            <span class="material-symbols-rounded text-base">add</span> Add Table
+                        </x-ui.button>
+                    @else
+                        @if($activeStore)
+                            <div data-testid="tables-active-branch-pill" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-secondary text-foreground border border-border">
+                                <span class="material-symbols-rounded text-[16px] text-muted-foreground" aria-hidden="true">storefront</span>
+                                <span>{{ $activeStore->name }}</span>
+                            </div>
+                        @endif
+                        <x-ui.button variant="primary" href="{{ route('tables.create') }}" class="gap-2" wire:navigate>
+                            <span class="material-symbols-rounded text-base">add</span> Add Table
+                        </x-ui.button>
                     @endif
-                    <x-ui.button variant="primary" href="{{ route('tables.create') }}" class="gap-2" wire:navigate>
-                        <span class="material-symbols-rounded text-base">add</span> Add Table
-                    </x-ui.button>
                 </div>
             </x-slot:actions>
         </x-erp.page-header>
@@ -57,7 +74,49 @@
                 {{ session('error') }}
             </x-ui.alert>
         @endif
+        @if($errors->any())
+            <x-ui.alert type="danger" title="Validation Error" class="rounded-2xl">
+                {{ $errors->first() }}
+            </x-ui.alert>
+        @endif
 
+        @if($isAllBranchesMode)
+            <section role="region" aria-label="All-Branches Table Management Guidance" data-testid="tables-all-branches-banner"
+                class="rounded-2xl border border-warning-border bg-warning-muted/60 p-6 sm:p-8 flex flex-col gap-5">
+                <div class="flex items-start gap-4">
+                    <div class="w-11 h-11 rounded-xl bg-card border border-warning-border text-warning flex items-center justify-center shrink-0">
+                        <span class="material-symbols-rounded text-[24px]" aria-hidden="true">table_restaurant</span>
+                    </div>
+                    <div class="space-y-1.5">
+                        <h2 class="text-base font-bold text-foreground">Daftar meja dikelola terpisah per cabang F&amp;B</h2>
+                        <p class="text-sm text-muted-foreground max-w-2xl leading-relaxed">
+                            Anda sedang berada dalam mode konsolidasi <strong>All Branches</strong>. Untuk menjaga isolasi floor plan, nomor meja, dan kode QR self-order antar outlet, pilih salah satu cabang F&amp;B di bawah ini terlebih dahulu.
+                        </p>
+                    </div>
+                </div>
+
+                @if($fnbBranches->isNotEmpty())
+                    <div class="flex flex-wrap items-center gap-2.5 pt-2 border-t border-warning-border/50">
+                        <span class="text-xs font-semibold text-foreground uppercase tracking-wider mr-1">Switch to F&amp;B Branch:</span>
+                        @foreach($fnbBranches as $branch)
+                            <form action="{{ route('store.switch') }}" method="POST" class="inline-flex">
+                                @csrf
+                                <input type="hidden" name="store_id" value="{{ $branch->id }}">
+                                <x-ui.button type="submit" variant="secondary" size="md" class="gap-2 bg-card border border-border hover:bg-secondary text-foreground">
+                                    <span class="material-symbols-rounded text-[16px] text-primary" aria-hidden="true">storefront</span>
+                                    <span>{{ $branch->name }}</span>
+                                    @if($branch->code)
+                                        <span class="text-[11px] font-mono text-muted-foreground">({{ $branch->code }})</span>
+                                    @endif
+                                </x-ui.button>
+                            </form>
+                        @endforeach
+                    </div>
+                @endif
+            </section>
+        @endif
+
+        @if(! $isAllBranchesMode)
         <!-- Filter & Search Toolbar -->
         <x-erp.filter-bar
             search-action="{{ route('tables.index') }}"
@@ -251,7 +310,7 @@
                             <form id="delete-form-mobile-{{ $table->id }}" action="{{ route('tables.destroy', $routeToken) }}" method="POST">
                                 @csrf
                                 @method('DELETE')
-                                <button type="button" onclick="confirmSubmit('delete-form-mobile-{{ $table->id }}', '{{ $table->table_name }}')" class="size-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive-muted transition-colors" aria-label="Delete table">
+                                <button type="button" onclick="confirmSubmit('delete-form-mobile-{{ $table->id }}', '{{ addslashes($table->table_name) }}')" class="size-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive-muted transition-colors" aria-label="Delete table">
                                     <span class="material-symbols-rounded text-[20px]">delete</span>
                                 </button>
                             </form>
@@ -269,6 +328,7 @@
         </div>
         @if($tables->hasPages())
             <div class="lg:hidden p-4 border-t border-border shrink-0">{{ $tables->links() }}</div>
+        @endif
         @endif
 
         {{-- MODAL MOVE TABLE (TASK-P1-01) --}}

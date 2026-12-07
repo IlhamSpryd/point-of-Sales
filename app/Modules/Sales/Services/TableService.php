@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Sales\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Table;
 use App\Modules\Sales\Models\TableSession;
@@ -43,6 +44,11 @@ class TableService
      */
     public function store(array $data): Table
     {
+        $storeId = app(TenantContext::class)->getStoreId();
+        if ($storeId === null) {
+            throw new DomainException('Active branch must be selected before creating a table.');
+        }
+
         return DB::transaction(function () use ($data) {
             $table = Table::create($data);
 

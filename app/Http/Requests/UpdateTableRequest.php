@@ -49,4 +49,14 @@ class UpdateTableRequest extends FormRequest
             'operational_status' => ['required', 'in:available,occupied,cleaning,reserved,disabled'],
         ];
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'table_name.unique' => 'Nama meja ":input" sudah digunakan pada cabang ini. Gunakan nama lain untuk cabang aktif.',
+        ];
+    }
 }

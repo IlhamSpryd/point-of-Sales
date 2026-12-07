@@ -1,4 +1,5 @@
 <x-app-layout>
+    <x-erp.module-sub-nav module="pos-ops" />
     <x-slot name="header">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4" data-gsap="page-enter">
             <div>

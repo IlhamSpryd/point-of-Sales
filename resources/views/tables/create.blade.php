@@ -1,20 +1,45 @@
 <x-app-layout>
+    @php
+        $resolvedStore = $activeStore ?? (app(\App\Core\Context\TenantContext::class)->getStoreId()
+            ? \App\Modules\Organization\Models\Store::find(app(\App\Core\Context\TenantContext::class)->getStoreId())
+            : null);
+    @endphp
     <div class="space-y-6" data-gsap="page-enter">
+        <x-erp.module-sub-nav module="pos-ops" />
+
         <x-erp.page-header
             title="Add Table"
             description="Add a new dining table and generate a self-ordering QR Code for the active branch.">
             <x-slot:breadcrumbs>
-                <x-ui.breadcrumbs.item href="{{ route('orders.index') }}">Dashboard</x-ui.breadcrumbs.item>
-                <x-ui.breadcrumbs.item href="{{ route('tables.index') }}">Tables</x-ui.breadcrumbs.item>
+                <x-ui.breadcrumbs.item href="{{ route('orders.index') }}">Frontline Desk</x-ui.breadcrumbs.item>
+                <x-ui.breadcrumbs.item href="{{ route('tables.index') }}">Table Management</x-ui.breadcrumbs.item>
                 <x-ui.breadcrumbs.item active>Add New</x-ui.breadcrumbs.item>
             </x-slot:breadcrumbs>
 
             <x-slot:actions>
-                <x-ui.button variant="secondary" href="{{ route('tables.index') }}" class="gap-2" wire:navigate>
-                    <span class="material-symbols-rounded text-base">arrow_back</span> Back
-                </x-ui.button>
+                <div class="flex items-center gap-3">
+                    @if($resolvedStore)
+                        <div class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-secondary text-foreground border border-border">
+                            <span class="material-symbols-rounded text-[16px] text-muted-foreground" aria-hidden="true">storefront</span>
+                            <span>{{ $resolvedStore->name }}</span>
+                        </div>
+                    @endif
+                    <x-ui.button variant="secondary" href="{{ route('tables.index') }}" class="gap-2" wire:navigate>
+                        <span class="material-symbols-rounded text-base">arrow_back</span> Back
+                    </x-ui.button>
+                </div>
             </x-slot:actions>
         </x-erp.page-header>
+
+        @if ($errors->any())
+            <x-ui.alert type="danger" title="Unable to save table" class="rounded-2xl">
+                <ul class="list-disc pl-4 space-y-1 text-xs">
+                    @foreach ($errors->all() as $error)
+                        <li>{{ $error }}</li>
+                    @endforeach
+                </ul>
+            </x-ui.alert>
+        @endif
 
         <div class="card-surface overflow-hidden w-full rounded-2xl border border-border shadow-xs">
             <form action="{{ route('tables.store') }}" method="POST" x-data="{ submitting: false }" @submit="submitting = true" class="p-6 md:p-8 space-y-6">

@@ -188,6 +188,12 @@ class TableManagementService
                 throw new DomainException('Primary table not found.');
             }
 
+            foreach ($filteredSecondary as $secId) {
+                if (! $tables->has($secId)) {
+                    throw new DomainException('One or more secondary tables do not exist in the active branch.');
+                }
+            }
+
             // Pindahkan seluruh pesanan aktif meja sekunder ke meja utama
             $movedOrders = 0;
             foreach ($filteredSecondary as $secId) {

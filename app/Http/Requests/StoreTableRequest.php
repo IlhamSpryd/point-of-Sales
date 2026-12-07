@@ -18,7 +18,7 @@ class StoreTableRequest extends FormRequest
     public function rules(): array
     {
         $tenantId = app(TenantContext::class)->requireTenantId();
-        $storeId = $this->input('store_id') ?: app(TenantContext::class)->getStoreId();
+        $storeId = app(TenantContext::class)->getStoreId();
 
         $tableUniqueRule = Rule::unique('tables', 'table_name')
             ->where('tenant_id', $tenantId)
@@ -40,6 +40,16 @@ class StoreTableRequest extends FormRequest
             'area' => ['required', 'string'],
             'is_active' => ['boolean'],
             'operational_status' => ['required', 'in:available,occupied,cleaning,reserved,disabled'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'table_name.unique' => 'Nama meja ":input" sudah digunakan pada cabang ini. Gunakan nama lain untuk cabang aktif.',
         ];
     }
 }

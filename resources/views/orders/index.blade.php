@@ -7,6 +7,7 @@
     </x-slot>
 
     <div class="w-full flex-1" data-gsap="page-enter">
+        <x-erp.module-sub-nav module="pos-ops" />
         <livewire:kasir.order-history />
     </div>
 </x-app-layout>
