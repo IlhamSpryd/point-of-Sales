@@ -17,7 +17,8 @@ class SalesOrderPolicy
     public function viewAny(User $user): bool
     {
         return $user->hasPermission('sales_orders.view')
-            || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales'], true)
+            || $user->hasPermission('sales.orders.view')
+            || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales', 'Finance'], true)
             || (bool) $user->role?->is_admin;
     }
 
@@ -25,7 +26,8 @@ class SalesOrderPolicy
     {
         return $this->sameTenant($user, $salesOrder)
             && ($user->hasPermission('sales_orders.view')
-                || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales'], true)
+                || $user->hasPermission('sales.orders.view')
+                || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales', 'Finance'], true)
                 || (bool) $user->role?->is_admin);
     }
 

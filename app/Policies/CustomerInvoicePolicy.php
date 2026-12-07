@@ -17,7 +17,8 @@ class CustomerInvoicePolicy
     public function viewAny(User $user): bool
     {
         return $user->hasPermission('ar.view')
-            || in_array($user->role?->name, ['Owner', 'Finance', 'Finance Manager', 'Manager', 'Admin'], true)
+            || $user->hasPermission('sales.invoices.view')
+            || in_array($user->role?->name, ['Owner', 'Finance', 'Finance Manager', 'Manager', 'Admin', 'Sales'], true)
             || (bool) $user->role?->is_admin;
     }
 
@@ -25,7 +26,8 @@ class CustomerInvoicePolicy
     {
         return $this->sameTenant($user, $invoice)
             && ($user->hasPermission('ar.view')
-                || in_array($user->role?->name, ['Owner', 'Finance', 'Finance Manager', 'Manager', 'Admin'], true)
+                || $user->hasPermission('sales.invoices.view')
+                || in_array($user->role?->name, ['Owner', 'Finance', 'Finance Manager', 'Manager', 'Admin', 'Sales'], true)
                 || (bool) $user->role?->is_admin);
     }
 

@@ -24,7 +24,9 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
         Route::prefix('inventory')->name('inventory.')->group(function () {
             Route::get('/ingredients', IngredientManager::class)->name('ingredients');
             Route::get('/ledger', IngredientLedger::class)->name('ledger');
-            Route::get('/modifiers', ModifierManager::class)->name('modifiers');
+            Route::get('/modifiers', ModifierManager::class)
+                ->middleware('vertical:fnb')
+                ->name('modifiers');
             Route::get('/goods-receipts', GoodsReceiptManager::class)->name('goods-receipts');
             Route::get('/adjustments', StockAdjustmentManager::class)->name('adjustments');
             Route::get('/opnames', StockOpnameManager::class)->name('opnames');

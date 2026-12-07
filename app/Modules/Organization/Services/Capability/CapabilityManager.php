@@ -10,6 +10,7 @@ use App\Modules\Organization\Models\StoreCapability;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\TenantCapability;
 use App\Modules\Subscription\Services\EntitlementService;
+use App\Platform\Navigation\NavigationVisibilityResolver;
 use DomainException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -324,6 +325,7 @@ class CapabilityManager
         Cache::forget("tenant_{$tenantId}_capabilities");
         $verKey = "tenant:{$tenantId}:cap_ver";
         Cache::put($verKey, ((int) Cache::get($verKey, 1)) + 1, now()->addDays(30));
+        NavigationVisibilityResolver::invalidateTenantNavigationCache($tenantId);
 
         if (app()->bound('request')) {
             $prefix = "apeiron.cap.resolve.t{$tenantId}.";
@@ -343,17 +345,31 @@ class CapabilityManager
 
     protected function findActiveDefinition(string $capabilityCode): ?CapabilityDefinition
     {
-        $attrKey = 'apeiron.cap_defs';
+        $attrKey = 'apeiron.cap_defs.v2';
         if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
             $defs = request()->attributes->get($attrKey);
+            $cached = $defs[$capabilityCode] ?? null;
 
-            return $defs[$capabilityCode] ?? null;
+            return $cached instanceof CapabilityDefinition ? $cached : null;
         }
 
         if (! app()->runningUnitTests()) {
-            $defs = Cache::remember('apeiron:cap_defs:v1', 300, static function () {
-                return CapabilityDefinition::where('is_active', true)->get()->keyBy('code');
+            $rawDefs = Cache::remember('apeiron:cap_defs:v2', 300, static function (): array {
+                return CapabilityDefinition::where('is_active', true)
+                    ->get()
+                    ->mapWithKeys(static fn (CapabilityDefinition $model): array => [
+                        $model->code => $model->getAttributes(),
+                    ])
+                    ->all();
             });
+
+            $defs = [];
+            foreach ($rawDefs as $code => $attributes) {
+                $model = new CapabilityDefinition;
+                $model->setRawAttributes($attributes, true);
+                $model->exists = true;
+                $defs[(string) $code] = $model;
+            }
 
             if ($this->canUseRequestCache()) {
                 request()->attributes->set($attrKey, $defs);

@@ -17,7 +17,8 @@ class QuotationPolicy
     public function viewAny(User $user): bool
     {
         return $user->hasPermission('quotations.view')
-            || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales'], true)
+            || $user->hasPermission('sales.quotations.view')
+            || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales', 'Finance'], true)
             || (bool) $user->role?->is_admin;
     }
 
@@ -25,7 +26,8 @@ class QuotationPolicy
     {
         return $this->sameTenant($user, $quotation)
             && ($user->hasPermission('quotations.view')
-                || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales'], true)
+                || $user->hasPermission('sales.quotations.view')
+                || in_array($user->role?->name, ['Owner', 'Manager', 'Admin', 'Sales', 'Finance'], true)
                 || (bool) $user->role?->is_admin);
     }
 

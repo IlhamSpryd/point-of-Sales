@@ -15,6 +15,7 @@ use App\Modules\Subscription\Models\Plan;
 use App\Modules\Subscription\Models\PlanEntitlement;
 use App\Modules\Subscription\Models\TenantEntitlementOverride;
 use App\Modules\Subscription\Models\TenantSubscription;
+use App\Platform\Navigation\NavigationVisibilityResolver;
 use DomainException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -49,6 +50,8 @@ class EntitlementService implements EntitlementGateInterface
     public const FEATURE_ASYNC_EXPORT = 'async_export';
 
     public const FEATURE_TABLE_MANAGEMENT = 'table_management';
+
+    public const FEATURE_MULTI_BRANCH_ASSORTMENT = 'multi_branch_assortment';
 
     public const FEATURE_SELF_ORDER = 'self_order';
 
@@ -94,6 +97,9 @@ class EntitlementService implements EntitlementGateInterface
                 if ($featureCode === self::FEATURE_TABLE_MANAGEMENT) {
                     return $this->isTablesEnabled($tenantId);
                 }
+                if ($featureCode === self::FEATURE_MULTI_BRANCH_ASSORTMENT) {
+                    return true;
+                }
 
                 return false;
             }
@@ -106,6 +112,9 @@ class EntitlementService implements EntitlementGateInterface
             if (! $entitlement) {
                 if ($featureCode === self::FEATURE_TABLE_MANAGEMENT) {
                     return $this->isTablesEnabled($tenantId);
+                }
+                if ($featureCode === self::FEATURE_MULTI_BRANCH_ASSORTMENT) {
+                    return $plan->code !== 'starter';
                 }
 
                 return false;
@@ -288,6 +297,7 @@ class EntitlementService implements EntitlementGateInterface
             self::FEATURE_OMNICHANNEL,
             self::FEATURE_ASYNC_EXPORT,
             self::FEATURE_TABLE_MANAGEMENT,
+            self::FEATURE_MULTI_BRANCH_ASSORTMENT,
             self::FEATURE_SELF_ORDER,
         ];
 
@@ -305,6 +315,8 @@ class EntitlementService implements EntitlementGateInterface
         foreach ($quotas as $q) {
             Cache::forget("tenant:{$tenantId}:quota:{$q}");
         }
+
+        NavigationVisibilityResolver::invalidateTenantNavigationCache($tenantId);
 
         if (app()->bound('request')) {
             $prefixes = [

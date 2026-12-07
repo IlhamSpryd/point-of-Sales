@@ -34,7 +34,9 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
         Route::resource('tax-classes', TaxClassController::class)->except(['create', 'edit', 'show']);
         Route::resource('price-lists', PriceListController::class)->except(['show']);
 
-        Route::get('assortments', [StoreProductAssortmentController::class, 'index'])->name('assortments.index');
-        Route::post('assortments', [StoreProductAssortmentController::class, 'update'])->name('assortments.update');
+        Route::middleware('enforce.entitlement:multi_branch_assortment')->group(function () {
+            Route::get('assortments', [StoreProductAssortmentController::class, 'index'])->name('assortments.index');
+            Route::post('assortments', [StoreProductAssortmentController::class, 'update'])->name('assortments.update');
+        });
     });
 });
