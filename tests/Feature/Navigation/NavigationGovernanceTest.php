@@ -206,76 +206,80 @@ class NavigationGovernanceTest extends TestCase
         $this->assertSame('nav.finance.gl', $fixedAssets->parent);
         $this->assertTrue($fixedAssets->visible);
 
-        // 3. Zero un-cataloged human GET pages
-        // Staff application destinations must be present in registry
-        $staffPages = [
-            'dashboard',
-            'transaction.create',
-            'orders.index',
-            'shifts.index',
-            'tables.index',
-            'kds.index',
-            'products.index',
-            'categories.index',
-            'brands.index',
-            'units-of-measure.index',
-            'inventory.modifiers',
-            'assortments.index',
-            'tax-classes.index',
-            'retail.shelf-labels.index',
-            'retail.barcodes.index',
-            'retail.exchanges.index',
-            'price-lists.index',
-            'discounts.index',
-            'pricing.promotions.index',
-            'pricing.vouchers.index',
-            'inventory.ingredients',
-            'inventory.goods-receipts',
-            'inventory.adjustments',
-            'inventory.opnames',
-            'inventory.transfers',
-            'inventory.supplier-returns',
-            'inventory.ledger',
-            'purchasing.orders.index',
-            'purchasing.suppliers.index',
-            'purchasing.grns.index',
-            'purchasing.invoices.index',
-            'purchasing.returns.index',
-            'manufacturing.orders.index',
-            'sales.orders.index',
-            'sales.quotations.index',
-            'sales.invoices.index',
-            'sales.returns.index',
-            'customers.index',
-            'customers.groups.index',
-            'customers.credit.index',
-            'customers.instruments.index',
-            'finance.index',
-            'finance.coa.index',
-            'finance.journals.index',
-            'finance.periods.index',
-            'finance.reconciliation.index',
-            'finance.fixed-assets.index',
-            'hr.employees.index',
-            'hr.schedules.index',
-            'hr.attendance.index',
-            'hr.leaves.index',
-            'hr.commissions.index',
-            'hr.payroll.index',
-            'reports.analytics',
-            'reports.sales',
-            'stores.index',
-            'devices.index',
-            'integrations.channel-mapping',
-            'users.index',
-            'roles.index',
-            'settings.index',
-            'subscription.portal',
-            'erp.workflow.approvals',
-            'activity-logs.index',
+        // 3. Zero un-cataloged human GET pages (TEST-002: dynamic router scan, no static page list drift)
+        // Every authenticated staff GET route under ensure.onboarding.completed must be cataloged in NavigationRegistry
+        // or explicitly listed as a non-navigable detail/create/edit/export/API route.
+        $explicitNonNavigableStaffGetRoutes = [
+            'transaction.receipt',
+            'api.order.print-payload',
+            'api.order.print-kitchen-payload',
+            'qz.certificate',
+            'products.export',
+            'categories.export',
+            'analytics.restock-forecasts',
+            'exports.status',
+            'exports.download',
+            'dashboard.orders.receipt',
+            'dashboard.products.recipe-bom',
+            'dashboard.api.revenue-series',
+            'dashboard.api.payment-volume',
+            'dashboard.api.profitability-combo',
+            'dashboard.api.waterfall-bridge',
+            'dashboard.api.demand-heatmap',
+            'dashboard.api.drilldown.date',
+            'dashboard.api.drilldown.hourly',
+            'dashboard.api.drilldown.payment-method',
+            'dashboard.api.drilldown.waterfall-step',
+            'shifts.show',
+            'orders.show',
+            'tables.create',
+            'tables.show',
+            'tables.edit',
+            'products.create',
+            'products.edit',
+            'categories.create',
+            'categories.edit',
+            'price-lists.create',
+            'price-lists.edit',
+            'stores.create',
+            'stores.edit',
+            'users.create',
+            'users.edit',
+            'users.invitations.index',
+            'roles.create',
+            'roles.edit',
+            'devices.create',
+            'devices.show',
+            'devices.edit',
+            'retail.shelf-labels.print-batch',
+            'hr.index',
         ];
 
-        foreach ($staffPages as $route) {
+        $discoveredStaffPages = [];
+        foreach (app('router')->getRoutes() as $route) {
+            if (! in_array('GET', $route->methods(), true)) {
+                continue;
+            }
+
+            $name = $route->getName();
+            if ($name === null || $name === '') {
+                continue;
+            }
+
+            if (! in_array('ensure.onboarding.completed', $route->gatherMiddleware(), true)) {
+                continue;
+            }
+
+            if (in_array($name, $explicitNonNavigableStaffGetRoutes, true)) {
+                continue;
+            }
+
+            $discoveredStaffPages[] = $name;
+        }
+
+        $this->assertNotEmpty($discoveredStaffPages, 'Dynamic router scan must discover onboarded staff GET pages.');
+
+        foreach ($discoveredStaffPages as $route) {
             $node = $this->registry->primaryForRoute($route);
             $this->assertNotNull(
                 $node,

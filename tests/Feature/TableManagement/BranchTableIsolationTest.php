@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace Tests\Feature\TableManagement;
 
 use App\Core\Context\TenantContext;
+use App\Livewire\Kasir\CreateOrder;
+use App\Modules\Catalog\Models\Category;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
+use App\Modules\Sales\Models\Shift;
 use App\Modules\Sales\Models\Table;
+use App\Modules\Sales\Services\TableService;
 use App\Modules\Sales\Services\TransactionService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
@@ -18,6 +24,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
@@ -348,5 +355,190 @@ class BranchTableIsolationTest extends TestCase
             'is_active' => 1,
         ]);
         $respDuplicate->assertSessionHasErrors(['table_name']);
+    }
+
+    /**
+     * TEST-ARCH-05: Cross-branch Move & Merge attacks must fail atomically with zero DB mutations.
+     */
+    public function test_tc06_cross_branch_move_and_merge_attacks_are_blocked_atomically(): void
+    {
+        $tenant = $this->createTenant('Resto Move Merge Isolation');
+        $store1 = $this->createStore($tenant, 'Branch North', 'NRT-01');
+        $store2 = $this->createStore($tenant, 'Branch South', 'STH-02');
+        $store1->forceFill(['store_vertical' => 'fnb'])->save();
+        $store2->forceFill(['store_vertical' => 'fnb'])->save();
+
+        $owner = $this->createUser($tenant, 'Owner', [$store1->id, $store2->id]);
+
+        $table1 = $this->createTable($tenant, $store1, 'M-01');
+        $table1->update(['operational_status' => 'occupied']);
+        $table2 = $this->createTable($tenant, $store2, 'M-02');
+
+        $this->actingAs($owner)
+            ->withSession(['active_store_id' => $store1->id]);
+        app(TenantContext::class)->setTenantId($tenant->id);
+        app(TenantContext::class)->setStoreId($store1->id);
+
+        // 1. Move M-01 (Store 1) -> M-02 (Store 2) must be blocked atomically
+        $moveResp = $this->post(route('tables.move', $table1), [
+            'target_table_id' => $table2->id,
+        ]);
+        $moveResp->assertRedirect(route('tables.index'))
+            ->assertSessionHas('error');
+
+        $this->assertSame('occupied', $table1->fresh()->operational_status);
+        $this->assertSame('available', $table2->fresh()->operational_status);
+
+        // 2. Merge M-01 (Store 1) + M-02 (Store 2) must throw DomainException & never silently succeed
+        $mergeResp = $this->post(route('tables.merge', $table1), [
+            'secondary_table_ids' => [$table2->id],
+        ]);
+        $mergeResp->assertRedirect(route('tables.index'))
+            ->assertSessionHas('error');
+
+        $this->assertSame('occupied', $table1->fresh()->operational_status);
+        $this->assertSame('available', $table2->fresh()->operational_status);
+
+        // 3. Route model binding on Store 2 table while scoped to Store 1 must 404
+        $this->post(route('tables.move', $table2), [
+            'target_table_id' => $table1->id,
+        ])->assertNotFound();
+    }
+
+    /**
+     * TEST-ARCH-06: Creating a table while in All-Branches mode (store_id = null) fails closed with 0 DB inserts.
+     */
+    public function test_tc07_store_creation_in_all_branches_or_null_store_context_fails_closed(): void
+    {
+        $tenant = $this->createTenant('Resto Null Store Fail Closed');
+        $store1 = $this->createStore($tenant, 'Branch One', 'ONE-01');
+        $store2 = $this->createStore($tenant, 'Branch Two', 'TWO-02');
+        $store1->forceFill(['store_vertical' => 'fnb'])->save();
+        $store2->forceFill(['store_vertical' => 'fnb'])->save();
+
+        $owner = $this->createUser($tenant, 'Owner', [$store1->id, $store2->id]);
+
+        // 1. HTTP POST tables.store in All Branches mode (no store selected)
+        $this->actingAs($owner)
+            ->withSession(['active_store_id' => 'all']);
+
+        $resp = $this->post(route('tables.store'), [
+            'table_name' => 'GHOST-ALL-BRANCH',
+            'capacity' => 4,
+            'area' => 'Indoor',
+            'operational_status' => 'available',
+            'is_active' => 1,
+        ]);
+        $resp->assertRedirect()
+            ->assertSessionHasErrors(['store_id']);
+
+        $this->assertDatabaseMissing('tables', [
+            'tenant_id' => $tenant->id,
+            'table_name' => 'GHOST-ALL-BRANCH',
+        ]);
+
+        // 2. Service layer guard: store() with TenantContext::getStoreId() === null never falls back to store_id = 1
+        app(TenantContext::class)->setTenantId($tenant->id);
+        app(TenantContext::class)->setStoreId(null);
+
+        $this->expectException(\DomainException::class);
+        try {
+            app(TableService::class)->store([
+                'table_name' => 'GHOST-SVC-NULL',
+                'capacity' => 4,
+            ]);
+        } finally {
+            $this->assertDatabaseMissing('tables', [
+                'tenant_id' => $tenant->id,
+                'table_name' => 'GHOST-SVC-NULL',
+            ]);
+        }
+    }
+
+    /**
+     * TEST-ARCH-10: POS CreateOrder only lists active-branch tables and rejects forged Branch B table_id submissions.
+     */
+    public function test_tc08_pos_create_order_lists_only_active_branch_tables_and_rejects_cross_branch_table_id(): void
+    {
+        $tenant = $this->createTenant('Resto POS Table Scope');
+        $tenant->forceFill(['primary_industry' => 'fnb'])->save();
+
+        $store1 = $this->createStore($tenant, 'POS Branch 1', 'POS-01');
+        $store2 = $this->createStore($tenant, 'POS Branch 2', 'POS-02');
+        $store1->forceFill(['store_vertical' => 'fnb'])->save();
+        $store2->forceFill(['store_vertical' => 'fnb'])->save();
+
+        $owner = $this->createUser($tenant, 'Owner', [$store1->id, $store2->id]);
+        $table1 = $this->createTable($tenant, $store1, 'POS-A1');
+        $table2 = $this->createTable($tenant, $store2, 'POS-B2');
+
+        $product = app(TenantContext::class)->runAs($tenant->id, $store1->id, function () use ($tenant): Product {
+            $category = Category::firstOrCreate(
+                ['tenant_id' => $tenant->id, 'category_name' => 'Beverage'],
+                ['is_active' => true]
+            );
+
+            return Product::withoutGlobalScopes()->create([
+                'tenant_id' => $tenant->id,
+                'category_id' => $category->id,
+                'product_name' => 'Espresso Test',
+                'product_code' => 'ESP-'.strtoupper(Str::random(5)),
+                'product_type' => 'standard',
+                'product_price' => 25000,
+                'stock' => 20,
+                'track_inventory' => true,
+                'status' => 'active',
+                'is_active' => true,
+            ]);
+        });
+
+        app(TenantContext::class)->runAs($tenant->id, $store1->id, function () use ($tenant, $store1, $owner): void {
+            $device = Device::create([
+                'tenant_id' => $tenant->id,
+                'store_id' => $store1->id,
+                'device_name' => 'Register 01',
+                'device_code' => 'REG-'.strtoupper(Str::random(5)),
+                'device_type' => 'pos_terminal',
+                'device_secret' => 'sec-01',
+                'is_active' => true,
+            ]);
+
+            Shift::forceCreate([
+                'tenant_id' => $tenant->id,
+                'store_id' => $store1->id,
+                'device_id' => $device->id,
+                'user_id' => $owner->id,
+                'active_cashier_id' => $owner->id,
+                'opening_balance' => 100000,
+                'status' => 'open',
+                'opened_at' => now(),
+            ]);
+        });
+
+        app(TenantContext::class)->setTenantId($tenant->id);
+        app(TenantContext::class)->setStoreId($store1->id);
+
+        $component = Livewire::actingAs($owner)
+            ->withQueryParams([])
+            ->test(CreateOrder::class);
+
+        $activeTableNames = $component->instance()->activeTables()->pluck('table_name')->all();
+        $this->assertContains('POS-A1', $activeTableNames);
+        $this->assertNotContains('POS-B2', $activeTableNames);
+
+        // Attempt to tamper Livewire tableId with Branch B's table while shift/cart in Branch A are valid
+        $component
+            ->call('addToCartDirectly', $product->id)
+            ->set('orderType', 'dine_in')
+            ->set('tableId', $table2->id)
+            ->call('submitOrder', [
+                ['method' => 'cash', 'amount' => 25000],
+            ])
+            ->assertHasErrors(['cart']);
+
+        $this->assertDatabaseMissing('orders', [
+            'tenant_id' => $tenant->id,
+            'table_id' => $table2->id,
+        ]);
     }
 }
