@@ -8,10 +8,12 @@ use App\Core\Context\TenantContext;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Subscription\Services\EntitlementService;
+use App\Platform\Navigation\NavigationVisibilityResolver;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class StoreService
@@ -82,7 +84,9 @@ class StoreService
                     'user_id' => $user->id,
                     'store_id' => $store->id,
                 ]);
+                NavigationVisibilityResolver::invalidateUserNavigationCache($tenantId, (int) $user->id);
             }
+            NavigationVisibilityResolver::invalidateTenantNavigationCache($tenantId);
 
             $this->auditTrail->log(
                 tenantId: $tenantId,
@@ -110,6 +114,9 @@ class StoreService
             $oldValues = $store->only(['name', 'code', 'timezone', 'address', 'phone', 'is_active']);
 
             $store->update($data);
+
+            Cache::forget("apeiron:vertical:t{$store->tenant_id}:s{$store->id}");
+            NavigationVisibilityResolver::invalidateTenantNavigationCache((int) $store->tenant_id);
 
             $this->auditTrail->log(
                 tenantId: (int) $store->tenant_id,
@@ -169,12 +176,23 @@ class StoreService
             $storeCode = $store->code;
 
             // Lepaskan penugasan di user_stores
+            $affectedUserIds = DB::table('user_stores')
+                ->where('tenant_id', $tenantId)
+                ->where('store_id', $storeId)
+                ->pluck('user_id');
+
             DB::table('user_stores')
                 ->where('tenant_id', $tenantId)
                 ->where('store_id', $storeId)
                 ->delete();
 
             $deleted = $store->delete();
+
+            Cache::forget("apeiron:vertical:t{$tenantId}:s{$storeId}");
+            foreach ($affectedUserIds as $uid) {
+                NavigationVisibilityResolver::invalidateUserNavigationCache($tenantId, (int) $uid);
+            }
+            NavigationVisibilityResolver::invalidateTenantNavigationCache($tenantId);
 
             $this->auditTrail->log(
                 tenantId: $tenantId,

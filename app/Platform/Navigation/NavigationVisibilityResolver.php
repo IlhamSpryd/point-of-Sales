@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Platform\Navigation;
 
 use App\Core\Context\TenantContext;
+use App\Http\Middleware\SetTenantContext;
+use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\User;
 use App\Modules\Subscription\Contracts\EntitlementGateInterface;
 use Illuminate\Support\Facades\Cache;
@@ -47,6 +49,44 @@ final class NavigationVisibilityResolver
 
     /** @var array<string, bool> */
     private array $entitlementCache = [];
+
+    /** @var array<string, list<Role>> */
+    private array $storeRolesCache = [];
+
+    public function flushInMemoryCaches(): void
+    {
+        $this->sidebarCache = [];
+        $this->visibilityCache = [];
+        $this->verticalCache = [];
+        $this->entitlementCache = [];
+        $this->storeRolesCache = [];
+    }
+
+    public static function invalidateTenantNavigationCache(int $tenantId): void
+    {
+        try {
+            $verKey = "apeiron:nav_tenant_ver:t{$tenantId}";
+            Cache::put($verKey, ((int) Cache::get($verKey, 1)) + 1, now()->addDays(30));
+            SetTenantContext::invalidateTenantContext($tenantId);
+            if (app()->resolved(self::class)) {
+                app(self::class)->flushInMemoryCaches();
+            }
+        } catch (\Throwable) {
+        }
+    }
+
+    public static function invalidateUserNavigationCache(int $tenantId, int $userId): void
+    {
+        try {
+            $verKey = "apeiron:nav_user_ver:t{$tenantId}:u{$userId}";
+            Cache::put($verKey, ((int) Cache::get($verKey, 1)) + 1, now()->addDays(30));
+            SetTenantContext::invalidateTenantContext($tenantId, $userId);
+            if (app()->resolved(self::class)) {
+                app(self::class)->flushInMemoryCaches();
+            }
+        } catch (\Throwable) {
+        }
+    }
 
     public function __construct(
         private readonly NavigationRegistry $registry,
@@ -197,57 +237,121 @@ final class NavigationVisibilityResolver
      */
     private function passesRole(NavigationNode $node, User $user): bool
     {
-        $role = $user->role;
-        $roleName = $role?->name;
+        $activeRoles = $this->effectiveRolesForUser($user);
 
         if ($node->roles === []) {
-            return $roleName !== null;
+            return $activeRoles !== [];
         }
 
+        if ($node->route === 'dashboard' && ($user->hasPermission('dashboard') || $user->hasPermission('dashboard.action.approve_void_discount'))) {
+            return true;
+        }
+
+        foreach ($activeRoles as $role) {
+            if ($this->rolePassesNode($node, $role)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function rolePassesNode(NavigationNode $node, Role $role): bool
+    {
+        $roleName = $role->name;
+
         if (in_array($roleName, $node->roles, true)) {
+            return true;
+        }
+
+        // Dashboard permission parity with RoleMiddleware (ADR-NAV-006 / AUTH-001)
+        if ($node->route === 'dashboard' && ($role->hasPermission('dashboard') || $role->hasPermission('dashboard.action.approve_void_discount'))) {
             return true;
         }
 
         $isCanonical = in_array($roleName, self::CANONICAL_ROLES, true);
 
         // Custom-role / fine-grained path: an explicit ability grant wins for non-canonical roles.
-        if (! $isCanonical && $this->hasAnyAbility($node, $user)) {
+        if (! $isCanonical && $this->roleHasAnyAbility($node, $role)) {
             return true;
         }
 
-        $isPrivileged = (bool) ($role?->is_admin) || $roleName === 'Owner';
+        $roleCode = (string) ($role->role_code ?? '');
+        $isDelegatedAdmin = $roleName === 'Admin' || in_array($roleCode, ['ROLE-ADM', 'ROL-ADMIN'], true);
 
-        if (! $isPrivileged) {
+        // Delegated Admin is governed strictly by explicit node roles & SoD (never wild-carded by is_admin).
+        if ($isDelegatedAdmin) {
             return false;
         }
 
-        // Privileged roles bypass the list — unless the node is a deliberate
-        // Owner-only / SoD-restricted surface (ADR-NAV-009).
+        $isSuperPrivileged = in_array($roleName, ['Owner', 'Superadmin', 'Super Admin'], true)
+            || (bool) $role->is_admin;
+
+        if (! $isSuperPrivileged) {
+            return false;
+        }
+
+        // Privileged roles bypass the list — unless the node is an explicit SoD/subset exclusion.
         return ! $this->isPrivilegedExcluded($node, (string) $roleName);
     }
 
-    private function isPrivilegedExcluded(NavigationNode $node, string $roleName): bool
+    /**
+     * @return list<Role>
+     */
+    private function effectiveRolesForUser(User $user): array
     {
-        // A node whose explicit role list is a strict subset of privileged roles
-        // (e.g. ['Owner']) is intentionally closed to Admin.
-        return ! in_array($roleName, $node->roles, true)
-            && array_intersect($node->roles, ['Admin']) === []
-            && in_array('Owner', $node->roles, true);
+        $storeId = $this->tenantContext->getStoreId();
+        $userIdKey = $user->exists ? (string) $user->id : 'obj_'.spl_object_id($user);
+        $reqKey = $this->requestMemoKey();
+        $memoKey = "{$reqKey}|{$userIdKey}|r".($user->role_id ?? 0).'|s'.($storeId ?? 'all');
+
+        if (isset($this->storeRolesCache[$memoKey])) {
+            return $this->storeRolesCache[$memoKey];
+        }
+
+        if (! $user->exists) {
+            return $this->storeRolesCache[$memoKey] = $user->role instanceof Role ? [$user->role] : [];
+        }
+
+        $roles = $user->rolesForStore($storeId)
+            ->values()
+            ->all();
+
+        if ($roles === [] && $user->role instanceof Role) {
+            $roles = [$user->role];
+        }
+
+        return $this->storeRolesCache[$memoKey] = $roles;
     }
 
-    private function hasAnyAbility(NavigationNode $node, User $user): bool
+    private function roleHasAnyAbility(NavigationNode $node, Role $role): bool
     {
         if ($node->abilities === []) {
             return false;
         }
 
         foreach ($node->abilities as $ability) {
-            if ($user->hasPermission($ability)) {
+            if ($role->hasPermission($ability)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private function requestMemoKey(): string
+    {
+        return app()->bound('request') ? (string) spl_object_id(request()) : 'cli';
+    }
+
+    private function isPrivilegedExcluded(NavigationNode $node, string $roleName): bool
+    {
+        if (in_array($roleName, ['Owner', 'Superadmin', 'Super Admin'], true)) {
+            return false;
+        }
+
+        // Non-Owner custom privileged roles must not enter explicit role lists that do not include them.
+        return ! in_array($roleName, $node->roles, true);
     }
 
     private function passesEntitlement(string $feature): bool
@@ -275,6 +379,12 @@ final class NavigationVisibilityResolver
     private function passesGate(string $gate, User $user): bool
     {
         try {
+            if (str_contains($gate, ':')) {
+                [$ability, $modelClass] = explode(':', $gate, 2);
+
+                return Gate::forUser($user)->allows($ability, $modelClass);
+            }
+
             return Gate::forUser($user)->allows($gate);
         } catch (\Throwable) {
             return false;
@@ -297,7 +407,8 @@ final class NavigationVisibilityResolver
         }
 
         $userIdKey = $user->exists ? (string) $user->id : 'obj_'.spl_object_id($user);
-        $cacheKey = $userIdKey.'|'.(string) $this->tenantContext->getStoreId();
+        $roleKey = (string) ($user->role_id ?? 0);
+        $cacheKey = $this->requestMemoKey().'|'.$userIdKey.'|r'.$roleKey.'|'.(string) $this->tenantContext->getStoreId();
         if (isset($this->sidebarCache[$cacheKey])) {
             return $this->sidebarCache[$cacheKey];
         }
@@ -381,7 +492,8 @@ final class NavigationVisibilityResolver
         }
 
         $userIdKey = $user->exists ? (string) $user->id : 'obj_'.spl_object_id($user);
-        $key = $hub->id.'|'.$userIdKey.'|'.(string) $this->tenantContext->getStoreId();
+        $roleKey = (string) ($user->role_id ?? 0);
+        $key = $this->requestMemoKey().'|'.$hub->id.'|'.$userIdKey.'|r'.$roleKey.'|'.(string) $this->tenantContext->getStoreId();
         if (isset($this->visibilityCache[$key])) {
             return $this->visibilityCache[$key]['pages'];
         }
@@ -528,7 +640,16 @@ final class NavigationVisibilityResolver
             $domain = $this->registry->domainFor($hub);
             $pages = $this->visiblePagesFor($hub, $user);
 
-            if ($pages === [] || ! Route::has((string) $hub->route) || $domain === null) {
+            if ($pages === [] || $domain === null) {
+                continue;
+            }
+
+            // Mirror landingUrlForHub(): never emit a hub URL that returns 403 for this user
+            $effectiveHubRoute = ($hub->route !== null && $this->isVisible($hub, $user))
+                ? (string) $hub->route
+                : (string) ($pages[0]->route ?? '');
+
+            if ($effectiveHubRoute === '' || ! Route::has($effectiveHubRoute)) {
                 continue;
             }
 
@@ -537,8 +658,8 @@ final class NavigationVisibilityResolver
             $items[] = [
                 'id' => $hub->id,
                 'label' => $hub->label,
-                'route' => (string) $hub->route,
-                'url' => route((string) $hub->route),
+                'route' => $effectiveHubRoute,
+                'url' => route($effectiveHubRoute),
                 'group' => $group,
                 'icon' => $hub->icon,
                 'aliases' => $hub->aliases,

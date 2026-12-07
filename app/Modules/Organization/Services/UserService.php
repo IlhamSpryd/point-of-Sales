@@ -13,6 +13,7 @@ use App\Modules\Workforce\Models\Department;
 use App\Modules\Workforce\Models\Employee;
 use App\Modules\Workforce\Models\JobTitle;
 use App\Platform\Exports\StreamingExportDriver;
+use App\Platform\Navigation\NavigationVisibilityResolver;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -211,12 +212,18 @@ class UserService
             unset($data['store_ids']);
 
             $user->update($data);
+            if (array_key_exists('role_id', $data)) {
+                $user->unsetRelation('role');
+            }
 
             if ($hasStoreIdsInput && is_array($storeIds)) {
                 $this->syncUserStores($user, $storeIds);
             }
 
-            // Invalidate active sessions if credentials or roles change
+            // Invalidate active sessions & navigation caches if credentials, roles, or store assignments change
+            if (isset($data['password_hash']) || (isset($data['is_active']) && ! $data['is_active']) || isset($data['role_id']) || isset($data['status']) || $hasStoreIdsInput) {
+                NavigationVisibilityResolver::invalidateUserNavigationCache((int) $user->tenant_id, (int) $user->id);
+            }
             if (isset($data['password_hash']) || (isset($data['is_active']) && ! $data['is_active']) || isset($data['role_id']) || isset($data['status'])) {
                 try {
                     DB::table('sessions')->where('user_id', $user->id)->delete();
@@ -282,6 +289,8 @@ class UserService
             ->where('user_id', $user->id)
             ->where('store_id', $storeId)
             ->delete();
+
+        NavigationVisibilityResolver::invalidateUserNavigationCache((int) $user->tenant_id, (int) $user->id);
     }
 
     /**
@@ -329,5 +338,7 @@ class UserService
                 'updated_at' => now(),
             ]);
         }
+
+        NavigationVisibilityResolver::invalidateUserNavigationCache($tenantId, (int) $user->id);
     }
 }

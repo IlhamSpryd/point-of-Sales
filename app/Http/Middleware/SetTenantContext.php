@@ -163,6 +163,11 @@ class SetTenantContext
         // 6. Set TenantContext
         $this->tenantContext->setTenantId($tenantId);
 
+        // Guard against any pre-context Role relation lookup returning null under fail-closed TenantScope
+        if ($user->relationLoaded('role') && $user->getRelation('role') === null && $user->role_id !== null) {
+            $user->unsetRelation('role');
+        }
+
         // 6b. Resolve active company under tenant (Tier 2 DEC-001 / Founder Decision 1 & 4)
         $sessionCompanyId = $request->hasSession() ? $request->session()->get('active_company_id') : null;
         $activeCompanyId = null;

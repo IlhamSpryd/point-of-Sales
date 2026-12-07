@@ -7,6 +7,7 @@ use App\Exports\RolesExport;
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\Tenant;
 use App\Platform\Exports\StreamingExportDriver;
+use App\Platform\Navigation\NavigationVisibilityResolver;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -143,6 +144,8 @@ class RoleService
             }
 
             $role->update($data);
+
+            NavigationVisibilityResolver::invalidateTenantNavigationCache((int) $role->tenant_id);
 
             return $role;
         });

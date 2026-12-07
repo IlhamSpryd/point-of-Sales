@@ -78,7 +78,7 @@ return [
                     'abilities' => ['shifts.own'],
                     'scope' => 'store',
                     'order' => 32,
-                    'gate' => 'viewAny',
+                    'gate' => 'viewAny:App\\Modules\\Sales\\Models\\Shift',
                     'aliases' => ['shift', 'kas', 'buka kasir', 'tutup kasir', 'laci kas'],
                 ],
                 [
@@ -92,7 +92,7 @@ return [
                     'order' => 33,
                     'entitlement' => 'table_management',
                     'verticals' => ['fnb'],
-                    'aliases' => ['meja', 'table', 'denah', 'qr', 'dine in'],
+                    'aliases' => ['meja', 'table', 'table management', 'denah', 'qr', 'dine in'],
                 ],
                 [
                     'id' => 'nav.frontline.desk.kds',
