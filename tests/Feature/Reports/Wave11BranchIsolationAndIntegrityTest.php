@@ -25,6 +25,7 @@ use App\Modules\Sales\Models\OrderItem;
 use App\Modules\Sales\Models\Payment;
 use App\Modules\Sales\Models\Shift;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -161,12 +162,16 @@ class Wave11BranchIsolationAndIntegrityTest extends TestCase
 
     public function test_chart_api_enforces_store_authorization_and_respects_active_branch_session(): void
     {
+        // Jakarta is already on the next business day.
+        $this->travelTo(Carbon::parse('2026-12-13 17:30:00', 'UTC'));
+        $businessDate = now('Asia/Jakarta')->toDateString();
+
         Order::withoutTenantScope()->forceCreate([
             'tenant_id' => $this->tenant->id,
             'store_id' => $this->storeA->id,
             'user_id' => $this->owner->id,
             'order_code' => 'ORD-A-'.Str::random(5),
-            'order_date' => now()->toDateString(),
+            'order_date' => $businessDate,
             'order_status' => OrderStatus::Paid,
             'payment_method' => 'cash',
             'subtotal_amount' => 150000,
@@ -180,7 +185,7 @@ class Wave11BranchIsolationAndIntegrityTest extends TestCase
             'store_id' => $this->storeB->id,
             'user_id' => $this->owner->id,
             'order_code' => 'ORD-B-'.Str::random(5),
-            'order_date' => now()->toDateString(),
+            'order_date' => $businessDate,
             'order_status' => OrderStatus::Paid,
             'payment_method' => 'cash',
             'subtotal_amount' => 45000,
@@ -274,6 +279,9 @@ class Wave11BranchIsolationAndIntegrityTest extends TestCase
 
     public function test_reporting_uses_real_cogs_margins_real_period_filtering_and_valid_deep_links(): void
     {
+        $this->travelTo(Carbon::parse('2026-12-13 17:30:00', 'UTC'));
+        $businessNow = now('Asia/Jakarta');
+
         $category = Category::withoutTenantScope()->create([
             'tenant_id' => $this->tenant->id,
             'category_name' => 'Food',
@@ -297,7 +305,7 @@ class Wave11BranchIsolationAndIntegrityTest extends TestCase
             'store_id' => $this->storeA->id,
             'user_id' => $this->owner->id,
             'order_code' => 'ORD-TDY-'.Str::random(4),
-            'order_date' => now()->toDateString(),
+            'order_date' => $businessNow->toDateString(),
             'order_status' => OrderStatus::Paid,
             'payment_method' => 'cash',
             'subtotal_amount' => 100000,
@@ -321,7 +329,7 @@ class Wave11BranchIsolationAndIntegrityTest extends TestCase
             'store_id' => $this->storeA->id,
             'user_id' => $this->owner->id,
             'order_code' => 'ORD-OLD-'.Str::random(4),
-            'order_date' => now()->subDays(10)->toDateString(),
+            'order_date' => $businessNow->subDays(10)->toDateString(),
             'order_status' => OrderStatus::Paid,
             'payment_method' => 'cash',
             'subtotal_amount' => 200000,
