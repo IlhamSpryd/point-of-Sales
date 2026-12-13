@@ -622,33 +622,25 @@ class InventoryLedgerService
 
     private function syncLegacyMirrorColumn(int $tenantId, string $itemType, int $itemId, string $delta): void
     {
+        // Apply the delta to the current row, outside any stale read snapshot.
         if ($itemType === 'product') {
             $intDelta = (int) round((float) $delta);
-            $currentStock = (int) (DB::table('products')
-                ->where('tenant_id', $tenantId)
-                ->where('id', $itemId)
-                ->value('stock') ?? 0);
-            DB::table('products')
-                ->where('tenant_id', $tenantId)
-                ->where('id', $itemId)
-                ->update([
-                    'stock' => max(0, $currentStock + $intDelta),
-                    'updated_at' => now(),
-                ]);
-        } else {
-            $currentStock = bc_num(DB::table('ingredients')
-                ->where('tenant_id', $tenantId)
-                ->where('id', $itemId)
-                ->value('current_stock') ?? '0.0000');
-            $nextStock = bcadd($currentStock, bc_num($delta), 4);
-            DB::table('ingredients')
-                ->where('tenant_id', $tenantId)
-                ->where('id', $itemId)
-                ->update([
-                    'current_stock' => bccomp($nextStock, '0', 4) > 0 ? $nextStock : '0.0000',
-                    'updated_at' => now(),
-                ]);
+
+            // Decimal arithmetic allows a negative intermediate on unsigned stock.
+            DB::update(
+                'UPDATE `products` SET stock = GREATEST(0, stock + CAST(? AS DECIMAL(20, 0))), updated_at = ? WHERE tenant_id = ? AND id = ?',
+                [$intDelta, now(), $tenantId, $itemId],
+            );
+
+            return;
         }
+
+        // Match the old bcadd behavior at the mirror's four-decimal scale.
+        $quantize = extension_loaded('bcmath') ? 'TRUNCATE' : 'ROUND';
+        DB::update(
+            "UPDATE `ingredients` SET current_stock = GREATEST(0, {$quantize}(current_stock + CAST(? AS DECIMAL(65, 30)), 4)), updated_at = ? WHERE tenant_id = ? AND id = ?",
+            [bc_num($delta), now(), $tenantId, $itemId],
+        );
     }
 
     private function resolveItemName(int $tenantId, string $itemType, int $itemId): string

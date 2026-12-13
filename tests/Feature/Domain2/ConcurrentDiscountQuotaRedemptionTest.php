@@ -226,6 +226,82 @@ class ConcurrentDiscountQuotaRedemptionTest extends TestCase
     }
 
     /**
+     * Kuota wajib membaca redemption yang sudah commit meskipun transaksi
+     * checkout berjalan di dalam transaksi luar dengan snapshot lebih lama
+     * (mis. Livewire POS membuka transaksi sebelum memanggil TransactionService).
+     */
+    public function test_quota_check_sees_committed_redemptions_inside_outer_transaction(): void
+    {
+        $product = $this->createProduct(stock: 100, price: 50000);
+
+        $discount = Discount::create([
+            'tenant_id' => $this->tenantId,
+            'store_id' => $this->storeId,
+            'code' => 'SNAPSHOT1',
+            'name' => 'Snapshot Quota Voucher',
+            'type' => 'fixed',
+            'value' => 10000,
+            'usage_limit' => 1,
+            'is_active' => true,
+            'min_purchase_amount' => 10000,
+        ]);
+
+        $seedOrder = app(TransactionService::class)->createTransaction([
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+            'payment_method' => 'cash',
+            'cash_received' => 100000,
+            'shift_id' => $this->shiftId,
+            'device_id' => $this->deviceId,
+            'idempotency_key' => (string) Str::uuid(),
+        ], $this->userId);
+
+        $default = (string) config('database.default');
+        config(['database.connections.quota_seed' => config("database.connections.{$default}")]);
+        DB::purge('quota_seed');
+
+        DB::beginTransaction();
+
+        try {
+            // Bentuk snapshot transaksi luar tanpa membaca discount_redemptions.
+            $this->assertSame(
+                $this->tenantId,
+                (int) DB::table('stores')->where('id', $this->storeId)->value('tenant_id')
+            );
+
+            DB::connection('quota_seed')->table('discount_redemptions')->insert([
+                'tenant_id' => $this->tenantId,
+                'store_id' => $this->storeId,
+                'discount_id' => $discount->id,
+                'order_id' => $seedOrder->id,
+                'amount_discounted' => 10000,
+                'status' => DiscountRedemption::STATUS_APPLIED,
+                'redeemed_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $this->expectException(ValidationException::class);
+            $this->expectExceptionMessageMatches('/quota/i');
+
+            app(TransactionService::class)->createTransaction([
+                'items' => [['product_id' => $product->id, 'quantity' => 1]],
+                'discount_id' => $discount->id,
+                'payment_method' => 'cash',
+                'cash_received' => 50000,
+                'shift_id' => $this->shiftId,
+                'device_id' => $this->deviceId,
+                'idempotency_key' => (string) Str::uuid(),
+            ], $this->userId);
+        } finally {
+            while (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+
+            DB::purge('quota_seed');
+        }
+    }
+
+    /**
      * Menguji pengembalian kuota voucher saat pesanan di-void.
      */
     public function test_voiding_order_restores_voucher_quota_safely(): void

@@ -14,6 +14,7 @@ use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\IngredientStockMovement;
 use App\Modules\Inventory\Models\Modifier;
 use App\Modules\Inventory\Models\ModifierGroup;
+use App\Modules\Inventory\Services\InventoryLedgerService;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
@@ -476,6 +477,46 @@ class TransactionConcurrencyTest extends TestCase
         $this->assertCount($requests - $stock, $rejected);
         $this->assertSame(0, $this->getStock($product->id));
         $this->assertSame($stock, Order::count());
+    }
+
+    /**
+     * Mirror legacy wajib diperbarui dengan satu UPDATE atomik berbasis delta.
+     *
+     * Read-modify-write memakai snapshot REPEATABLE READ yang basi dan dapat
+     * kehilangan update checkout paralel (terbukti pada CI chaos suite).
+     */
+    public function test_legacy_mirror_sync_uses_single_atomic_delta_update(): void
+    {
+        $product = $this->createProduct(stock: 5);
+
+        $queries = [];
+        DB::listen(static function ($query) use (&$queries): void {
+            $queries[] = strtolower($query->sql);
+        });
+
+        $method = new ReflectionMethod(InventoryLedgerService::class, 'syncLegacyMirrorColumn');
+        $method->setAccessible(true);
+        $method->invoke(
+            app(InventoryLedgerService::class),
+            $this->tenantId,
+            'product',
+            $product->id,
+            '-2'
+        );
+
+        $this->assertSame(3, $this->getStock($product->id));
+
+        $updates = array_values(array_filter(
+            $queries,
+            static fn (string $sql): bool => str_starts_with($sql, 'update `products`')
+        ));
+
+        $this->assertCount(1, $updates, 'Mirror produk harus diperbarui dalam satu statement.');
+        $this->assertStringContainsString(
+            'stock +',
+            $updates[0],
+            'Mirror harus memakai delta atomik, bukan nilai hasil baca yang bisa basi.'
+        );
     }
 
     /**

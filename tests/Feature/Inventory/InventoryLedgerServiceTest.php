@@ -173,6 +173,27 @@ class InventoryLedgerServiceTest extends TestCase
         $this->assertEquals(1000.5, (float) Ingredient::find($ingredient->id)->current_stock);
     }
 
+    public function test_fractional_ingredient_delta_is_applied_before_reducing_mirror_precision(): void
+    {
+        $ingredient = Ingredient::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Fractional ingredient',
+            'unit' => 'gram',
+            'current_stock' => '1.0000',
+        ]);
+
+        $movement = $this->service->recordMovement(
+            $this->tenant->id, $this->store1->id, 'ingredient', $ingredient->id,
+            '-0.000050', IngredientStockMovementTypeEnum::AdjustmentOut,
+        );
+
+        $this->assertDatabaseHas('ingredients', [
+            'id' => $ingredient->id,
+            'current_stock' => bcadd('1.0000', '-0.000050', 4),
+        ]);
+        $this->assertSame('0.999950', $movement['new_quantity']);
+    }
+
     public function test_strict_non_negative_stock_rejection(): void
     {
         $product = Product::create([

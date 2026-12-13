@@ -14,6 +14,7 @@ use App\Enums\PaymentAttemptStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatusEnum;
 use App\Events\KdsOrderCreated;
+use App\Modules\Sales\Application\Services\DiscountQuotaProbe;
 use App\Modules\Sales\Application\Services\PosTableAndCustomerSyncService;
 use App\Modules\Sales\Domain\Services\OrderLinePreparationService;
 use App\Modules\Sales\Domain\Services\OrderPaymentTenderService;
@@ -241,9 +242,13 @@ class CheckoutOrderHandler
                     }
 
                     if ($isValidDiscount && $discount->usage_limit !== null) {
-                        $appliedCount = \App\Modules\Pricing\Models\DiscountRedemption::where('discount_id', $discount->id)
-                            ->where('status', \App\Modules\Pricing\Models\DiscountRedemption::STATUS_APPLIED)
-                            ->count();
+                        // Dibaca dari koneksi autocommit terpisah: snapshot
+                        // REPEATABLE READ transaksi ini bisa basi ketika checkout
+                        // paralel baru saja commit redemption.
+                        $appliedCount = app(DiscountQuotaProbe::class)->appliedCount(
+                            (int) $discount->id,
+                            \App\Modules\Pricing\Models\DiscountRedemption::STATUS_APPLIED
+                        );
 
                         if ($appliedCount >= $discount->usage_limit) {
                             throw ValidationException::withMessages([
