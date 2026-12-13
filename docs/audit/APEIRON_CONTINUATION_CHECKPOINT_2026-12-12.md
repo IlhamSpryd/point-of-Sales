@@ -219,3 +219,9 @@ Git akhir: `main...origin/main [ahead 26]`, HEAD `149094c1fa94e6e4a8b2a40c75e46a
 - Dua file lokal simulasi dipisahkan dari kandidat publik: skrip generator dan laporan discovery berisi identifier akun non-fixture dan bergantung pada introspeksi skema operasional. Salinannya tetap ada dalam snapshot privat. Artefak build, data fixture, `.env`, dan output pengujian disimpan di luar commit.
 - `pos:dataset:populate-enterprise` berhenti sebelum penulisan pada fixture CI: dua tenant demo seeder tidak memenuhi selector slug/ID legacy. Ini membatasi bukti end-to-end writer dataset; guard BOM dan ledger teruji melalui Manufacturing. PHPUnit lokal menggunakan PHP 8.5 dan Node lokal v26 untuk build; cakupan PCOV dan matriks penuh Playwright CI belum diverifikasi.
 - GAP-011 tetap **PARTIAL** untuk FEFO lot bahan. Settlement payout produksi tetap **BLOCKED** sampai bukti provider/bank/GL tersedia. Review Finance tidak melepas hold atau menjalankan refund. Keputusan NSFP, pajak/promo/ongkir, custody, GL beda periode dan Store Credit tetap terbuka.
+
+### Tindak lanjut GitHub Actions
+
+- [Run 49094102396](https://github.com/IlhamSpryd/point-of-Sales/actions/runs/49094102396): Security dan Lint lulus. Core Quality Gate berhenti pada fixture HMAC yang memberi 401 saat `.env.example` disalin menjadi `.env`; E2E berhenti pada SHA `upload-artifact` yang salah.
+- Dengan `.env.example` pada salinan privat, tes HMAC mereproduksi 401 sebelum perubahan. Fixture sekarang memuat `config/services.php` dengan nilai uji pada adapter environment yang diprioritaskan Laravel dan memulihkan nilai awal sesudahnya. Perilaku provisioning produksi tidak diubah. Kelas kontrak lulus 10 tes/40 assertion; Arch/Unit/Integrity lulus 697/8.574.
+- Pin `actions/upload-artifact` dikoreksi ke commit rilis v4.6.2 yang diverifikasi. Upload laporan, retensi, job, dan gate tetap berlaku. `actionlint` dan Pint terfokus exit 0.

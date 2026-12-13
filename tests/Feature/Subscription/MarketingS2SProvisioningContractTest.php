@@ -21,6 +21,8 @@ class MarketingS2SProvisioningContractTest extends TestCase
 {
     use DatabaseTransactions;
 
+    private const FIXTURE_ENV_SECRET = 'fixture-marketing-env-hmac-only';
+
     protected bool $optOutFromDefaultTenant = true;
 
     private string $secret = 'commercial-test-secret-hmac-64char-length-key-2026-production01';
@@ -298,9 +300,21 @@ class MarketingS2SProvisioningContractTest extends TestCase
 
     public function test_marketing_s2s_authenticates_with_provisioning_hmac_secret_env(): void
     {
-        Config::set('services.provisioning.secret_current', null);
-        putenv('PROVISIONING_HMAC_SECRET='.$this->secret);
-        Config::set('services.provisioning.secret_current', env('PROVISIONING_HMAC_SECRET', env('PROVISIONING_SECRET')));
+        $key = 'PROVISIONING_HMAC_SECRET';
+        $original = $_SERVER[$key] ?? null;
+        try {
+            $_SERVER[$key] = self::FIXTURE_ENV_SECRET;
+            $services = require config_path('services.php');
+        } finally {
+            if ($original === null) {
+                unset($_SERVER[$key]);
+            } else {
+                $_SERVER[$key] = $original;
+            }
+        }
+
+        Config::set('services.provisioning.secret_current', $services['provisioning']['secret_current']);
+        $this->secret = self::FIXTURE_ENV_SECRET;
 
         $unique = strtolower(Str::random(6));
         $payload = [
@@ -312,8 +326,6 @@ class MarketingS2SProvisioningContractTest extends TestCase
         $headers = $this->makeHeaders($payload);
         $response = $this->postJson($this->endpoint, $payload, $headers);
         $response->assertStatus(201);
-
-        putenv('PROVISIONING_HMAC_SECRET');
     }
 
     public function test_marketing_s2s_rejects_duplicate_active_owner_email_with_409(): void
