@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace App\Modules\Sales\Controllers;
 
+use App\Core\Context\TenantContext;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentAttemptStatus;
 use App\Enums\PaymentMethod;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreTransactionRequest;
 use App\Modules\Organization\Services\CashierPinService;
+use App\Modules\Sales\Domain\Exceptions\ReturnEvidenceException;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\PaymentAttempt;
+use App\Modules\Sales\Models\PaymentRefund;
+use App\Modules\Sales\Services\OrderHandoverService;
 use App\Modules\Sales\Services\Printing\KitchenPrinterService;
 use App\Modules\Sales\Services\Printing\ReceiptPrinterService;
+use App\Modules\Sales\Services\ReturnEvidenceHoldService;
 use App\Modules\Sales\Services\ReturnRefundService;
 use App\Modules\Sales\Services\TransactionService;
 use App\Platform\Database\DatabaseErrorClassifier;
@@ -155,7 +160,16 @@ class TransactionController extends Controller
             ]);
         }
 
+        $order->load(['orderReturns.returnItems.orderItem.product', 'paymentRefunds']);
+
         return view('orders.show', compact('order'));
+    }
+
+    public function confirmHandover(Request $request, string $orderNumber, OrderHandoverService $service): RedirectResponse
+    {
+        $order = $service->confirm(app(TenantContext::class)->requireTenantId(), $orderNumber, $request->user());
+
+        return redirect()->route('orders.show', $order->order_code)->with('success', 'Serah terima pesanan tercatat.');
     }
 
     /**
@@ -230,17 +244,17 @@ class TransactionController extends Controller
         ReturnRefundService $returnRefundService
     ): JsonResponse {
         $order = Order::where('order_code', $orderNumber)->firstOrFail();
-        Gate::authorize('view', $order);
+        Gate::authorize('requestReturn', $order);
 
         $validated = $request->validate([
             'items' => 'required|array|min:1',
-            'items.*.order_item_id' => 'required|integer',
+            'items.*.order_item_id' => 'required|integer|distinct',
             'items.*.quantity' => 'required|integer|min:1',
             'items.*.disposition' => 'required|string|in:restock,quarantine,write_off_waste',
             'items.*.disposition_reason' => 'nullable|string',
-            'refunds' => 'required|array|min:1',
+            'refunds' => 'present|array',
             'refunds.*.payment_id' => 'required|integer',
-            'refunds.*.amount' => 'required|numeric|min:1',
+            'refunds.*.amount' => 'required|numeric|decimal:0,2|min:0.01',
             'refunds.*.refund_method' => 'nullable|string',
             'refunds.*.is_method_override' => 'nullable|boolean',
             'refunds.*.method_override_reason' => 'nullable|string',
@@ -252,7 +266,10 @@ class TransactionController extends Controller
 
         $userId = (int) Auth::id();
         $shiftId = $validated['shift_id'] ?? $order->shift_id;
-        $idempotencyKey = $request->header('X-Idempotency-Key') ?? 'ret-'.Str::uuid()->toString();
+        $idempotencyKey = validator(
+            ['key' => $request->header('X-Idempotency-Key') ?? 'ret-'.Str::uuid()->toString()],
+            ['key' => 'required|string|max:80'],
+        )->validate()['key'];
 
         try {
             $deviceId = $this->resolveActiveDeviceId(
@@ -271,15 +288,33 @@ class TransactionController extends Controller
                 $userId,
                 $validated['supervisor_pin'],
                 $validated['reason'],
-                $idempotencyKey
+                $idempotencyKey,
+                requireFullValue: true,
             );
+
+            $awaitsSettlement = $orderReturn->refunds()->where('financial_status', PaymentRefund::FINANCIAL_UNSETTLED)->exists();
 
             return response()->json([
                 'success' => true,
-                'message' => 'Return and refund successfully processed.',
+                'message' => match (true) {
+                    $orderReturn->getRefundAmount() === '0.00' => 'Retur dicatat tanpa pengembalian dana.',
+                    $awaitsSettlement => 'Retur dicatat. Refund menunggu konfirmasi provider.',
+                    default => 'Return and refund successfully processed.',
+                },
+                'awaits_settlement' => $awaitsSettlement,
                 'return_number' => $orderReturn->return_number,
             ]);
-        } catch (\Throwable $e) {
+        } catch (ReturnEvidenceException $exception) {
+            return response()->json([
+                'success' => false,
+                'status' => 'finance_review_required',
+                'reason_code' => $exception->reasonCode,
+                'order_reference' => $order->order_code,
+                'audit_recorded' => app(ReturnEvidenceHoldService::class)->record($order, $userId, $exception),
+                'message' => $exception->getMessage(),
+                'next_action' => 'Hubungi Finance dengan nomor transaksi, struk asli, dan bukti pembayaran. Barang belum tercatat diterima dan refund belum diproses.',
+            ], 422);
+        } catch (\DomainException $e) {
             return response()->json([
                 'success' => false,
                 'message' => $e->getMessage(),

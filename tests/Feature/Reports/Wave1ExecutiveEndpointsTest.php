@@ -83,9 +83,7 @@ class Wave1ExecutiveEndpointsTest extends BaseE2eReportTestCase
         $tenantContext->setTenantId($tenantB->id);
 
         $foreignResponse = $this->getJson(route('dashboard.orders.receipt', ['orderId' => $order->id]));
-        $foreignResponse->assertStatus(200);
-        $foreignResponse->assertJsonPath('order', null);
-        $foreignResponse->assertJsonPath('items', []);
+        $foreignResponse->assertNotFound();
 
         // Restore context
         $tenantContext->setTenantId($this->tenant->id);
@@ -154,8 +152,7 @@ class Wave1ExecutiveEndpointsTest extends BaseE2eReportTestCase
         $tenantContext->setTenantId($tenantB->id);
 
         $foreignResponse = $this->getJson(route('dashboard.products.recipe-bom', ['productId' => $product->id]));
-        $foreignResponse->assertStatus(200);
-        $foreignResponse->assertJsonPath('product', null);
+        $foreignResponse->assertNotFound();
 
         // Restore context
         $tenantContext->setTenantId($this->tenant->id);
@@ -201,8 +198,8 @@ class Wave1ExecutiveEndpointsTest extends BaseE2eReportTestCase
         $response = $this->get(route('dashboard', ['view' => 'executive']));
 
         $response->assertStatus(200);
-        $response->assertSee('Business Overview');
-        $response->assertSee('Rp 0');
+        $response->assertSee('data-dashboard-view="executive"', false);
+        $response->assertSee('Rp&nbsp;0', false);
         $response->assertSee('No recent transactions found', false);
 
         // Restore context
@@ -231,7 +228,7 @@ class Wave1ExecutiveEndpointsTest extends BaseE2eReportTestCase
 
         $response->assertStatus(200);
         // Enforced archetype should resolve to cashier_workspace, not executive
-        $response->assertSee('Cashier Workspace');
+        $response->assertSee('data-dashboard-view="cashier_workspace"', false);
         $response->assertDontSee('Consolidated point-of-sale revenue, margin performance');
     }
 }

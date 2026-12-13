@@ -206,6 +206,7 @@ abstract class BaseE2eReportTestCase extends TestCase
             'change_amount' => 0.00,
             'reference_number' => 'REF-'.Str::random(10),
             'status' => 'captured',
+            'captured_at' => Carbon::parse($orderDate, 'Asia/Jakarta')->setTime(12, 0)->utc(),
             'idempotency_key' => 'PAY-IDEMP-'.Str::random(12),
             'created_at' => now(),
             'updated_at' => now(),

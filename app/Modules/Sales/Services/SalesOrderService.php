@@ -407,7 +407,19 @@ class SalesOrderService
             // 1. Evaluasi & Reservasi Eksposur Kredit (B2B Credit Control - Lock Order Step 2 A0/A8)
             $creditAccount = $this->customerCreditService->getOrCreateCreditAccount($locked->customer_id, (int) $locked->tenant_id);
             if ($locked->payment_terms_days > 0 || bccomp((string) $creditAccount->credit_limit, '0.00', 2) > 0) {
-                $this->customerCreditService->reserveOrderExposure($locked, $actor, $allowOverride, $overrideReason);
+                $exposure = $this->customerCreditService->reserveOrderExposure(
+                    $this->creditExposureFor($locked),
+                    $actor,
+                    $allowOverride,
+                    $overrideReason
+                );
+
+                if ($exposure->reservedCreditAmount !== (string) $locked->reserved_credit_amount
+                    || $exposure->creditOverrideApprovedBy !== $locked->credit_override_approved_by) {
+                    $locked->reserved_credit_amount = $exposure->reservedCreditAmount;
+                    $locked->credit_override_approved_by = $exposure->creditOverrideApprovedBy;
+                    $locked->credit_override_reason = $exposure->creditOverrideReason;
+                }
             }
 
             // 2. Reservasi Stok
@@ -691,8 +703,11 @@ class SalesOrderService
                 }
             }
 
-            // Melepaskan eksposur kredit jika ada
-            $this->customerCreditService->releaseOrderExposure($locked, $actor, $reason);
+            // Melepaskan eksposur kredit jika ada (Customers-owned aggregate; Sales only projects the DTO)
+            if (bccomp((string) $locked->reserved_credit_amount, '0.00', 2) > 0) {
+                $this->customerCreditService->releaseOrderExposure($this->creditExposureFor($locked), $actor, $reason);
+                $locked->reserved_credit_amount = '0.00';
+            }
 
             if ($hasAnyFulfillment) {
                 $locked->status = SalesOrderStatusEnum::CLOSED;
@@ -786,5 +801,23 @@ class SalesOrderService
 
             return $newSO;
         }));
+    }
+
+    /**
+     * Project a SalesOrder aggregate into the Customers-owned credit exposure contract (ADR-111).
+     */
+    private function creditExposureFor(SalesOrder $order): \App\Modules\Customers\DataTransferObjects\CreditOrderExposureDto
+    {
+        return new \App\Modules\Customers\DataTransferObjects\CreditOrderExposureDto(
+            orderId: (int) $order->id,
+            tenantId: (int) $order->tenant_id,
+            customerId: (int) $order->customer_id,
+            storeId: $order->store_id,
+            orderNumber: (string) $order->so_number,
+            orderTotalAmount: (string) $order->total_amount,
+            reservedCreditAmount: (string) ($order->reserved_credit_amount ?? '0.00'),
+            creditOverrideApprovedBy: $order->credit_override_approved_by !== null ? (int) $order->credit_override_approved_by : null,
+            creditOverrideReason: $order->credit_override_reason !== null ? (string) $order->credit_override_reason : null,
+        );
     }
 }

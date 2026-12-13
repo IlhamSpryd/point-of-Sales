@@ -45,8 +45,11 @@ class FixedAssetService
                 ->where('id', $categoryId)
                 ->firstOrFail();
 
-            $storeId = (int) ($data['store_id'] ?? $actor->getStoreId() ?? app(TenantContext::class)->getStoreId() ?? Store::where('tenant_id', $tenantId)->value('id'));
-            if ($storeId <= 0) {
+            $storeId = app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor)
+                ?? $actor->getStoreId()
+                ?? app(TenantContext::class)->getStoreId()
+                ?? Store::where('tenant_id', $tenantId)->value('id');
+            if ($storeId === null || (int) $storeId <= 0) {
                 throw new DomainException('FIN-M7-01: Cabang (store_id) aktif wajib tersedia untuk tenant ini.');
             }
             $cost = bcadd(bc_num($data['acquisition_cost'] ?? '0.00'), '0', 2);

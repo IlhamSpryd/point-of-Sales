@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Finance\Services;
 
-use App\Core\Context\TenantContext;
 use App\Modules\Finance\Contracts\TaxIntegrationGatewayInterface;
 use App\Modules\Finance\DTOs\TaxInvoiceDocumentDto;
 use App\Modules\Finance\DTOs\TaxInvoiceItemDto;
 use App\Modules\Sales\Contracts\InvoiceReaderInterface;
 use Carbon\Carbon;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
 class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
@@ -29,6 +27,17 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         $this->validator = $validator ?? app(CoreTaxSchemaValidator::class);
         $this->xmlGenerator = $xmlGenerator ?? app(CoreTaxXmlGenerator::class);
         $this->jsonGenerator = $jsonGenerator ?? app(CoreTaxJsonGenerator::class);
+    }
+
+    /**
+     * Membaca snapshot faktur ekspor melalui read contract Sales (ADR-111),
+     * tanpa pernah mengimpor model internal modul Sales.
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function readTaxPeriodInvoices(int $tenantId, int $taxPeriodMonth, int $taxPeriodYear): array
+    {
+        return app(\App\Modules\Sales\Contracts\InvoiceExportReaderInterface::class)->readInvoicesForTaxPeriod($tenantId, $taxPeriodMonth, $taxPeriodYear);
     }
 
     /**
@@ -112,43 +121,36 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
     /**
      * Mengonversi entitas CustomerInvoice menjadi DTO faktur pajak standar.
      */
-    public function buildDocumentFromCustomerInvoice(InvoiceReaderInterface $invoice): TaxInvoiceDocumentDto
+    public function buildDocumentFromCustomerInvoice(InvoiceReaderInterface|array $invoice): TaxInvoiceDocumentDto
     {
-        if ($invoice instanceof Model) {
-            $invoice->loadMissing(['customer', 'lines']);
-        }
+        $snapshot = is_array($invoice) ? $invoice : $invoice->toExportArray();
 
-        $date = Carbon::parse($invoice->getInvoiceDate());
+        $date = Carbon::parse($snapshot['invoice_date']);
         $year = (int) $date->format('Y');
         $month = (int) $date->format('m');
 
-        $taxId = $invoice->getCustomerTaxId();
-        $cleanTaxId = $taxId ? preg_replace('/\D/', '', $taxId) : '0000000000000000';
-        if (! $this->validateTaxId((string) $cleanTaxId)) {
-            $cleanTaxId = '0000000000000000'; // Default NIK/NPWP Konsumen Akhir
-        }
+        $cleanTaxId = $this->resolveTaxId((string) ($snapshot['customer_tax_id'] ?? ''));
 
-        $serialNumber = $invoice->getTaxInvoiceSerialNumber();
+        $serialNumber = $snapshot['tax_invoice_serial_number'] ?? null;
         if (empty($serialNumber)) {
-            $serialNumber = $this->generateTaxInvoiceSerialNumber((int) $invoice->getTenantId(), $year);
-            $invoice->setTaxInvoiceSerialNumber($serialNumber);
+            $serialNumber = $this->generateTaxInvoiceSerialNumber((int) $snapshot['tenant_id'], $year);
+            if ($invoice instanceof InvoiceReaderInterface) {
+                $invoice->setTaxInvoiceSerialNumber($serialNumber);
+            }
         }
 
         $items = [];
-        $lines = ($invoice instanceof Model && method_exists($invoice, 'getAttribute'))
-            ? ($invoice->getAttribute('lines') ?? [])
-            : [];
-        foreach ($lines as $line) {
-            $unitPrice = (string) $line->unit_price;
-            $qty = (string) $line->quantity;
+        foreach ($snapshot['lines'] ?? [] as $line) {
+            $unitPrice = (string) $line['unit_price'];
+            $qty = (string) $line['quantity'];
             $total = bcmul($unitPrice, $qty, 2);
-            $discount = (string) ($line->discount_amount ?? '0.00');
+            $discount = (string) ($line['discount_amount'] ?? '0.00');
             $dpp = bcsub($total, $discount, 2);
-            $ppn = (string) ($line->tax_amount ?? bcmul($dpp, '0.11', 2));
+            $ppn = (string) ($line['tax_amount'] ?? bcmul($dpp, '0.11', 2));
 
             $items[] = new TaxInvoiceItemDto(
-                code: (string) ($line->product_id ? 'PRD-'.$line->product_id : 'SRV-01'),
-                name: (string) ($line->description ?: 'Barang / Jasa Kena Pajak'),
+                code: (string) (! empty($line['product_id']) ? 'PRD-'.$line['product_id'] : 'SRV-01'),
+                name: (string) (! empty($line['description']) ? $line['description'] : 'Barang / Jasa Kena Pajak'),
                 unitPrice: $unitPrice,
                 quantity: $qty,
                 totalPrice: $total,
@@ -163,16 +165,16 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         // Jika tidak ada lines, gunakan subtotal dan tax_amount invoice
         if (empty($items)) {
             $headerDiscount = '0.00';
-            $headerDpp = bcsub((string) $invoice->getSubtotal(), $headerDiscount, 2);
+            $headerDpp = bcsub((string) $snapshot['subtotal'], $headerDiscount, 2);
             $items[] = new TaxInvoiceItemDto(
                 code: 'GEN-01',
                 name: 'Penjualan Barang / Jasa',
-                unitPrice: (string) $invoice->getSubtotal(),
+                unitPrice: (string) $snapshot['subtotal'],
                 quantity: '1',
-                totalPrice: (string) $invoice->getSubtotal(),
+                totalPrice: (string) $snapshot['subtotal'],
                 discountAmount: $headerDiscount,
                 dpp: $headerDpp,
-                ppn: (string) $invoice->getTaxAmount(),
+                ppn: (string) $snapshot['tax_amount'],
                 ppnbmTariff: '0.00',
                 ppnbm: '0.00'
             );
@@ -189,24 +191,35 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         $ppnAmount = $calcPpnTotal;
 
         return new TaxInvoiceDocumentDto(
-            tenantId: (int) $invoice->getTenantId(),
-            invoiceId: (int) $invoice->getId(),
-            invoiceNumber: (string) $invoice->getInvoiceNumber(),
+            tenantId: (int) $snapshot['tenant_id'],
+            invoiceId: (int) $snapshot['id'],
+            invoiceNumber: (string) $snapshot['invoice_number'],
             taxInvoiceSerialNumber: $serialNumber,
             invoiceDate: $date->format('d/m/Y'),
             taxPeriodMonth: $month,
             taxPeriodYear: $year,
             transactionType: '01',
             isReplacement: false,
-            counterpartyName: (string) ($invoice->getCustomerName() ?: 'Konsumen Akhir'),
+            counterpartyName: (string) (($snapshot['customer_name'] ?? null) ?: 'Konsumen Akhir'),
             counterpartyTaxId: $cleanTaxId,
-            counterpartyAddress: (string) ($invoice->getCustomerAddress() ?: 'Indonesia'),
+            counterpartyAddress: (string) (($snapshot['customer_address'] ?? null) ?: 'Indonesia'),
             dppAmount: $dppAmount,
             ppnAmount: $ppnAmount,
             ppnbmAmount: '0.00',
-            reference: (string) $invoice->getInvoiceNumber(),
+            reference: (string) $snapshot['invoice_number'],
             items: $items
         );
+    }
+
+    private function resolveTaxId(string $taxId): string
+    {
+        $cleanTaxId = preg_replace('/\D/', '', $taxId);
+
+        if ($cleanTaxId === null || ! $this->validateTaxId($cleanTaxId)) {
+            return '0000000000000000'; // Default NIK/NPWP Konsumen Akhir
+        }
+
+        return $cleanTaxId;
     }
 
     /**
@@ -218,17 +231,7 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         int $taxPeriodYear,
         string $direction = 'outbound'
     ): string {
-        $invoices = app(TenantContext::class)->runAs(
-            $tenantId,
-            app(TenantContext::class)->getStoreId(),
-            fn () => \App\Modules\Sales\Models\CustomerInvoice::allStores()
-                ->where('tenant_id', $tenantId)
-                ->whereYear('invoice_date', $taxPeriodYear)
-                ->whereMonth('invoice_date', $taxPeriodMonth)
-                ->whereNotIn('status', ['void', 'cancelled'])
-                ->with(['customer', 'lines'])
-                ->get()
-        );
+        $invoices = $this->readTaxPeriodInvoices($tenantId, $taxPeriodMonth, $taxPeriodYear);
 
         $rows = [];
         // Header Format DJP e-Faktur
@@ -313,17 +316,7 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         int $taxPeriodYear,
         ?array $sellerInfo = null
     ): string {
-        $invoices = app(TenantContext::class)->runAs(
-            $tenantId,
-            app(TenantContext::class)->getStoreId(),
-            fn () => \App\Modules\Sales\Models\CustomerInvoice::allStores()
-                ->where('tenant_id', $tenantId)
-                ->whereYear('invoice_date', $taxPeriodYear)
-                ->whereMonth('invoice_date', $taxPeriodMonth)
-                ->whereNotIn('status', ['void', 'cancelled'])
-                ->with(['customer', 'lines'])
-                ->get()
-        );
+        $invoices = $this->readTaxPeriodInvoices($tenantId, $taxPeriodMonth, $taxPeriodYear);
 
         $documents = [];
         foreach ($invoices as $invoice) {
@@ -344,17 +337,7 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         int $taxPeriodYear,
         ?array $sellerInfo = null
     ): array {
-        $invoices = app(TenantContext::class)->runAs(
-            $tenantId,
-            app(TenantContext::class)->getStoreId(),
-            fn () => \App\Modules\Sales\Models\CustomerInvoice::allStores()
-                ->where('tenant_id', $tenantId)
-                ->whereYear('invoice_date', $taxPeriodYear)
-                ->whereMonth('invoice_date', $taxPeriodMonth)
-                ->whereNotIn('status', ['void', 'cancelled'])
-                ->with(['customer', 'lines'])
-                ->get()
-        );
+        $invoices = $this->readTaxPeriodInvoices($tenantId, $taxPeriodMonth, $taxPeriodYear);
 
         $payloads = [];
         foreach ($invoices as $invoice) {

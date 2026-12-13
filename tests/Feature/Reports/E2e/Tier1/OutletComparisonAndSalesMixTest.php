@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Reports\E2e\Tier1;
 
 use App\Core\Context\TenantContext;
+use App\Modules\Catalog\Models\Category;
 use App\Modules\Reporting\Services\DashboardOperationsQueryService;
 use App\Modules\Reporting\Services\DashboardOverviewQueryService;
 use Tests\Feature\Reports\E2e\BaseE2eReportTestCase;
@@ -88,6 +89,37 @@ class OutletComparisonAndSalesMixTest extends BaseE2eReportTestCase
         $this->assertIsArray($salesMix);
         $this->assertArrayHasKey('by_category', $salesMix);
         $this->assertIsArray($salesMix['by_category']);
+    }
+
+    public function test_category_mix_keeps_identical_labels_separate_and_counts_the_remainder(): void
+    {
+        $order = $this->createOrderWithPayment($this->tenant, $this->store, $this->ownerUser);
+        foreach ([7, 6, 5, 4, 3, 2, 1] as $weight) {
+            $category = Category::factory()->create([
+                'tenant_id' => $this->tenant->id,
+                'category_name' => $weight >= 6 ? 'Nama sama' : 'Kategori '.$weight,
+                'category_code' => 'CHART-'.$weight,
+            ]);
+            $this->createProductWithItem($this->tenant, $this->store, $order, [
+                'category_id' => $category->id,
+                'product_price' => 1000 * $weight + 300,
+            ], [
+                'item_discount_amount' => 100,
+                'allocated_order_discount_amount' => 200,
+            ]);
+            if ($weight === 7) {
+                $category->delete();
+            }
+        }
+
+        $categories = $this->overviewService
+            ->getSalesMix($this->tenant->id, $this->store->id, '30d')['by_category'];
+
+        self::assertCount(6, $categories);
+        self::assertSame(['Nama sama', 'Nama sama'], array_column(array_slice($categories, 0, 2), 'name'));
+        self::assertSame([7000.0, 6000.0, 5000.0, 4000.0, 3000.0, 3000.0], array_column($categories, 'revenue'));
+        self::assertSame(25.0, $categories[0]['share_pct']);
+        self::assertSame('Other categories', $categories[5]['name']);
     }
 
     /**

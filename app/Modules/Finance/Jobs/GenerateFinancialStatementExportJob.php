@@ -59,6 +59,13 @@ class GenerateFinancialStatementExportJob extends TenantAwareJob implements Shou
             return;
         }
 
+        if (strtolower($this->exportTask->type) !== 'financial_statement'
+            || ! $this->exportTask->canBeProcessed($this->tenantId, $this->branchId)) {
+            $this->exportTask->update(['status' => ExportTaskStatus::Failed, 'error_message' => 'Akses ekspor laporan keuangan tidak lagi tersedia.']);
+
+            return;
+        }
+
         if ($this->exportTask->status !== ExportTaskStatus::Processing) {
             $this->exportTask->update(['status' => ExportTaskStatus::Processing]);
         }

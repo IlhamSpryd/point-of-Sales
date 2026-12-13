@@ -10,9 +10,11 @@ use App\Jobs\ProcessCustomerStatementExportJob;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Customers\Services\CustomerService;
 use App\Modules\Reporting\Models\ExportTask;
+use App\Modules\Reporting\Services\ReportingAccess;
 use App\Modules\Sales\Services\AccountsReceivableService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 
 trait ManagesCustomerStatementsAndMerge
@@ -25,8 +27,10 @@ trait ManagesCustomerStatementsAndMerge
 
     public string $statementEndDate = '';
 
+    #[Locked]
     public ?array $statementPreview = null;
 
+    #[Locked]
     public ?int $statementExportTaskId = null;
 
     // Merge State
@@ -87,8 +91,9 @@ trait ManagesCustomerStatementsAndMerge
             ->where('tenant_id', $tenantId)
             ->findOrFail($customerId);
 
-        Gate::authorize('view', $customer);
+        Gate::authorize('viewConsolidatedStatement', $customer);
 
+        $this->statementExportTaskId = null;
         $this->activeCustomerId = (int) $customer->id;
         $this->statementStartDate = now()->startOfMonth()->toDateString();
         $this->statementEndDate = now()->toDateString();
@@ -107,7 +112,7 @@ trait ManagesCustomerStatementsAndMerge
             ->where('tenant_id', $tenantId)
             ->findOrFail($this->activeCustomerId);
 
-        Gate::authorize('view', $customer);
+        Gate::authorize('viewConsolidatedStatement', $customer);
 
         try {
             $arService = app(AccountsReceivableService::class);
@@ -131,9 +136,10 @@ trait ManagesCustomerStatementsAndMerge
             ->where('tenant_id', $tenantId)
             ->findOrFail($this->activeCustomerId);
 
-        Gate::authorize('view', $customer);
+        Gate::authorize('viewConsolidatedStatement', $customer);
+        abort_unless($this->canExportStatement(), 403);
 
-        $storeId = app(TenantContext::class)->getStoreId();
+        $storeId = app(TenantContext::class)->requireStoreId();
 
         $task = ExportTask::create([
             'tenant_id' => $tenantId,
@@ -150,12 +156,37 @@ trait ManagesCustomerStatementsAndMerge
 
         ProcessCustomerStatementExportJob::dispatch($task, $tenantId, $storeId);
         $this->statementExportTaskId = $task->id;
-        session()->flash('message', 'Ekspor rekening koran sedang diproses di latar belakang (Task #'.$task->id.').');
+    }
+
+    #[Computed]
+    public function canExportStatement(): bool
+    {
+        $context = app(TenantContext::class);
+        $storeId = $context->getStoreId();
+
+        return $storeId !== null && auth()->user()?->canAccessStore($storeId)
+            && app(ReportingAccess::class)->hasAnalyticsExportEntitlement($context->requireTenantId());
+    }
+
+    #[Computed]
+    public function statementExportTask(): ?ExportTask
+    {
+        if ($this->statementExportTaskId === null || ! $this->canExportStatement()) {
+            return null;
+        }
+
+        $context = app(TenantContext::class);
+        $task = ExportTask::query()->where('tenant_id', $context->requireTenantId())
+            ->where('store_id', $context->requireStoreId())->where('type', 'customer_statement')
+            ->where('requested_by', auth()->id())->find($this->statementExportTaskId);
+
+        return $task instanceof ExportTask && Gate::allows('download', $task) ? $task : null;
     }
 
     public function closeStatement(): void
     {
         $this->showStatementModal = false;
         $this->statementPreview = null;
+        $this->statementExportTaskId = null;
     }
 }

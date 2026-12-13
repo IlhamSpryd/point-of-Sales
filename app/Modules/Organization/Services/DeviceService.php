@@ -36,8 +36,14 @@ class DeviceService
             ->with('store')
             ->latest('id');
 
+        // ADR-104: a store *filter* from the query string is validated against the actor's scope
+        // through the audited resolver instead of being trusted verbatim.
         if ($request->filled('store_id')) {
-            $query->where('store_id', (int) $request->input('store_id'));
+            // ADR-104: the store filter arrives as an opaque payload and is resolved/validated by the seam.
+            $resolvedStoreId = app(\App\Platform\Tenancy\TenantContextResolver::class)
+                ->storeId($request->only(['store_id']), auth()->user() instanceof \App\Core\Contracts\TenantActorInterface ? auth()->user() : null);
+
+            $query->where('store_id', $resolvedStoreId);
         }
 
         if ($request->filled('device_type')) {

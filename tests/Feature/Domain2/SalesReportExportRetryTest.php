@@ -7,11 +7,13 @@ namespace Tests\Feature\Domain2;
 use App\Core\Context\TenantContext;
 use App\Enums\ExportTaskStatus;
 use App\Jobs\ProcessSalesReportExportJob;
+use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
 use App\Modules\Reporting\Models\ExportTask;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -41,13 +43,18 @@ class SalesReportExportRetryTest extends TestCase
             'name' => 'Report Store',
         ]);
 
-        $this->user = User::factory()->create([
-            'tenant_id' => $this->tenant->id,
-        ]);
-
         $context = app(TenantContext::class);
         $context->setTenantId($this->tenant->id);
         $context->setStoreId($this->store->id);
+        $role = Role::create(['tenant_id' => $this->tenant->id, 'name' => 'Owner', 'is_active' => true]);
+        $this->user = User::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'role_id' => $role->id,
+            'is_active' => true,
+        ]);
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenant->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
     }
 
     public function test_sales_report_export_job_executes_when_task_status_is_processing(): void

@@ -4,7 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Reports\E2e\Tier1;
 
+use App\Enums\StockMovementType;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Inventory\Services\InventoryLedgerService;
+use App\Modules\Organization\Models\Company;
+use App\Modules\Organization\Models\Store;
 use App\Modules\Reporting\Services\DashboardOperationsQueryService;
+use App\Modules\Reporting\Services\ExecutiveDashboardService;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 use Tests\Feature\Reports\E2e\BaseE2eReportTestCase;
 
 /**
@@ -15,7 +23,7 @@ use Tests\Feature\Reports\E2e\BaseE2eReportTestCase;
  * - Stock control table with status pills (out_of_stock, low_stock).
  * - Stock status filtering and categorization behavior.
  * - Direct deep links to replenishment / PO workflows.
- * - Honest zero state on empty inventory without division-by-zero or crashes.
+ * - Distinct states for recorded zero balances and missing inventory data.
  */
 class InventoryIntelligenceAndStockControlTest extends BaseE2eReportTestCase
 {
@@ -28,13 +36,149 @@ class InventoryIntelligenceAndStockControlTest extends BaseE2eReportTestCase
         $this->operationsService = app(DashboardOperationsQueryService::class);
     }
 
+    public function test_missing_and_uncosted_branch_balances_do_not_inherit_catalog_values(): void
+    {
+        $order = $this->createOrderWithPayment($this->tenant, $this->store, $this->ownerUser);
+        $missing = $this->createProductWithItem($this->tenant, $this->store, $order, [
+            'stock' => 90,
+            'standard_cost' => 8000,
+        ]);
+        $this->balance($missing, $this->store)->delete();
+
+        $uncosted = $this->createProductWithItem($this->tenant, $this->store, null, ['stock' => 60, 'standard_cost' => 9000]);
+        $this->balance($uncosted, $this->store)->update(['quantity' => 5, 'average_unit_cost' => 0]);
+
+        $dashboard = app(ExecutiveDashboardService::class)->getMetrics($this->ownerUser, 'today', $this->store->id);
+
+        $this->assertSame(1, $dashboard['inventory_intelligence']['summary']['total_skus']);
+        $this->assertNull($dashboard['inventory_intelligence']['summary']['valuation']);
+        $this->assertSame([$uncosted->id], array_column($dashboard['inventory_intelligence']['stock_control_table'], 'product_id'));
+        $this->assertNull(collect($dashboard['product_unit_economics']['items'])->firstWhere('product_id', $missing->id)['stock_balance']);
+        $this->assertSame(100000.0, (float) $dashboard['kpi']['net_sales']);
+        $this->assertNotContains('alert_stockout', array_column($dashboard['operational_alerts'], 'id'));
+    }
+
+    public function test_historical_company_keeps_sales_but_not_current_inventory_after_store_moves(): void
+    {
+        $newCompany = Company::create([
+            'tenant_id' => $this->tenant->id,
+            'company_code' => 'INV-DST',
+            'company_name' => 'Inventory destination',
+        ]);
+        $this->store->update(['company_id' => $this->company->id]);
+        $order = $this->createOrderWithPayment($this->tenant, $this->store, $this->ownerUser, ['company_id' => $this->company->id]);
+        $product = $this->createProductWithItem($this->tenant, $this->store, $order, ['stock' => 90]);
+        $this->balance($product, $this->store)->update(['quantity' => 4, 'average_unit_cost' => 2000]);
+        $service = app(ExecutiveDashboardService::class);
+
+        $before = $service->getMetrics($this->ownerUser, 'today', $this->store->id, $this->company->id);
+        $this->assertSame(8000.0, $before['inventory_intelligence']['summary']['valuation']);
+
+        $this->store->update(['company_id' => $newCompany->id]);
+        $this->travel(2)->seconds();
+        $oldCompany = $service->getMetrics($this->ownerUser, 'today', $this->store->id, $this->company->id);
+        $fresh = $service->getMetrics($this->ownerUser, 'today', $this->store->id, $this->company->id, bypassCache: true);
+        $new = $service->getMetrics($this->ownerUser, 'today', $this->store->id, $newCompany->id);
+
+        $this->assertSame($before['revenue_series'], $oldCompany['revenue_series']);
+        $this->assertNotSame($before['generated_at'], $oldCompany['generated_at']);
+        $this->assertSame($fresh['inventory_intelligence'], $oldCompany['inventory_intelligence']);
+        $this->assertNull($oldCompany['inventory_intelligence']['summary']['total_skus']);
+        $this->assertNull($oldCompany['inventory_intelligence']['summary']['valuation']);
+        $this->assertEmpty($oldCompany['inventory_intelligence']['stock_control_table']);
+        $this->assertNull(collect($oldCompany['product_unit_economics']['items'])->firstWhere('product_id', $product->id)['stock_balance']);
+        $this->assertStringContainsString(
+            'Saldo inventori belum tersedia untuk cakupan ini.',
+            view('dashboard.partials.executive.inventory-intelligence', ['executiveData' => $oldCompany])->render(),
+        );
+        $this->assertSame(8000.0, $new['inventory_intelligence']['summary']['valuation']);
+        $this->assertSame(0.0, (float) $new['kpi']['net_sales']);
+    }
+
+    public function test_selected_and_consolidated_inventory_are_limited_to_authorized_branches(): void
+    {
+        $otherStore = $this->createStore($this->tenant);
+        $product = $this->createProductWithItem($this->tenant, $this->store);
+        $this->balance($product, $this->store)->update(['quantity' => 2, 'average_unit_cost' => 1000]);
+        $this->balance($product, $otherStore)->update(['quantity' => 5, 'average_unit_cost' => 3000]);
+        $service = app(ExecutiveDashboardService::class);
+
+        $first = $service->getMetrics($this->ownerUser, 'today', $this->store->id);
+        $second = $service->getMetrics($this->ownerUser, 'today', $otherStore->id);
+        $fresh = $service->getMetrics($this->ownerUser, 'today', $otherStore->id, bypassCache: true);
+        $all = $service->getMetrics($this->ownerUser, 'today');
+
+        $this->assertSame(2000.0, $first['inventory_intelligence']['summary']['valuation']);
+        $this->assertSame(15000.0, $second['inventory_intelligence']['summary']['valuation']);
+        $this->assertSame($fresh['inventory_intelligence'], $second['inventory_intelligence']);
+        $this->assertSame(17000.0, $all['inventory_intelligence']['summary']['valuation']);
+
+        $restricted = $this->createUserWithRole($this->tenant, 'Manager', ['dashboard.view'], $this->store, 'executive');
+        $this->actingAs($restricted);
+        $allowed = $service->getMetrics($restricted, 'today');
+        $this->assertSame(2000.0, $allowed['inventory_intelligence']['summary']['valuation']);
+
+        $this->get(route('dashboard', ['store_id' => $otherStore->id]))->assertForbidden();
+        $restricted->stores()->detach($this->store->id);
+        $this->get(route('dashboard'))->assertForbidden();
+    }
+
+    public function test_consolidation_does_not_turn_an_incomplete_sku_into_a_stockout(): void
+    {
+        $otherStore = $this->createStore($this->tenant);
+        $missing = $this->createProductWithItem($this->tenant, $this->store, null, ['stock' => 0]);
+        $this->balance($missing, $otherStore)->delete();
+        $measured = $this->createProductWithItem($this->tenant, $this->store);
+        $this->balance($measured, $this->store)->update(['quantity' => 0.5, 'average_unit_cost' => 4000]);
+
+        $scope = [$this->store->id, $otherStore->id];
+        $data = $this->operationsService->getInventoryIntelligence($this->tenant->id, $scope);
+
+        $this->assertSame(1, $data['summary']['total_skus']);
+        $this->assertSame(0, $data['summary']['out_of_stock_count']);
+        $this->assertSame(2000.0, $data['summary']['valuation']);
+        $this->assertSame(0.5, $data['stock_control_table'][0]['current_stock']);
+        $this->assertSame('low_stock', $data['stock_control_table'][0]['status']);
+        $this->assertNotContains('alert_stockout', array_column($this->operationsService->getOperationalAlerts($this->tenant->id, $scope), 'id'));
+    }
+
+    public function test_warm_dashboard_reads_new_balance_and_recomputes_stockout(): void
+    {
+        $order = $this->createOrderWithPayment($this->tenant, $this->store, $this->ownerUser);
+        $product = $this->createProductWithItem($this->tenant, $this->store, $order, ['stock' => 0, 'standard_cost' => 9000]);
+        $service = app(ExecutiveDashboardService::class);
+        $before = $service->getMetrics($this->ownerUser, 'today', $this->store->id);
+        $this->assertContains('alert_stockout', array_column($before['operational_alerts'], 'id'));
+        $this->assertSame(0.0, $before['inventory_intelligence']['summary']['valuation']);
+        $this->assertSame(0.0, $before['product_unit_economics']['items'][0]['stock_balance']);
+
+        app(InventoryLedgerService::class)->recordMovement(
+            $this->tenant->id, $this->store->id, 'product', $product->id, 3, StockMovementType::GoodsReceipt, 4000,
+        );
+        $this->travel(2)->seconds();
+        $after = $service->getMetrics($this->ownerUser, 'today', $this->store->id);
+
+        $this->assertSame($before['generated_at'], $after['generated_at']);
+        $this->assertSame(12000.0, $after['inventory_intelligence']['summary']['valuation']);
+        $this->assertSame(3.0, $after['product_unit_economics']['items'][0]['stock_balance']);
+        $this->assertNotContains('alert_stockout', array_column($after['operational_alerts'], 'id'));
+    }
+
+    private function balance(Product $product, Store $store): Builder
+    {
+        return DB::table('product_stock_balances')
+            ->where('tenant_id', $this->tenant->id)
+            ->where('store_id', $store->id)
+            ->where('product_id', $product->id);
+    }
+
     /**
      * T1-FE20-01: Verifies 6-metric operational summary strip.
      */
     public function test_section_e_renders_6_metric_operational_summary_strip(): void
     {
         // 1. Healthy product (stock 50)
-        $this->createProductWithItem($this->tenant, $this->store, null, [
+        $healthy = $this->createProductWithItem($this->tenant, $this->store, null, [
             'product_name' => 'Healthy SKU',
             'product_code' => 'SKU-HLT-01',
             'standard_cost' => 10000.00,
@@ -42,7 +186,7 @@ class InventoryIntelligenceAndStockControlTest extends BaseE2eReportTestCase
         ]);
 
         // 2. Low stock product (stock 4 <= 10)
-        $this->createProductWithItem($this->tenant, $this->store, null, [
+        $low = $this->createProductWithItem($this->tenant, $this->store, null, [
             'product_name' => 'Low Stock SKU',
             'product_code' => 'SKU-LOW-01',
             'standard_cost' => 20000.00,
@@ -56,6 +200,8 @@ class InventoryIntelligenceAndStockControlTest extends BaseE2eReportTestCase
             'standard_cost' => 15000.00,
             'stock' => 0,
         ]);
+        $this->balance($healthy, $this->store)->update(['average_unit_cost' => 10000]);
+        $this->balance($low, $this->store)->update(['average_unit_cost' => 20000]);
 
         $data = $this->operationsService->getInventoryIntelligence($this->tenant->id, $this->store->id);
 
@@ -173,22 +319,23 @@ class InventoryIntelligenceAndStockControlTest extends BaseE2eReportTestCase
     }
 
     /**
-     * T1-FE20-05: Verifies empty inventory renders honest zero state without crashing.
+     * T1-FE20-05: Verifies empty or unverifiable scope does not report a known zero.
      */
-    public function test_section_e_empty_inventory_renders_honest_zero_state(): void
+    public function test_section_e_empty_inventory_renders_unknown_state(): void
     {
-        $emptyTenant = $this->createTenant(['name' => 'Empty Inventory Tenant']);
+        $this->createProductWithItem($this->tenant, $this->store, null, ['stock' => 50]);
 
-        $data = $this->operationsService->getInventoryIntelligence($emptyTenant->id, null);
+        foreach ([null, [], [PHP_INT_MAX]] as $scope) {
+            $data = $this->operationsService->getInventoryIntelligence($this->tenant->id, $scope);
 
-        $this->assertIsArray($data);
-        $this->assertEquals(0, $data['summary']['total_skus']);
-        $this->assertEquals(0, $data['summary']['low_stock_count']);
-        $this->assertEquals(0, $data['summary']['out_of_stock_count']);
-        $this->assertEquals(0.0, $data['summary']['valuation']);
-        $this->assertEquals('Rp 0', $data['summary']['valuation_formatted']);
-        $this->assertEquals(0, $data['summary']['fast_moving_count']);
-        $this->assertEquals(0, $data['summary']['slow_moving_count']);
-        $this->assertEmpty($data['stock_control_table']);
+            $this->assertNull($data['summary']['total_skus']);
+            $this->assertNull($data['summary']['low_stock_count']);
+            $this->assertNull($data['summary']['out_of_stock_count']);
+            $this->assertNull($data['summary']['valuation']);
+            $this->assertSame('—', $data['summary']['valuation_formatted']);
+            $this->assertNull($data['summary']['fast_moving_count']);
+            $this->assertNull($data['summary']['slow_moving_count']);
+            $this->assertEmpty($data['stock_control_table']);
+        }
     }
 }

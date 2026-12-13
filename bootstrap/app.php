@@ -8,7 +8,7 @@ use App\Http\Middleware\EnsureTableSession;
 use App\Http\Middleware\EnsureVerticalCapability;
 use App\Http\Middleware\RequireTwoFactorChallenge;
 use App\Http\Middleware\ResolveTableFromToken;
-use App\Http\Middleware\RoleMiddleware;
+use App\Http\Middleware\RouteAbilityMiddleware;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SetTenantContext;
 use App\Http\Middleware\VerifyProvisioningSignature;
@@ -60,10 +60,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prepend(AssignCorrelationId::class);
         $middleware->append(SecurityHeaders::class);
 
-        // Daftarkan alias middleware 'role' untuk RoleMiddleware RBAC UjiKom
         $middleware->alias([
             'correlation.id' => AssignCorrelationId::class,
-            'role' => RoleMiddleware::class,
+            'ability' => RouteAbilityMiddleware::class,
             'table.token' => ResolveTableFromToken::class,
             'table.session' => EnsureTableSession::class,
             'verify.webhook' => VerifyWebhookSignature::class,

@@ -118,7 +118,7 @@ class Increment3AssortmentAndPosEligibilityTest extends TestCase
         $resolver = app(CatalogPriceResolverService::class);
 
         // 1. Tanpa baris assortment: harga dasar dipakai (default fallback)
-        $this->assertSame(25000.0, $resolver->resolvePrice($product, $this->storeA->id));
+        $this->assertSame('25000.00', $resolver->resolvePrice($product, $this->storeA->id));
         $this->assertTrue($resolver->isAvailableInStore($product, $this->storeA->id));
 
         // 2. Buat override harga cabang A: 28000
@@ -130,9 +130,9 @@ class Increment3AssortmentAndPosEligibilityTest extends TestCase
             'store_price_override' => 28000.00,
         ]);
 
-        $this->assertSame(28000.0, $resolver->resolvePrice($product, $this->storeA->id));
+        $this->assertSame('28000.00', $resolver->resolvePrice($product, $this->storeA->id));
         // Cabang B tanpa override tetap 25000
-        $this->assertSame(25000.0, $resolver->resolvePrice($product, $this->storeB->id));
+        $this->assertSame('25000.00', $resolver->resolvePrice($product, $this->storeB->id));
     }
 
     public function test_branch_assortment_availability_and_channel_filtering(): void

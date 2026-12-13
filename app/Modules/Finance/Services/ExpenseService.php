@@ -99,7 +99,7 @@ class ExpenseService
 
             $expense = Expense::create([
                 'tenant_id' => $tenantId,
-                'store_id' => ! empty($data['store_id']) ? (int) $data['store_id'] : null,
+                'store_id' => app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor),
                 'category_id' => $category->id,
                 'expense_number' => $expenseNumber,
                 'expense_date' => $dateStr,
@@ -140,7 +140,14 @@ class ExpenseService
 
         $tenantId = $expense->tenant_id;
 
-        return app(TenantContext::class)->runAs((int) $tenantId, $expense->store_id, fn () => DB::transaction(function () use ($tenantId, $expense, $data) {
+        // ADR-104: resolve the (optional) store change through the audited resolver, before the
+        // transaction so an unauthorized store never even opens a DB transaction.
+        $requestedStoreId = $expense->store_id;
+        if (array_key_exists('store_id', $data)) {
+            $requestedStoreId = app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor);
+        }
+
+        return app(TenantContext::class)->runAs((int) $tenantId, $expense->store_id, fn () => DB::transaction(function () use ($tenantId, $expense, $data, $requestedStoreId) {
             if (! empty($data['category_id'])) {
                 $category = ExpenseCategory::where('tenant_id', $tenantId)
                     ->where('id', (int) $data['category_id'])
@@ -148,8 +155,8 @@ class ExpenseService
                 $expense->category_id = $category->id;
             }
 
-            if (! empty($data['store_id'])) {
-                $expense->store_id = (int) $data['store_id'];
+            if ($requestedStoreId !== null) {
+                $expense->store_id = $requestedStoreId;
             }
 
             if (! empty($data['expense_date'])) {

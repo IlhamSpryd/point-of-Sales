@@ -7,7 +7,6 @@ namespace App\Modules\Reporting\Services\Providers;
 use App\Core\Context\TenantContext;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Metric calculations for Sales, POS, Attainment, and Accrual Streams (STR-14, ADR-108).
@@ -49,7 +48,7 @@ class SalesAndPosMetricProvider
                 'key' => 'net_sales',
                 'name' => 'Net Sales',
                 'formula' => 'Gross Sales - Total Discounts - Sales Returns',
-                'authoritative_source' => 'journal_lines (GL 4-10000 / REVENUE) & orders',
+                'authoritative_source' => 'orders / order_returns; GL compared separately',
                 'unit' => 'IDR',
                 'scale' => 2,
                 'gl_account_code' => '4-10000',
@@ -291,7 +290,7 @@ class SalesAndPosMetricProvider
     public function computeAccrualDailySales(
         Carbon $start,
         Carbon $end,
-        ?int $storeId = null,
+        int|array|null $storeId = null,
         ?int $tenantId = null,
         ?int $companyId = null,
         string $timezone = 'Asia/Jakarta'
@@ -300,36 +299,30 @@ class SalesAndPosMetricProvider
 
         $localStart = $start->copy()->setTimezone($timezone)->startOfDay();
         $localEnd = $end->copy()->setTimezone($timezone)->endOfDay();
-        $startUtc = $localStart->copy()->utc()->toDateTimeString();
-        $endUtc = $localEnd->copy()->utc()->toDateTimeString();
-
         $startDateStr = $localStart->toDateString();
         $endDateStr = $localEnd->toDateString();
 
-        $driver = DB::connection()->getDriverName();
-        $returnDateExpr = $driver === 'mysql'
-            ? "DATE(CONVERT_TZ(COALESCE(completed_at, created_at), '+00:00', '+07:00'))"
-            : 'DATE(COALESCE(completed_at, created_at))';
+        $returnDateExpr = self::returnBusinessDateSql();
+        $saleDate = self::saleBusinessDateSql();
 
         $ordersQuery = DB::table('orders')
-            ->selectRaw('
-                order_date as tx_date,
+            ->selectRaw("
+                {$saleDate} as tx_date,
                 COUNT(id) as order_count,
                 COALESCE(SUM(subtotal_amount), 0) as gross_sales,
                 COALESCE(SUM(discount_amount), 0) as discounts,
                 0.00 as returns
-            ')
+            ")
             ->where('tenant_id', $resolvedTenantId)
-            ->whereBetween('order_date', [$startDateStr, $endDateStr])
-            ->whereIn('order_status', ['paid', 'completed']);
+            ->whereRaw(self::saleBusinessDateRangeSql(), [$startDateStr, $endDateStr, $startDateStr, $endDateStr]);
 
-        if ($companyId !== null && Schema::hasColumn('orders', 'company_id')) {
+        if ($companyId !== null) {
             $ordersQuery->where('company_id', $companyId);
         }
         if ($storeId !== null) {
-            $ordersQuery->where('store_id', $storeId);
+            $ordersQuery->whereIn('store_id', (array) $storeId);
         }
-        $ordersQuery->groupBy('order_date');
+        $ordersQuery->groupBy('tx_date');
 
         $returnsQuery = DB::table('order_returns')
             ->selectRaw("
@@ -337,20 +330,21 @@ class SalesAndPosMetricProvider
                 0 as order_count,
                 0.00 as gross_sales,
                 0.00 as discounts,
-                COALESCE(SUM(subtotal_returned), 0) as returns
+                COALESCE(SUM(subtotal_returned - COALESCE(discount_reversed, 0)), 0) as returns
             ")
             ->where('tenant_id', $resolvedTenantId)
             ->where('status', 'completed')
-            ->where(function ($q) use ($startUtc, $endUtc): void {
-                $q->whereBetween('completed_at', [$startUtc, $endUtc])
-                    ->orWhere(function ($q2) use ($startUtc, $endUtc): void {
-                        $q2->whereNull('completed_at')
-                            ->whereBetween('created_at', [$startUtc, $endUtc]);
-                    });
-            });
+            ->whereBetween(DB::raw($returnDateExpr), [$startDateStr, $endDateStr]);
 
         if ($storeId !== null) {
-            $returnsQuery->where('store_id', $storeId);
+            $returnsQuery->whereIn('store_id', (array) $storeId);
+        }
+        if ($companyId !== null) {
+            $returnsQuery->whereExists(fn ($orders) => $orders->selectRaw('1')->from('orders')
+                ->whereColumn('orders.id', 'order_returns.order_id')
+                ->whereColumn('orders.tenant_id', 'order_returns.tenant_id')
+                ->whereColumn('orders.store_id', 'order_returns.store_id')
+                ->where('orders.company_id', $companyId));
         }
         $returnsQuery->groupByRaw($returnDateExpr);
 
@@ -389,5 +383,38 @@ class SalesAndPosMetricProvider
         }
 
         return $daily;
+    }
+
+    public static function saleBusinessDateSql(string $qualifier = ''): string
+    {
+        return "CASE
+            WHEN {$qualifier}business_date IS NOT NULL AND {$qualifier}order_status IN ('pending', 'paid', 'completed')
+                THEN {$qualifier}business_date
+            WHEN {$qualifier}recognition_requires_handover = 0 AND {$qualifier}order_status IN ('paid', 'completed')
+                THEN {$qualifier}order_date
+            END";
+    }
+
+    /** Same sale evidence as the CASE projection, with both date ranges available to the optimizer. */
+    public static function saleBusinessDateRangeSql(): string
+    {
+        return "((business_date BETWEEN ? AND ? AND order_status IN ('pending', 'paid', 'completed'))
+            OR (business_date IS NULL AND recognition_requires_handover = 0
+                AND order_status IN ('paid', 'completed') AND order_date BETWEEN ? AND ?))";
+    }
+
+    /** Use stored receipt evidence first; the UTC timestamp bucket is provisional for legacy returns. */
+    public static function returnBusinessDateSql(string $qualifier = ''): string
+    {
+        $completed = self::timestampInUtcSql($qualifier.'completed_at');
+        $created = self::timestampInUtcSql($qualifier.'created_at');
+
+        return "COALESCE({$qualifier}received_business_date, DATE({$completed}), DATE({$created}))";
+    }
+
+    /** Read the stored instant of a TIMESTAMP column, without interpreting the session's wall clock as UTC. */
+    public static function timestampInUtcSql(string $column): string
+    {
+        return "TIMESTAMPADD(SECOND, UNIX_TIMESTAMP({$column}), '1970-01-01 00:00:00')";
     }
 }

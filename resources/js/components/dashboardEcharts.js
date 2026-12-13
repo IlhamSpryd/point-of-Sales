@@ -1,8 +1,7 @@
-import { loadEcharts } from './erpChart';
+import { loadEcharts } from './erpChart.js';
 
 /**
  * Apeiron Systems — Professional Apache ECharts Dashboard Suite
- * WCAG 2.2 Level AAA compliant, Plus Jakarta Sans typography,
  * Dark/Light auto-reactive, click-to-drilldown, and per-chart filtering.
  */
 const activeDashboardCharts = new Set();
@@ -20,7 +19,10 @@ if (typeof window !== 'undefined') {
     };
 
     document.addEventListener('livewire:navigating', cleanupAllDashboardCharts);
-    window.addEventListener('pagehide', cleanupAllDashboardCharts);
+    window.addEventListener('pagehide', event => {
+        // A document retained in the back-forward cache keeps its Alpine components.
+        if (!event.persisted) cleanupAllDashboardCharts();
+    });
 }
 
 function getEchartsThemeTokens() {
@@ -63,10 +65,11 @@ function escapeHtml(value) {
 }
 
 function formatCompactIDR(val) {
-    const num = Math.abs(Number(val) || 0);
-    if (num >= 1000000000) return (num / 1000000000).toFixed(1).replace('.0', '') + ' M';
-    if (num >= 1000000) return (num / 1000000).toFixed(1).replace('.0', '') + ' jt';
-    if (num >= 1000) return (num / 1000).toFixed(0) + ' rb';
+    const num = Number(val) || 0;
+    const magnitude = Math.abs(num);
+    if (magnitude >= 1000000000) return (num / 1000000000).toFixed(1).replace('.0', '') + ' M';
+    if (magnitude >= 1000000) return (num / 1000000).toFixed(1).replace('.0', '') + ' jt';
+    if (magnitude >= 1000) return (num / 1000).toFixed(0) + ' rb';
     return num.toLocaleString('id-ID');
 }
 
@@ -76,12 +79,24 @@ export default function dashboardEcharts(config = {}) {
     let themeObserver = null;
     let handleThemeChange = null;
     let isDisposed = false;
+    let setupInProgress = false;
+    let activeRequest = null;
+    let layoutObserver = null;
+    let container = config.container;
 
     return {
         type: config.type || 'revenue',
         drilldownType: config.drilldownType || config.type,
         chartData: config.data || {},
+        chartReady: false,
         loading: false,
+        error: '',
+        failedFilters: null,
+        appliedFilters: {
+            period: config.period || '30d',
+            granularity: config.granularity || 'daily',
+            metricType: config.metricType || 'revenue',
+        },
         granularity: config.granularity || 'daily',
         period: config.period || '30d',
         chartStyle: config.chartStyle || 'line', // 'line' | 'bar'
@@ -89,6 +104,7 @@ export default function dashboardEcharts(config = {}) {
         activeSeries: config.activeSeries || { gross: false, net: true, prior: true, target: false },
 
         init() {
+            container ??= this.$refs.chartContainer;
             activeDashboardCharts.add(this);
             this.$nextTick(() => {
                 this.setupChart();
@@ -96,25 +112,29 @@ export default function dashboardEcharts(config = {}) {
         },
 
         async setupChart() {
-            const container = this.$refs.chartContainer;
+            container ??= this.$refs.chartContainer;
             if (!container) return;
 
-            // Pastikan kontainer telah ter-render dan memiliki dimensi lebar/tinggi > 0
             if (container.clientWidth === 0 || container.clientHeight === 0) {
-                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                if (!layoutObserver && window.ResizeObserver) {
+                    layoutObserver = new ResizeObserver(() => {
+                        if (!container.clientWidth || !container.clientHeight) return;
+                        layoutObserver.disconnect();
+                        layoutObserver = null;
+                        this.setupChart();
+                    });
+                    layoutObserver.observe(container);
+                }
+                return;
             }
-            if (isDisposed || !this.$refs.chartContainer) return;
+            if (isDisposed || !container.isConnected || chartInstance || setupInProgress) return;
 
+            setupInProgress = true;
             try {
                 const echarts = await loadEcharts();
-                if (isDisposed || !this.$refs.chartContainer) return;
+                if (isDisposed || !container.isConnected) return;
 
-                if (chartInstance) {
-                    chartInstance.dispose();
-                    chartInstance = null;
-                }
-
-                chartInstance = echarts.init(this.$refs.chartContainer, null, {
+                chartInstance = echarts.init(container, null, {
                     renderer: 'canvas',
                 });
 
@@ -129,23 +149,26 @@ export default function dashboardEcharts(config = {}) {
 
                 // Click to drilldown listener
                 chartInstance.on('click', (params) => {
-                    let drillType = this.drilldownType;
+                    const bucket = this.chartData?.data?.[params.dataIndex];
+                    const payment = this.chartData?.stacked_bar;
                     const detailPayload = {
-                        drilldownType: drillType,
+                        drilldownType: this.drilldownType,
                         name: params.name,
                         value: params.value,
                         seriesName: params.seriesName,
                         dataIndex: params.dataIndex,
                         data: params.data,
-                        period: this.period,
-                        date: params.name,
+                        period: this.appliedFilters.period,
+                        date: bucket?.date,
+                        end_date: bucket?.end_date,
                     };
-                    if (this.type === 'stacked-bar' || drillType === 'payment-method') {
+                    if (this.type === 'stacked-bar') {
                         detailPayload.drilldownType = 'payment-method';
-                        detailPayload.method = params.seriesName || params.name;
+                        detailPayload.method = payment?.series?.[params.seriesIndex]?.key;
+                        detailPayload.date = payment?.dates?.[params.dataIndex];
+                        detailPayload.metric = this.appliedFilters.metricType;
                     } else if (this.type === 'profitability') {
                         detailPayload.drilldownType = 'date';
-                        detailPayload.date = params.name;
                     }
                     window.dispatchEvent(new CustomEvent('open-dashboard-drilldown', {
                         detail: detailPayload
@@ -159,7 +182,7 @@ export default function dashboardEcharts(config = {}) {
                             chartInstance.resize();
                         }
                     });
-                    resizeObserver.observe(this.$refs.chartContainer);
+                    resizeObserver.observe(container);
                 }
 
                 // Theme Change Reactivity
@@ -179,8 +202,13 @@ export default function dashboardEcharts(config = {}) {
                     }
                 };
                 window.addEventListener('theme-changed', handleThemeChange);
-            } catch (err) {
-                console.error('[dashboardEcharts] Setup failed:', err);
+            } catch {
+                chartInstance?.dispose();
+                chartInstance = null;
+                this.chartReady = false;
+                if (!isDisposed) this.error = 'Grafik tidak dapat dimuat. Data tetap tersedia pada tabel.';
+            } finally {
+                setupInProgress = false;
             }
         },
 
@@ -189,6 +217,8 @@ export default function dashboardEcharts(config = {}) {
             const t = getEchartsThemeTokens();
             const option = this.buildOption(t);
             chartInstance.setOption(option, true);
+            this.chartReady = true;
+            container.dataset.dashboardChartReady = this.appliedFilters.period;
         },
 
         buildOption(t) {
@@ -218,6 +248,7 @@ export default function dashboardEcharts(config = {}) {
             }
             return {
                 ...option,
+                ...(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? { animation: false } : {}),
                 aria: {
                     enabled: true,
                     ...(option?.aria || {}),
@@ -307,7 +338,7 @@ export default function dashboardEcharts(config = {}) {
                         data: gross,
                         itemStyle: { color: isBar ? (t.isDark ? '#27272A' : '#E4E4E7') : t.primaryColor, borderRadius: [3, 3, 0, 0] },
                         lineStyle: { width: 1.5, color: t.primaryColor },
-                        showSymbol: false,
+                        showSymbol: labels.length === 1,
                         smooth: true,
                         barMaxWidth: 20,
                     }] : []),
@@ -327,7 +358,7 @@ export default function dashboardEcharts(config = {}) {
                                 ]
                             }
                         },
-                        showSymbol: false,
+                        showSymbol: labels.length === 1,
                         smooth: true,
                         barMaxWidth: 20,
                     }] : []),
@@ -337,7 +368,7 @@ export default function dashboardEcharts(config = {}) {
                         data: prior,
                         lineStyle: { width: 1.25, type: 'dashed', color: t.priorColor },
                         itemStyle: { color: t.priorColor },
-                        showSymbol: false,
+                        showSymbol: labels.length === 1,
                         smooth: true,
                     }] : []),
                     ...(this.activeSeries.target && target.length > 0 ? [{
@@ -356,7 +387,7 @@ export default function dashboardEcharts(config = {}) {
             const d = (this.chartData && this.chartData.stacked_bar) ? this.chartData.stacked_bar : (this.chartData || {});
             const labels = d.labels || [];
             const seriesList = d.series || [];
-            const isTx = this.metricType === 'transactions';
+            const isTx = this.appliedFilters.metricType === 'payments';
 
             return {
                 textStyle: { fontFamily: t.fontFamily },
@@ -376,7 +407,7 @@ export default function dashboardEcharts(config = {}) {
                             const val = Number(it.value) || 0;
                             total += val;
                             const formatted = isTx
-                                ? `${Math.round(val).toLocaleString('id-ID')} tx`
+                                ? `${Math.round(val).toLocaleString('id-ID')} pembayaran`
                                 : `Rp ${Math.round(val).toLocaleString('id-ID')}`;
                             const color = escapeHtml(it.color);
                             out += `
@@ -390,7 +421,7 @@ export default function dashboardEcharts(config = {}) {
                             `;
                         });
                         const totalFormatted = isTx
-                            ? `${Math.round(total).toLocaleString('id-ID')} tx`
+                            ? `${Math.round(total).toLocaleString('id-ID')} pembayaran`
                             : `Rp ${Math.round(total).toLocaleString('id-ID')}`;
                         out += `
                             <div class="mt-1.5 pt-1.5 border-t border-border flex items-center justify-between text-xs font-bold">
@@ -435,14 +466,13 @@ export default function dashboardEcharts(config = {}) {
                         color: t.mutedTextColor,
                         fontFamily: t.fontFamily,
                         fontSize: 10.5,
-                        formatter: (val) => isTx ? `${val} tx` : formatCompactIDR(val),
+                        formatter: (val) => isTx ? String(val) : formatCompactIDR(val),
                     },
                 },
                 series: seriesList.map(s => {
                     const sName = String(s.name || '');
-                    const color = sName === 'QRIS' ? t.qrisColor :
-                                 (sName.includes('Card') ? t.cardColor :
-                                 (sName.includes('Cash') ? t.cashColor : t.invoiceColor));
+                    const token = { qris: 3, ewallet: 5, card: 4, cash: 7, invoice: 1, gift_card: 2, store_credit: 6, other: 8 }[s.key];
+                    const color = getComputedStyle(document.documentElement).getPropertyValue(`--chart-${token}`).trim() || t.mutedTextColor;
                     return {
                         name: sName,
                         type: 'bar',
@@ -526,8 +556,6 @@ export default function dashboardEcharts(config = {}) {
                     {
                         type: 'value',
                         splitLine: { show: false },
-                        min: 0,
-                        max: 100,
                         axisLabel: {
                             color: t.mutedTextColor,
                             fontFamily: t.fontFamily,
@@ -813,42 +841,93 @@ export default function dashboardEcharts(config = {}) {
             await this.fetchFilteredData();
         },
 
+        openDay(point) {
+            window.dispatchEvent(new CustomEvent('open-dashboard-drilldown', {
+                detail: { drilldownType: 'date', date: point.date, end_date: point.end_date },
+            }));
+        },
+
+        openPayment(channel, date) {
+            window.dispatchEvent(new CustomEvent('open-dashboard-drilldown', {
+                detail: {
+                    drilldownType: 'payment-method', method: channel, date,
+                    period: this.appliedFilters.period, metric: this.appliedFilters.metricType,
+                },
+            }));
+        },
+
+        formatTableNumber(value, unit = 'revenue') {
+            if (value == null) return '—';
+            const display = Number(value).toLocaleString('id-ID');
+            if (unit === 'payments') return display;
+            if (unit === 'margin') return `${display}%`;
+            return `Rp\u00a0${display}`;
+        },
+
+        retry() {
+            if (this.failedFilters) {
+                Object.assign(this, this.failedFilters);
+                return this.fetchFilteredData();
+            }
+
+            this.error = '';
+            return this.setupChart();
+        },
+
         async fetchFilteredData() {
             if (!config.endpoint) {
                 this.renderCurrentChart();
                 return;
             }
+            activeRequest?.abort();
+            const request = new AbortController();
+            activeRequest = request;
+            const filters = { period: this.period, granularity: this.granularity, metricType: this.metricType };
             this.loading = true;
+            this.error = '';
+            this.failedFilters = null;
             try {
                 const url = new URL(config.endpoint, window.location.origin);
-                url.searchParams.set('period', this.period);
-                url.searchParams.set('granularity', this.granularity);
-                url.searchParams.set('metric', this.metricType);
-                if (config.storeId) url.searchParams.set('store_id', config.storeId);
+                url.searchParams.set('period', filters.period);
+                url.searchParams.set('granularity', filters.granularity);
+                url.searchParams.set('metric', filters.metricType);
+                Object.entries(config.scopeFilters ?? {}).forEach(([key, value]) => url.searchParams.set(key, value));
 
                 const res = await fetch(url.toString(), {
-                    headers: { 'Accept': 'application/json' }
+                    headers: { 'Accept': 'application/json' },
+                    signal: request.signal,
                 });
-                if (res.ok) {
-                    this.chartData = await res.json();
-                    this.renderCurrentChart();
-                }
-            } catch (e) {
-                console.error('[dashboardEcharts] Fetch failed:', e);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (isDisposed || activeRequest !== request) return;
+                this.chartData = data;
+                this.appliedFilters = filters;
+                this.renderCurrentChart();
+            } catch {
+                if (isDisposed || activeRequest !== request) return;
+                this.failedFilters = filters;
+                Object.assign(this, this.appliedFilters);
+                this.error = 'Filter gagal dimuat. Data terakhir masih ditampilkan.';
             } finally {
-                this.loading = false;
+                if (activeRequest === request) {
+                    activeRequest = null;
+                    this.loading = false;
+                }
             }
         },
 
         destroy() {
             activeDashboardCharts.delete(this);
             isDisposed = true;
+            activeRequest?.abort();
+            activeRequest = null;
             if (handleThemeChange) {
                 window.removeEventListener('theme-changed', handleThemeChange);
                 handleThemeChange = null;
             }
             if (resizeObserver) resizeObserver.disconnect();
             if (themeObserver) themeObserver.disconnect();
+            if (layoutObserver) layoutObserver.disconnect();
             if (chartInstance) {
                 chartInstance.dispose();
                 chartInstance = null;
@@ -860,4 +939,3 @@ export default function dashboardEcharts(config = {}) {
 if (typeof window !== 'undefined') {
     window.dashboardEcharts = dashboardEcharts;
 }
-

@@ -89,15 +89,16 @@
                             </td>
                             <td class="px-3 py-2 text-[12px]">
                                 <div class="flex items-center justify-between text-xs font-medium text-muted-foreground mb-1">
-                                    <span>{{ $voucher->used_count }} / {{ $voucher->max_uses > 0 ? $voucher->max_uses : '∞' }}</span>
+                                    <span class="tabular-nums">{{ $voucher->used_count }} committed / {{ $voucher->max_uses > 0 ? $voucher->max_uses : 'Unlimited' }}</span>
                                     @if ($voucher->max_uses > 0)
                                         <span class="text-2xs text-muted-foreground">{{ $percentUsed }}%</span>
                                     @endif
                                 </div>
                                 @if ($voucher->max_uses > 0)
-                                    <div class="w-28 h-1.5 bg-muted rounded-full overflow-hidden">
-                                        <div class="h-full {{ $percentUsed >= 100 ? 'bg-destructive' : ($percentUsed >= 80 ? 'bg-warning' : 'bg-primary') }}" style="width: {{ $percentUsed }}%"></div>
-                                    </div>
+                                    <meter class="block h-2 w-28 accent-primary" aria-label="Committed usage for {{ $voucher->code }}"
+                                        aria-valuetext="{{ $voucher->used_count }} committed of {{ $voucher->max_uses }}"
+                                        min="0" max="{{ $voucher->max_uses }}" value="{{ min($voucher->used_count, $voucher->max_uses) }}"></meter>
+                                    <div class="mt-1 text-2xs text-muted-foreground">Pending reservations can reduce availability.</div>
                                 @endif
                             </td>
                             <td class="px-3 py-2 text-[12px] text-xs text-muted-foreground">

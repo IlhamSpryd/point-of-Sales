@@ -34,7 +34,7 @@ class PurchaseApprovalService
      */
     public function createOrUpdateRule(array $data, ?TenantActorInterface $actor = null): PurchaseApprovalRule
     {
-        $tenantId = (int) ($actor ? $actor->getTenantId() : $this->tenantContext->requireTenantId());
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($data, $actor);
 
         $minAmount = (string) ($data['min_amount'] ?? '0.00');
         if (bccomp(bc_num($minAmount), '0', 2) < 0) {
@@ -52,10 +52,10 @@ class PurchaseApprovalService
 
         $ruleId = isset($data['id']) ? (int) $data['id'] : null;
 
-        return DB::transaction(function () use ($ruleId, $tenantId, $data, $minAmount, $maxAmount) {
+        return DB::transaction(function () use ($ruleId, $tenantId, $data, $minAmount, $maxAmount, $actor) {
             $payload = [
                 'tenant_id' => $tenantId,
-                'store_id' => ! empty($data['store_id']) ? (int) $data['store_id'] : null,
+                'store_id' => app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor),
                 'document_type' => strtoupper(trim((string) ($data['document_type'] ?? 'PR'))),
                 'currency_code' => strtoupper(trim((string) ($data['currency_code'] ?? 'IDR'))),
                 'min_amount' => $minAmount,

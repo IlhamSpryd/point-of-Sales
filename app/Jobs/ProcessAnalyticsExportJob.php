@@ -62,6 +62,17 @@ class ProcessAnalyticsExportJob extends TenantAwareJob implements ShouldBeUnique
             return;
         }
 
+        $storeId = $this->exportTask->analyticsStoreId();
+        if (! in_array($this->exportTask->type, ExportTask::ANALYTICS_TYPES, true)
+            || ! $this->exportTask->canBeProcessed($this->tenantId, $this->branchId)) {
+            $this->exportTask->update([
+                'status' => ExportTaskStatus::Failed,
+                'error_message' => 'Analytics export access is no longer available.',
+            ]);
+
+            return;
+        }
+
         if ($this->exportTask->status !== ExportTaskStatus::Processing) {
             $this->exportTask->update(['status' => ExportTaskStatus::Processing]);
         }
@@ -74,8 +85,8 @@ class ProcessAnalyticsExportJob extends TenantAwareJob implements ShouldBeUnique
         $params = $this->exportTask->parameters ?? [];
         $startDate = isset($params['start_date']) ? Carbon::parse((string) $params['start_date']) : Carbon::now()->subDays(30);
         $endDate = isset($params['end_date']) ? Carbon::parse((string) $params['end_date']) : Carbon::now();
-        $storeId = isset($params['store_id']) && $params['store_id'] !== '' ? (int) $params['store_id'] : $this->storeId;
         $type = (string) $this->exportTask->type;
+        $snapshot = $params['sales_trend_snapshot'] ?? [];
 
         $dir = "exports/tenant_{$this->tenantId}";
         Storage::disk('local')->makeDirectory($dir);
@@ -85,11 +96,30 @@ class ProcessAnalyticsExportJob extends TenantAwareJob implements ShouldBeUnique
         app(StreamingExportDriver::class)->writeCsvStream(
             $fullPath,
             [],
-            function (callable $emit) use ($type, $startDate, $endDate, $storeId, $salesService, $inventoryService, $financialService, $customerService): void {
+            function (callable $emit) use ($type, $startDate, $endDate, $storeId, $salesService, $inventoryService, $financialService, $customerService, $snapshot): void {
                 switch ($type) {
+                    case 'sales_trend_series':
+                        $scope = $snapshot['scope'];
+                        $emit(['metric', 'grain', 'unit', 'from', 'to', 'branch_scope', 'branch_name', 'company_scope', 'company_name', 'as_of', 'business_date', 'value', 'date_basis']);
+                        $metadata = [
+                            $scope['metric'], $scope['grain'], $scope['unit'], $scope['from'], $scope['to'],
+                            $scope['store_id'] === null ? 'authorized_branches' : 'selected_branch',
+                            $snapshot['branch_name'],
+                            $scope['company_id'] === null ? 'all_companies_in_scope' : 'selected_company',
+                            $snapshot['company_name'],
+                            $snapshot['as_of'],
+                        ];
+                        if ($snapshot['rows'] === []) {
+                            $emit([...$metadata, null, null, null]);
+                        }
+                        foreach ($snapshot['rows'] as $row) {
+                            $emit([...$metadata, $row[0], $row[1], $row[2] ?? 'unknown']);
+                        }
+                        break;
+
                     case 'sales_analytics':
                         $emit(['METRIK PENJUALAN', 'NILAI']);
-                        $trend = $salesService->getSalesTrend($startDate, $endDate, 'daily', $storeId);
+                        $trend = $salesService->getSalesTrend($startDate, $endDate, 'daily', $storeId, includeGl: false);
                         $emit(['Total Hari Dianalisis', count($trend)]);
                         $topProducts = $salesService->getTopProducts($startDate, $endDate, $storeId, 20);
                         $emit([]);

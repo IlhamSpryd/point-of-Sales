@@ -236,6 +236,7 @@ final class StreamingExportDriver
      * Streams small datasets synchronously or offloads datasets > MAX_SYNC_EXPORT_ROWS to an async ExportTask.
      *
      * @param  Builder<covariant Model>  $countQuery
+     * @param  array<string, mixed>  $exportParameters
      */
     public function exportOrQueueMasterList(
         Request $request,
@@ -244,7 +245,8 @@ final class StreamingExportDriver
         string $fileName,
         string $asyncType,
         string $format = 'xlsx',
-        ?int $maxSyncRows = null
+        ?int $maxSyncRows = null,
+        array $exportParameters = [],
     ): StreamedResponse|JsonResponse|RedirectResponse {
         $limit = $maxSyncRows ?? self::MAX_SYNC_EXPORT_ROWS;
         $count = $countQuery->clone()->reorder()->toBase()->count();
@@ -256,7 +258,7 @@ final class StreamingExportDriver
                     'format' => $format,
                     'filters' => $request->only(['search']),
                     'estimated_rows' => $count,
-                ],
+                ] + $exportParameters,
                 requestedBy: $request->user()?->id !== null ? (int) $request->user()->id : null,
                 storeId: app(TenantContext::class)->getStoreId(),
             );

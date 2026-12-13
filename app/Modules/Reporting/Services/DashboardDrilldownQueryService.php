@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Reporting\Services;
 
+use App\Modules\Reporting\Services\Providers\SalesAndPosMetricProvider;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -15,7 +16,8 @@ use Illuminate\Support\Facades\DB;
 class DashboardDrilldownQueryService
 {
     public function __construct(
-        protected DashboardOverviewQueryService $overviewQueryService
+        protected DashboardOverviewQueryService $overviewQueryService,
+        protected MetricRegistry $metricRegistry,
     ) {}
 
     /**
@@ -23,18 +25,22 @@ class DashboardDrilldownQueryService
      *
      * @return array<string, mixed>
      */
-    public function getDateSalesDrilldown(int $tenantId, ?int $storeId, string $date): array
+    public function getDateSalesDrilldown(int $tenantId, int|array|null $storeId, string $date, ?string $endDate = null, ?int $companyId = null): array
     {
         $dateCarbon = Carbon::parse($date, 'Asia/Jakarta')->startOfDay();
+        $endCarbon = Carbon::parse($endDate ?? $date, 'Asia/Jakarta')->endOfDay();
+        abort_if($dateCarbon->diffInDays($endCarbon) > 366, 422);
         $dateStr = $dateCarbon->toDateString();
+        $dateBounds = [$dateStr, $endCarbon->toDateString()];
+        $saleDate = SalesAndPosMetricProvider::saleBusinessDateSql('o.');
 
         $query = DB::table('orders as o')
             ->where('o.tenant_id', $tenantId)
-            ->whereDate('o.order_date', $dateStr)
-            ->whereIn('o.order_status', ['paid', 'completed']);
+            ->when($companyId !== null, fn ($q) => $q->where('o.company_id', $companyId))
+            ->whereBetween(DB::raw($saleDate), $dateBounds);
 
         if ($storeId !== null) {
-            $query->where('o.store_id', $storeId);
+            $query->whereIn('o.store_id', (array) $storeId);
         }
 
         $orders = (clone $query)
@@ -54,19 +60,19 @@ class DashboardDrilldownQueryService
             ->limit(15)
             ->get();
 
-        $totalOrders = (clone $query)->count();
-        $totalGross = (float) (clone $query)->sum('o.subtotal_amount');
-        $totalNet = (float) (clone $query)->sum('o.order_amount');
-        $totalDiscount = (float) (clone $query)->sum('o.discount_amount');
+        $sales = $this->metricRegistry->computeAccrualDailySales($dateCarbon, $endCarbon, $storeId, $tenantId, $companyId);
+        $totalOrders = array_sum(array_column($sales, 'order_count'));
+        $totalGross = $totalNet = $totalDiscount = '0.00';
+        foreach ($sales as $day) {
+            $totalGross = bcadd($totalGross, $day['gross_sales'], 2);
+            $totalNet = bcadd($totalNet, $day['net_sales'], 2);
+            $totalDiscount = bcadd($totalDiscount, $day['discounts'], 2);
+        }
         $totalTax = (float) (clone $query)->sum('o.tax_amount');
-        $aov = $totalOrders > 0 ? round($totalNet / $totalOrders, 2) : 0.0;
+        $aov = (float) $this->metricRegistry->calculateAverageOrderValue($totalNet, $totalOrders);
 
         // Distribusi 24 jam (WIB)
-        $hourlyRaw = DB::table('orders')
-            ->where('tenant_id', $tenantId)
-            ->whereDate('order_date', $dateStr)
-            ->whereIn('order_status', ['paid', 'completed'])
-            ->when($storeId !== null, fn ($q) => $q->where('store_id', $storeId))
+        $hourlyRaw = (clone $query)
             ->select(
                 DB::raw('HOUR(CONVERT_TZ(created_at, "+00:00", "+07:00")) as hr'),
                 DB::raw('COUNT(*) as tx_count'),
@@ -89,9 +95,9 @@ class DashboardDrilldownQueryService
             ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
             ->leftJoin('products as pr', fn ($j) => $j->on('oi.product_id', '=', 'pr.id')->on('oi.tenant_id', '=', 'pr.tenant_id'))
             ->where('oi.tenant_id', $tenantId)
-            ->whereDate('o.order_date', $dateStr)
-            ->whereIn('o.order_status', ['paid', 'completed'])
-            ->when($storeId !== null, fn ($q) => $q->where('o.store_id', $storeId))
+            ->when($companyId !== null, fn ($q) => $q->where('o.company_id', $companyId))
+            ->whereBetween(DB::raw($saleDate), $dateBounds)
+            ->when($storeId !== null, fn ($q) => $q->whereIn('o.store_id', (array) $storeId))
             ->select(
                 DB::raw("COALESCE(oi.product_name_snapshot, pr.product_name, 'Product') as product_name"),
                 DB::raw('SUM(oi.qty) as total_qty'),
@@ -109,13 +115,16 @@ class DashboardDrilldownQueryService
             ->toArray();
 
         return [
-            'date' => $dateCarbon->translatedFormat('l, d F Y'),
+            'date' => $dateCarbon->isSameDay($endCarbon)
+                ? $dateCarbon->translatedFormat('l, d F Y')
+                : $dateCarbon->translatedFormat('d F Y').' – '.$endCarbon->translatedFormat('d F Y'),
             'date_raw' => $dateStr,
+            'end_date' => $endCarbon->toDateString(),
             'summary' => [
                 'total_orders' => $totalOrders,
-                'gross_sales' => $totalGross,
-                'net_sales' => $totalNet,
-                'discount' => $totalDiscount,
+                'gross_sales' => (float) $totalGross,
+                'net_sales' => (float) $totalNet,
+                'discount' => (float) $totalDiscount,
                 'tax' => $totalTax,
                 'aov' => $aov,
             ],
@@ -124,10 +133,10 @@ class DashboardDrilldownQueryService
             'orders' => $orders->map(fn ($o) => [
                 'id' => $o->id,
                 'order_number' => $o->order_code ?? ('#'.$o->id),
-                'time' => Carbon::parse($o->created_at)->setTimezone('Asia/Jakarta')->format('H:i'),
+                'time' => Carbon::parse($o->created_at, 'UTC')->setTimezone('Asia/Jakarta')->format('d M H:i'),
                 'customer' => $o->customer_name,
                 'store' => $o->store_name,
-                'payment_method' => strtoupper((string) ($o->payment_method ?? 'CASH')),
+                'payment_method' => strtoupper((string) ($o->payment_method ?? 'Unknown')),
                 'amount' => (float) $o->order_amount,
                 'status' => $o->order_status,
             ])->toArray(),
@@ -139,24 +148,26 @@ class DashboardDrilldownQueryService
      *
      * @return array<string, mixed>
      */
-    public function getHourlyOrdersDrilldown(int $tenantId, ?int $storeId, int $dayOfWeek, int $hour, string $period = '30d'): array
+    public function getHourlyOrdersDrilldown(int $tenantId, int|array|null $storeId, int $dayOfWeek, int $hour, string $period = '30d', ?int $companyId = null): array
     {
         $range = $this->overviewQueryService->resolveDateRange($period);
         $daysNameMap = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
         $dayLabel = $daysNameMap[$dayOfWeek % 7] ?? 'Hari';
         $timeLabel = sprintf('%02d:00 - %02d:59 WIB', $hour, $hour);
 
-        $mysqlDay = ($dayOfWeek % 7) + 1;
+        $weekday = ($dayOfWeek + 6) % 7;
+        [$dayExpression, $hourExpression] = $this->overviewQueryService->orderWeekdayAndHourSql();
 
         $ordersQuery = DB::table('orders as o')
             ->where('o.tenant_id', $tenantId)
+            ->when($companyId !== null, fn ($q) => $q->where('o.company_id', $companyId))
             ->whereBetween('o.order_date', [$range['start']->toDateString(), $range['end']->toDateString()])
             ->whereIn('o.order_status', ['paid', 'completed'])
-            ->whereRaw('DAYOFWEEK(CONVERT_TZ(o.created_at, "+00:00", "+07:00")) = ?', [$mysqlDay])
-            ->whereRaw('HOUR(CONVERT_TZ(o.created_at, "+00:00", "+07:00")) = ?', [$hour]);
+            ->whereRaw("{$dayExpression} = ?", [$weekday])
+            ->whereRaw("{$hourExpression} = ?", [$hour]);
 
         if ($storeId !== null) {
-            $ordersQuery->where('o.store_id', $storeId);
+            $ordersQuery->whereIn('o.store_id', (array) $storeId);
         }
 
         $totalCount = (clone $ordersQuery)->count();
@@ -185,11 +196,12 @@ class DashboardDrilldownQueryService
             ->join('orders as o', fn ($j) => $j->on('oi.order_id', '=', 'o.id')->on('oi.tenant_id', '=', 'o.tenant_id'))
             ->leftJoin('products as pr', fn ($j) => $j->on('oi.product_id', '=', 'pr.id')->on('oi.tenant_id', '=', 'pr.tenant_id'))
             ->where('oi.tenant_id', $tenantId)
+            ->when($companyId !== null, fn ($q) => $q->where('o.company_id', $companyId))
             ->whereBetween('o.order_date', [$range['start']->toDateString(), $range['end']->toDateString()])
             ->whereIn('o.order_status', ['paid', 'completed'])
-            ->whereRaw('DAYOFWEEK(CONVERT_TZ(o.created_at, "+00:00", "+07:00")) = ?', [$mysqlDay])
-            ->whereRaw('HOUR(CONVERT_TZ(o.created_at, "+00:00", "+07:00")) = ?', [$hour])
-            ->when($storeId !== null, fn ($q) => $q->where('o.store_id', $storeId))
+            ->whereRaw("{$dayExpression} = ?", [$weekday])
+            ->whereRaw("{$hourExpression} = ?", [$hour])
+            ->when($storeId !== null, fn ($q) => $q->whereIn('o.store_id', (array) $storeId))
             ->select(
                 DB::raw("COALESCE(oi.product_name_snapshot, pr.product_name, 'Product') as product_name"),
                 DB::raw('SUM(oi.qty) as qty'),
@@ -233,69 +245,64 @@ class DashboardDrilldownQueryService
      *
      * @return array<string, mixed>
      */
-    public function getPaymentMethodDrilldown(int $tenantId, ?int $storeId, string $method, string $period = '30d'): array
+    public function getPaymentMethodDrilldown(int $tenantId, int|array|null $storeId, string $method, string $period = '30d', ?string $date = null, string $metric = 'revenue', ?int $companyId = null): array
     {
         $range = $this->overviewQueryService->resolveDateRange($period);
-
-        $methodNorm = strtolower(trim($method));
-        $methodMatches = match ($methodNorm) {
-            'qris' => ['qris', 'ewallet', 'gopay', 'ovo', 'shopeepay'],
-            'card / edc', 'card', 'edc' => ['card', 'credit_card', 'debit_card', 'edc'],
-            'cash' => ['cash', 'tunai'],
-            default => ['bank_transfer', 'transfer', 'invoice', 'credit'],
-        };
-
-        $query = DB::table('payments as p')
-            ->join('orders as o', fn ($j) => $j->on('p.order_id', '=', 'o.id')->on('p.tenant_id', '=', 'o.tenant_id'))
-            ->where('p.tenant_id', $tenantId)
-            ->whereIn('p.status', ['captured', 'success'])
-            ->whereBetween('o.order_date', [$range['start']->toDateString(), $range['end']->toDateString()])
-            ->whereIn('p.payment_method', $methodMatches);
-
-        if ($storeId !== null) {
-            $query->where('o.store_id', $storeId);
+        $channels = DashboardTenderQuery::labels();
+        $channel = isset($channels[$method]) ? $method : array_search($method, $channels, true);
+        abort_if($channel === false, 422);
+        $query = DashboardTenderQuery::query($tenantId, $storeId, $range['start'], $range['end'], $channel, $companyId);
+        if ($date !== null) {
+            $query->whereRaw(DashboardTenderQuery::captureDaySql().' = ?', [$date]);
         }
 
-        $totalAmount = (float) (clone $query)->sum('p.amount');
-        $txCount = (clone $query)->count();
-        $avgTicket = $txCount > 0 ? round($totalAmount / $txCount, 2) : 0.0;
+        $totals = (clone $query)->selectRaw('COUNT(*) as payment_count, COUNT(DISTINCT p.order_id) as unique_orders, COALESCE(SUM(p.amount), 0) as amount')->first();
+        $totalAmount = (float) $totals->amount;
+        $txCount = (int) $totals->payment_count;
+        $avgTicket = (float) $this->metricRegistry->calculateAverageOrderValue($totals->amount, $txCount);
 
         // Breakdown per Store
         $storeBreakdown = (clone $query)
-            ->leftJoin('stores as s', 'o.store_id', '=', 's.id')
+            ->leftJoin('stores as s', fn ($join) => $join->on('o.store_id', '=', 's.id')->on('o.tenant_id', '=', 's.tenant_id'))
             ->select('s.name as store_name', DB::raw('COUNT(*) as count'), DB::raw('SUM(p.amount) as amount'))
-            ->groupBy('s.name')
+            ->groupBy('s.id', 's.name')
             ->orderByDesc('amount')
             ->get();
 
         // 10 Transaksi Terakhir
         $recentTx = (clone $query)
-            ->select('o.id', 'o.order_code', 'o.order_date', 'p.created_at', 'p.amount', 'p.payment_method', 'p.reference_number')
-            ->orderByDesc('p.created_at')
+            ->select('p.id', 'o.order_code', 'p.amount')
+            ->selectRaw(DashboardTenderQuery::captureTimeWibSql().' AS captured_at_wib')
+            ->orderByDesc('p.captured_at')->orderByDesc('p.id')
             ->limit(10)
             ->get();
 
         return [
-            'method_name' => $method,
+            'method_name' => $channels[$channel],
+            'date' => $date,
+            'metric' => $metric,
             'summary' => [
                 'total_volume' => $totalAmount,
                 'tx_count' => $txCount,
+                'unique_orders' => (int) $totals->unique_orders,
                 'avg_ticket' => $avgTicket,
-                'fee_rate' => $methodNorm === 'qris' ? '0.7%' : ($methodNorm === 'card / edc' ? '1.5%' : '0.0%'),
             ],
             'stores' => $storeBreakdown->map(fn ($sb) => [
                 'store_name' => (string) ($sb->store_name ?? 'Pusat'),
                 'count' => (int) $sb->count,
                 'amount' => (float) $sb->amount,
             ])->toArray(),
-            'recent_transactions' => $recentTx->map(fn ($tx) => [
-                'id' => $tx->id,
-                'order_number' => $tx->order_code ?? ('#'.$tx->id),
-                'date' => Carbon::parse($tx->order_date)->format('d M Y'),
-                'time' => Carbon::parse($tx->created_at)->setTimezone('Asia/Jakarta')->format('H:i'),
-                'amount' => (float) $tx->amount,
-                'ref' => (string) ($tx->reference_number ?? '-'),
-            ])->toArray(),
+            'recent_transactions' => $recentTx->map(function ($tx): array {
+                $capture = Carbon::parse($tx->captured_at_wib, 'Asia/Jakarta');
+
+                return [
+                    'id' => $tx->id,
+                    'order_number' => $tx->order_code ?? ('#'.$tx->id),
+                    'date' => $capture->format('d M Y'),
+                    'time' => $capture->format('H:i'),
+                    'amount' => (float) $tx->amount,
+                ];
+            })->toArray(),
         ];
     }
 
@@ -304,11 +311,12 @@ class DashboardDrilldownQueryService
      *
      * @return array<string, mixed>
      */
-    public function getWaterfallStepDrilldown(int $tenantId, ?int $storeId, string $step, string $period = '30d'): array
+    public function getWaterfallStepDrilldown(int $tenantId, int|array|null $storeId, string $step, string $period = '30d', bool $hasMarginPermission = false, ?int $companyId = null): array
     {
-        $bridge = $this->overviewQueryService->getRevenueWaterfallBridge($tenantId, $storeId, $period);
+        $bridge = $this->overviewQueryService->getRevenueWaterfallBridge($tenantId, $storeId, $period, $hasMarginPermission, $companyId);
         $stepData = collect($bridge['steps'] ?? [])->firstWhere('label', $step)
-            ?? ['label' => $step, 'value' => 0.0, 'type' => 'neutral'];
+            ?? collect($bridge['steps'] ?? [])->firstWhere('step', $step);
+        abort_if($stepData === null, 404);
 
         return [
             'step' => $step,

@@ -146,9 +146,11 @@
                         </td>
                         <td class="px-3 py-2 text-[12px] text-right whitespace-nowrap">
                             <x-ui.table-actions>
-                                <x-ui.table-action-item icon="receipt_long" wire:click="openStatement({{ $c->id }})">
-                                    Statement &amp; History
-                                </x-ui.table-action-item>
+                                @can('viewConsolidatedStatement', $c)
+                                    <x-ui.table-action-item icon="receipt_long" wire:click="openStatement({{ $c->id }})">
+                                        Statement &amp; History
+                                    </x-ui.table-action-item>
+                                @endcan
                                 <x-ui.table-action-item icon="home_pin" wire:click="openAddresses({{ $c->id }})">
                                     Manage Addresses
                                 </x-ui.table-action-item>
@@ -571,7 +573,7 @@
     @endif
 
     <!-- Modal 5: Statement & History Modal -->
-    @if($showStatementModal)
+    @if($showStatementModal && $activeCustomer && auth()->user()?->can('viewConsolidatedStatement', $activeCustomer))
     <x-ui.modal wire:model="showStatementModal" maxWidth="4xl">
         <x-slot:title>
             Customer Statement of Account
@@ -601,12 +603,26 @@
                             </x-ui.button>
                         </div>
                     </div>
-                    <div class="self-end">
-                        <x-ui.button variant="primary" size="sm" wire:click="exportStatement" type="button" class="gap-1.5 shadow-xs">
-                            <span class="material-symbols-rounded text-sm">download</span>
-                            Export Excel (.xlsx)
-                        </x-ui.button>
-                    </div>
+                    @if($this->canExportStatement)
+                        <div class="self-end flex flex-wrap items-center gap-3">
+                            @php($statementTask = $this->statementExportTask)
+                            @if(in_array($statementTask?->status?->value, ['pending', 'processing'], true))
+                                <span wire:poll.3s role="status" class="text-xs text-muted-foreground">Rekening koran sedang diproses.</span>
+                            @else
+                                @if($statementTask?->status?->value === 'completed')
+                                    <a href="{{ route('exports.download', $statementTask) }}" class="text-sm font-medium text-primary underline focus-visible:ring-2 focus-visible:ring-ring">
+                                        Unduh rekening koran (.xlsx)
+                                    </a>
+                                @elseif($statementTask?->status?->value === 'failed')
+                                    <span role="alert" class="text-xs text-destructive">Ekspor gagal. Coba lagi.</span>
+                                @endif
+                                <x-ui.button variant="primary" size="sm" wire:click="exportStatement" wire:loading.attr="disabled" wire:target="exportStatement" type="button" class="gap-1.5 shadow-xs">
+                                    <span class="material-symbols-rounded text-sm" aria-hidden="true">download</span>
+                                    Export Excel (.xlsx)
+                                </x-ui.button>
+                            @endif
+                        </div>
+                    @endif
                 </div>
 
                 <!-- Balance Summary Cards -->

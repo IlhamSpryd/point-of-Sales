@@ -50,9 +50,9 @@ class TransactionService
      * @return array{tax_amount: int, total_amount: int}
      */
     public function calculateOrderTotals(
-        float|int|string $subtotalAmount,
-        float|int|string $discountAmount = 0,
-        float|int|string $serviceChargeAmount = 0,
+        string|int|float $subtotalAmount,
+        string|int|float $discountAmount = 0,
+        string|int|float $serviceChargeAmount = 0,
         ?bool $taxInclusive = null
     ): array {
         return $this->totalsCalculator->calculateOrderTotals(
@@ -264,7 +264,7 @@ class TransactionService
     /**
      * Memberikan poin loyalitas kepada pelanggan.
      */
-    public function grantLoyaltyPoints(int $customerId, Order $order, float|int $dppAmount): void
+    public function grantLoyaltyPoints(int $customerId, Order $order, string|int|float $dppAmount): void
     {
         $this->onlinePaymentHandler->grantLoyaltyPoints($customerId, $order, $dppAmount);
     }

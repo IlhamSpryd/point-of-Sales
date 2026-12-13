@@ -58,6 +58,13 @@ class ProcessSalesReportExportJob extends TenantAwareJob implements ShouldBeUniq
             return;
         }
 
+        if ($this->exportTask->type !== 'sales_report'
+            || ! $this->exportTask->canBeProcessed($this->tenantId, $this->branchId)) {
+            $this->exportTask->update(['status' => ExportTaskStatus::Failed, 'error_message' => 'Akses ekspor penjualan tidak lagi tersedia.']);
+
+            return;
+        }
+
         if ($this->exportTask->status !== ExportTaskStatus::Processing) {
             $this->exportTask->update(['status' => ExportTaskStatus::Processing]);
         }

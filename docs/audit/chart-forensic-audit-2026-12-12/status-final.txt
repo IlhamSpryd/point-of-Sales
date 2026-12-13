@@ -1,0 +1,173 @@
+## main...origin/main [ahead 26]
+ M app/Enums/KitchenStation.php
+ M app/Exports/ProductsExport.php
+ M app/Jobs/ProcessAnalyticsExportJob.php
+ M app/Jobs/ProcessCustomerStatementExportJob.php
+ M app/Jobs/ProcessInventoryLedgerExportJob.php
+ M app/Jobs/ProcessMasterListExportJob.php
+ M app/Jobs/ProcessSalesReportExportJob.php
+ M app/Livewire/Customers/Concerns/ManagesCustomerStatementsAndMerge.php
+ M app/Livewire/Kasir/Concerns/ManagesOrderReturnsAndRefunds.php
+ M app/Livewire/Kds/Board.php
+ M app/Livewire/Reports/AdvancedAnalyticsDashboard.php
+ M app/Livewire/Subscription/SubscriptionPortal.php
+ M app/Modules/Catalog/Models/Category.php
+ M app/Modules/Catalog/Models/Product.php
+ M app/Modules/Catalog/Services/ProductService.php
+ M app/Modules/Finance/Controllers/FinanceDashboardController.php
+ M app/Modules/Finance/DataTransferObjects/FinancialEventDto.php
+ M app/Modules/Finance/Jobs/GenerateFinancialStatementExportJob.php
+ M app/Modules/Finance/Models/JournalEntry.php
+ M app/Modules/Finance/Services/FinancialOutboxDispatcherService.php
+ M app/Modules/Finance/Services/JournalEntryService.php
+ M app/Modules/Finance/Services/PostingEngineService.php
+ M app/Modules/Organization/Contracts/OrganizationLookupInterface.php
+ M app/Modules/Organization/Controllers/ActivityLogController.php
+ M app/Modules/Organization/Controllers/StoreSwitchController.php
+ M app/Modules/Organization/Services/OrganizationLookupService.php
+ M app/Modules/Reporting/Controllers/DashboardChartApiController.php
+ M app/Modules/Reporting/Controllers/DashboardController.php
+ M app/Modules/Reporting/Controllers/ExportTaskController.php
+ M app/Modules/Reporting/Models/ExportTask.php
+ M app/Modules/Reporting/Services/Analytics/SalesAnalyticsService.php
+ M app/Modules/Reporting/Services/AsyncExportDispatcherService.php
+ M app/Modules/Reporting/Services/CashierWorkspaceService.php
+ M app/Modules/Reporting/Services/DashboardDrilldownQueryService.php
+ M app/Modules/Reporting/Services/DashboardOperationsQueryService.php
+ M app/Modules/Reporting/Services/DashboardOverviewQueryService.php
+ M app/Modules/Reporting/Services/ExecutiveDashboardService.php
+ M app/Modules/Reporting/Services/ManagerDashboardService.php
+ M app/Modules/Reporting/Services/MetricRegistry.php
+ M app/Modules/Reporting/Services/Providers/FinanceAndCashflowMetricProvider.php
+ M app/Modules/Reporting/Services/Providers/SalesAndPosMetricProvider.php
+ M app/Modules/Reporting/Services/ReportService.php
+ M app/Modules/Sales/Application/Handlers/CheckoutOrderHandler.php
+ M app/Modules/Sales/Contracts/PosOrderReaderInterface.php
+ M app/Modules/Sales/Controllers/TransactionController.php
+ M app/Modules/Sales/Domain/Services/ReturnProportionCalculatorService.php
+ M app/Modules/Sales/Models/CustomerInvoice.php
+ M app/Modules/Sales/Models/Order.php
+ M app/Modules/Sales/Models/OrderItem.php
+ M app/Modules/Sales/Services/OrderReturnService.php
+ M app/Modules/Sales/Services/Printing/KitchenPrinterService.php
+ M app/Modules/Sales/Services/ReturnRefundService.php
+ M app/Modules/Sales/Services/SplitBillService.php
+ M app/Modules/Subscription/Services/EntitlementService.php
+ M app/Platform/Exports/StreamingExportDriver.php
+ M app/Policies/CustomerPolicy.php
+ M app/Policies/ExportTaskPolicy.php
+ M app/Policies/OrderPolicy.php
+ M app/Support/bcmath_polyfill.php
+ M database/sql/verify/11_schema_invariants.sql
+ M docs/audit/APEIRON_WAVE10B_CLOSURE_REPORT.md
+ M docs/audit/APEIRON_WAVE10C_CLOSURE_REPORT.md
+ M docs/audit/APEIRON_WAVE11B_FRONTEND_CLOSURE_REPORT.md
+ M docs/audit/APEIRON_WAVE12_NAVIGATION_AND_TABLE_CLOSURE_REPORT.md
+ M resources/js/app.js
+ M resources/js/components/dashboardEcharts.js
+ M resources/js/components/erpChart.js
+ M resources/views/activity-logs/index.blade.php
+ M resources/views/components/branch-switcher.blade.php
+ M resources/views/components/erp/chart.blade.php
+ M resources/views/dashboard.blade.php
+ M resources/views/dashboard/partials/cashier-workspace.blade.php
+ M resources/views/dashboard/partials/executive-workspace.blade.php
+ M resources/views/dashboard/partials/executive/bridge-and-demand.blade.php
+ M resources/views/dashboard/partials/executive/date-detail-drawer.blade.php
+ M resources/views/dashboard/partials/executive/digital-receipt-drawer.blade.php
+ M resources/views/dashboard/partials/executive/gl-status-notice.blade.php
+ M resources/views/dashboard/partials/executive/header-bar.blade.php
+ M resources/views/dashboard/partials/executive/hourly-orders-drawer.blade.php
+ M resources/views/dashboard/partials/executive/inventory-intelligence.blade.php
+ M resources/views/dashboard/partials/executive/kpi-drilldown-drawer.blade.php
+ M resources/views/dashboard/partials/executive/kpi-grid.blade.php
+ M resources/views/dashboard/partials/executive/outlet-comparison.blade.php
+ M resources/views/dashboard/partials/executive/payment-detail-drawer.blade.php
+ M resources/views/dashboard/partials/executive/product-economics.blade.php
+ M resources/views/dashboard/partials/executive/product-recipe-bom-drawer.blade.php
+ M resources/views/dashboard/partials/executive/recent-transactions.blade.php
+ M resources/views/dashboard/partials/executive/revenue-analytics.blade.php
+ M resources/views/dashboard/partials/executive/volume-profitability.blade.php
+ M resources/views/dashboard/partials/executive/waterfall-step-drawer.blade.php
+ M resources/views/dashboard/partials/manager-workspace.blade.php
+ M resources/views/finance/index.blade.php
+ M resources/views/layouts/app.blade.php
+ M resources/views/livewire/customers/customer-manager.blade.php
+ M resources/views/livewire/kasir/order-history.blade.php
+ M resources/views/livewire/pos/partials/product-grid.blade.php
+ M resources/views/livewire/pricing/voucher-manager.blade.php
+ M resources/views/livewire/reports/advanced-analytics-dashboard.blade.php
+ M resources/views/livewire/subscription/subscription-portal.blade.php
+ M resources/views/orders/show.blade.php
+ M routes/reports.php
+ M routes/sales.php
+ M tests/Feature/Domain2/ConcurrentRefundLimitTest.php
+ M tests/Feature/Domain2/SalesReportExportRetryTest.php
+ M tests/Feature/Domain2/VerifyDatabaseCommandTest.php
+ M tests/Feature/Exports/Wave10CZeroOomExportTest.php
+ M tests/Feature/FNB/Wave4FnbTest.php
+ M tests/Feature/Finance/FinancialStatementsReconciliationAndReproducibilityTest.php
+ M tests/Feature/Finance/PosReturnFnbWasteVsRetailRestockTest.php
+ M tests/Feature/Finance/Wave6FinancialIntegrityAndReversalTest.php
+ M tests/Feature/Inventory/InventoryExportJobTest.php
+ M tests/Feature/Pos/OfflinePosSynchronizationTest.php
+ M tests/Feature/Pos/PosMidtransEndToEndTest.php
+ M tests/Feature/Pricing/RefundReversalIntegrationTest.php
+ M tests/Feature/Reports/DashboardMetricsAndButtonsTest.php
+ M tests/Feature/Reports/DashboardOperationalWiringTest.php
+ M tests/Feature/Reports/DashboardRbacAndTenantIsolationTest.php
+ M tests/Feature/Reports/E2e/BaseE2eReportTestCase.php
+ M tests/Feature/Reports/E2e/Tier1/DashboardQueryServicesTest.php
+ M tests/Feature/Reports/E2e/Tier1/HeaderAndKpiGridTest.php
+ M tests/Feature/Reports/E2e/Tier1/InventoryIntelligenceAndStockControlTest.php
+ M tests/Feature/Reports/E2e/Tier1/OperationalAlertsAndRolePerspectivesTest.php
+ M tests/Feature/Reports/E2e/Tier1/OutletComparisonAndSalesMixTest.php
+ M tests/Feature/Reports/E2e/Tier1/RecentTransactionsAndReceiptDrawerTest.php
+ M tests/Feature/Reports/E2e/Tier1/RevenueAndVolumeAnalyticsTest.php
+ M tests/Feature/Reports/Wave10CDashboardSqlAndHydrationTest.php
+ M tests/Feature/Reports/Wave1ExecutiveEndpointsTest.php
+ M tests/Feature/Reports/Wave7ExportAndDashboardTest.php
+ M tests/Feature/Reports/Wave7SalesAnalyticsTest.php
+ M tests/Feature/Sales/CustomerStatementAndHistoryTest.php
+ M tests/Feature/Sales/SalesReturnAndCreditNoteIntegrationTest.php
+ M tests/Feature/Security/BranchSwitchingRbacTest.php
+ M tests/Feature/Security/Modul1PoliciesTest.php
+ M tests/Feature/Subscription/SubscriptionPortalTest.php
+ M tests/Feature/Tenancy/ProcessSalesReportExportJobTest.php
+ M tests/Unit/Dashboard/DashboardServicesTest.php
+ M tests/Unit/Reports/MetricRegistryTest.php
+?? app/Casts/KitchenStationCast.php
+?? app/Modules/Finance/Services/BranchJournalSummary.php
+?? app/Modules/Finance/Services/PosReceiptJournalQuery.php
+?? app/Modules/Organization/Services/StoreBusinessCalendar.php
+?? app/Modules/Reporting/Services/DashboardTenderQuery.php
+?? app/Modules/Reporting/Services/HistoricalCogsQuery.php
+?? app/Modules/Reporting/Services/PosGlPostingCoverage.php
+?? app/Modules/Reporting/Services/ReportingAccess.php
+?? app/Modules/Sales/Domain/Exceptions/
+?? app/Modules/Sales/Services/OrderHandoverService.php
+?? app/Modules/Sales/Services/ReturnEvidenceHoldService.php
+?? database/migrations/2027_05_03_000001_add_legal_company_snapshot_to_orders.php
+?? database/migrations/2027_05_03_000002_distinguish_confirmed_zero_order_cost.php
+?? database/migrations/2027_05_03_000003_add_pos_business_date_evidence.php
+?? database/migrations/2027_05_03_000004_protect_final_order_discount_allocations.php
+?? docs/architecture/analytics/
+?? docs/audit/APEIRON_CHART_FINALISASI_2026-12-09_149094c1.md
+?? docs/audit/APEIRON_CHART_FINDINGS_VALIDATION.md
+?? docs/audit/APEIRON_CHART_LINEAGE_AUDIT_2026-12-09_149094c1.md
+?? docs/audit/APEIRON_CHART_REMEDIATION_2026-12-09_149094c1.md
+?? docs/audit/APEIRON_CHART_REMEDIATION_VERIFICATION_2026-12-10.md
+?? docs/audit/APEIRON_DATA_VISUALIZATION_FORENSIC_AUDIT.md
+?? docs/audit/INDEPENDENT_FORENSIC_FRONTEND_AUDIT.md
+?? docs/audit/INDEPENDENT_FORENSIC_NAVIGATION_TABLE_AUDIT.md
+?? docs/audit/SIMULATION_2026_DISCOVERY.md
+?? resources/js/navigation/dashboard-navigation.js
+?? resources/views/dashboard/partials/executive/chart-data-table.blade.php
+?? resources/views/dashboard/partials/executive/drawer-error.blade.php
+?? resources/views/dashboard/partials/finance-workspace.blade.php
+?? resources/views/dashboard/partials/workspace-header.blade.php
+?? resources/views/dashboard/partials/workspace.blade.php
+?? scripts/generate_enterprise_sim_2026.php
+?? tests/Feature/Catalog/KitchenStationCompatibilityTest.php
+?? tests/Feature/Domain2/VerifyDatabaseTriggerTopologyTest.php
+?? tests/Feature/Pos/ProductGridPartialRenderTest.php

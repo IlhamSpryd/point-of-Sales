@@ -28,7 +28,7 @@ class PromotionCombinationMatrixTest extends TestCase
             ruleId: 1,
             rewardId: 1,
             type: 'ITEM_DISCOUNT',
-            discountAmount: 5000.0,
+            discountAmount: '5000.00',
             targetLineIndex: 0,
             meta: ['is_stackable' => false]
         );
@@ -38,7 +38,7 @@ class PromotionCombinationMatrixTest extends TestCase
             ruleId: 2,
             rewardId: 2,
             type: 'ITEM_DISCOUNT',
-            discountAmount: 8000.0,
+            discountAmount: '8000.00',
             targetLineIndex: 0,
             meta: ['is_stackable' => false]
         );
@@ -58,7 +58,7 @@ class PromotionCombinationMatrixTest extends TestCase
             ruleId: 1,
             rewardId: 1,
             type: 'ITEM_DISCOUNT',
-            discountAmount: 4000.0,
+            discountAmount: '4000.00',
             targetLineIndex: 0,
             meta: ['is_stackable' => true]
         );
@@ -68,7 +68,7 @@ class PromotionCombinationMatrixTest extends TestCase
             ruleId: 2,
             rewardId: 2,
             type: 'ITEM_DISCOUNT',
-            discountAmount: 3000.0,
+            discountAmount: '3000.00',
             targetLineIndex: 0,
             meta: ['is_stackable' => true]
         );
@@ -89,7 +89,7 @@ class PromotionCombinationMatrixTest extends TestCase
             ruleId: 10,
             rewardId: 10,
             type: 'ORDER_DISCOUNT',
-            discountAmount: 15000.0,
+            discountAmount: '15000.00',
             targetLineIndex: null,
             description: 'Promo Otomatis Transaksi 10%'
         );
@@ -118,7 +118,7 @@ class PromotionCombinationMatrixTest extends TestCase
             ruleId: 10,
             rewardId: 10,
             type: 'ORDER_DISCOUNT',
-            discountAmount: 15000.0,
+            discountAmount: '15000.00',
             targetLineIndex: null,
             description: 'Promo Otomatis Transaksi 10%'
         );

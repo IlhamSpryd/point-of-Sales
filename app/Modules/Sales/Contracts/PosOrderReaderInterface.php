@@ -15,6 +15,10 @@ interface PosOrderReaderInterface
 
     public function getStoreId(): ?int;
 
+    public function getCompanyId(): ?int;
+
+    public function getCurrencyCode(): string;
+
     public function getOrderNumber(): string;
 
     public function getTotalAmount(): float|string;

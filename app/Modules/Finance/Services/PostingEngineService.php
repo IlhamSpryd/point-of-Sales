@@ -13,7 +13,6 @@ use App\Modules\Finance\DataTransferObjects\ManualJournalDto;
 use App\Modules\Finance\Enums\JournalStatusEnum;
 use App\Modules\Finance\Enums\JournalTypeEnum;
 use App\Modules\Finance\Enums\OutboxStatusEnum;
-use App\Modules\Finance\Models\AccountingPeriod;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\FinancialEventOutbox;
 use App\Modules\Finance\Models\JournalEntry;
@@ -27,7 +26,6 @@ class PostingEngineService implements PostingEngineContract
         protected PostingRuleResolverService $ruleResolver,
         protected AccountMappingResolverService $accountMapper,
         protected JournalEntryService $journalEntryService,
-        protected AccountingPeriodService $periodService
     ) {}
 
     public function postEvent(FinancialEventDto $event): JournalEntry
@@ -43,6 +41,10 @@ class PostingEngineService implements PostingEngineContract
 
         if ($existing) {
             return $existing;
+        }
+
+        if ($event->eventCode === 'sales.return.refunded' && ! empty($event->payload['posting_hold_reason'])) {
+            throw new DomainException((string) $event->payload['posting_hold_reason']);
         }
 
         // 2. Resolve Active Rule Version
@@ -160,7 +162,8 @@ class PostingEngineService implements PostingEngineContract
             journalType: JournalTypeEnum::SYSTEM_AUTO,
             postingRuleVersionId: $ruleVersion->id,
             notes: "Auto-posted for {$event->eventCode} #{$event->sourceDocumentNumber}",
-            currencyCode: $event->currencyCode
+            currencyCode: $event->currencyCode,
+            companyId: $event->companyId,
         );
     }
 
@@ -190,7 +193,9 @@ class PostingEngineService implements PostingEngineContract
                 idempotencyKey: $outbox->idempotency_key,
                 occurredAt: $outbox->occurred_at,
                 accountingDate: $accountingDate,
-                payload: $outbox->payload
+                payload: $outbox->payload,
+                currencyCode: (string) ($outbox->payload['currency_code'] ?? 'IDR'),
+                companyId: isset($outbox->payload['company_id']) ? (int) $outbox->payload['company_id'] : null,
             );
 
             $journal = $this->postEvent($eventDto);
@@ -252,36 +257,8 @@ class PostingEngineService implements PostingEngineContract
         $tenantId = $original->tenant_id;
 
         return $this->tenantContext->runAs($tenantId, $original->store_id, fn () => DB::transaction(function () use ($original, $reason, $actor, $reversalDate, $tenantId) {
-            $lockedOriginal = JournalEntry::where('tenant_id', $tenantId)
-                ->where('id', $original->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-
-            if ($lockedOriginal->status !== JournalStatusEnum::POSTED) {
-                throw new DomainException("FIN-M7-08: Hanya jurnal berstatus POSTED yang dapat di-reverse. Status saat ini: {$lockedOriginal->status->value}.");
-            }
-
-            if ($lockedOriginal->reversed_by_journal_id !== null) {
-                throw new DomainException("FIN-M7-08: Jurnal {$lockedOriginal->journal_number} sudah pernah di-reverse sebelumnya.");
-            }
-
-            // Tentukan tanggal reversal: tanggal asli jika periode masih OPEN, atau hari pertama periode OPEN berikutnya sesuai DEC-20
+            $lockedOriginal = $this->journalEntryService->lockJournalForReversal($original);
             $targetDate = $reversalDate ?? $lockedOriginal->posting_date->toDateString();
-            try {
-                $this->periodService->resolveOpenPeriodForDate($targetDate, $tenantId);
-            } catch (\Exception) {
-                // Periode asli sudah ditutup: cari periode open terdekat setelah tanggal asli
-                $openPeriod = AccountingPeriod::where('tenant_id', $tenantId)
-                    ->where('start_date', '>', $lockedOriginal->posting_date->toDateString())
-                    ->where('status', 'OPEN')
-                    ->orderBy('start_date')
-                    ->first();
-
-                if (! $openPeriod) {
-                    throw new DomainException('FIN-M7-08: Tidak dapat me-reverse jurnal karena periode asli telah ditutup dan tidak ada periode OPEN berikutnya.');
-                }
-                $targetDate = $openPeriod->start_date->toDateString();
-            }
 
             // Buat baris jurnal pembalik simetris (debit <-> credit)
             $reversalLines = [];
@@ -315,7 +292,8 @@ class PostingEngineService implements PostingEngineContract
                 reversalOfJournalId: $lockedOriginal->id,
                 notes: "Reversal of {$lockedOriginal->journal_number}. Alasan: {$reason}",
                 currencyCode: $lockedOriginal->currency_code,
-                actor: $actor
+                actor: $actor,
+                companyId: $lockedOriginal->company_id,
             );
 
             // Update status jurnal asli menjadi REVERSED (diizinkan oleh trigger karena tidak merubah nominal finansial)
@@ -326,6 +304,6 @@ class PostingEngineService implements PostingEngineContract
             $lockedOriginal->save();
 
             return $reversalJournal;
-        }));
+        }, attempts: 3));
     }
 }

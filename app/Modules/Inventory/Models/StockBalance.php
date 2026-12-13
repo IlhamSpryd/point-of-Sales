@@ -63,8 +63,8 @@ class StockBalance extends Model
     protected function casts(): array
     {
         return [
-            'quantity' => 'decimal:4',
-            'baseline_quantity' => 'decimal:4',
+            'quantity' => 'decimal:6',
+            'baseline_quantity' => 'decimal:6',
             'baseline_movement_id' => 'integer',
             'min_stock_level' => 'decimal:4',
             'reorder_point' => 'decimal:4',

@@ -2,7 +2,7 @@
 {{-- ARCHETYPE VIEW 1: CASHIER WORKSPACE (Frontline Cashier Shift & Register)  --}}
 {{-- ========================================================================= --}}
 @if($activeArchetype === 'cashier_workspace')
-    <section class="space-y-6" aria-label="Cashier Workspace View">
+    <section class="space-y-4" aria-label="Ruang kerja kasir">
         {{-- Cashier Shift Banner --}}
         <div class="card-surface rounded-2xl border border-border p-5 sm:p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div class="flex items-center gap-4">
@@ -10,15 +10,14 @@
                     <span class="material-symbols-rounded text-2xl">account_circle</span>
                 </div>
                 <div>
-                    <div class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Active Shift Summary</div>
                     <div class="text-lg sm:text-xl font-bold text-foreground">
-                        {{ $cashierData['cashier_name'] ?? auth()->user()?->name }} · {{ $cashierData['active_store_name'] ?? 'Front Register' }}
+                        {{ $cashierData['has_active_shift'] ?? false ? 'Shift aktif' : 'Belum ada shift aktif' }}
                     </div>
                     <div class="text-xs text-muted-foreground mt-0.5">
                         @if(!empty($cashierData['active_shift']['start_time']))
-                            Shift started at <span class="font-semibold text-foreground">{{ $cashierData['active_shift']['start_time'] }}</span> with starting float of <span class="font-semibold text-foreground">Rp {{ number_format($cashierData['active_shift']['starting_cash'], 0, ',', '.') }}</span>
+                            Dibuka <span class="font-semibold text-foreground">{{ $cashierData['active_shift']['start_time'] }}</span> · Kas awal <span class="whitespace-nowrap font-semibold tabular-nums text-foreground">Rp&nbsp;{{ number_format($cashierData['active_shift']['starting_cash'], 0, ',', '.') }}</span>
                         @else
-                            No open register session detected. Launch POS Terminal to open drawer.
+                            Buka POS untuk memulai shift di cabang kerja ini.
                         @endif
                     </div>
                 </div>
@@ -26,32 +25,27 @@
             <a href="{{ route('transaction.create') }}" wire:navigate
                class="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-bold text-primary-foreground bg-primary hover:opacity-90 shadow-xs active:scale-95 transition-all">
                 <span class="material-symbols-rounded text-[18px]">point_of_sale</span>
-                <span>Open POS Register</span>
+                <span>Buka POS</span>
             </a>
         </div>
 
+        @if ($cashierData['has_active_shift'] ?? false)
         {{-- Cashier Personal KPIs --}}
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             <x-erp.stat-card
-                label="My Today's Sales"
-                hint="Personal sales in shift"
+                label="Penjualan shift"
+                hint="Total pesanan dibayar pada shift ini"
                 :value="'Rp ' . number_format($cashierData['my_today_sales'] ?? 0, 0, ',', '.')"
-                delta="+0.0%"
-                delta-variant="positive"
             />
             <x-erp.stat-card
-                label="Shift Transactions"
-                hint="Tickets processed by me"
+                label="Transaksi shift"
+                hint="Pesanan pada shift ini"
                 :value="number_format($cashierData['my_today_tx_count'] ?? 0, 0, ',', '.')"
-                delta="+0.0%"
-                delta-variant="positive"
             />
             <x-erp.stat-card
-                label="Expected Drawer Cash"
-                hint="Float + Cash sales"
+                label="Kas yang diharapkan"
+                hint="Kas awal dan mutasi kas shift"
                 :value="'Rp ' . number_format($cashierData['shift_expected_cash'] ?? 0, 0, ',', '.')"
-                delta="+0.0%"
-                delta-variant="positive"
             />
         </div>
 
@@ -59,7 +53,8 @@
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {{-- Cashier Payment Breakdown --}}
             <div class="card-surface rounded-xl border border-border p-5 shadow-xs">
-                <div class="text-sm font-bold text-foreground mb-4">Shift Payment Collection</div>
+                <h2 class="text-sm font-semibold text-foreground">Pembayaran tercatat pada shift</h2>
+                <p class="mb-4 text-xs text-muted-foreground">Nominal capture per metode, sebelum pengembalian dana.</p>
                 <div class="space-y-3">
                     <div class="flex items-center justify-between p-3 rounded-lg bg-muted/40 border border-border/50 text-xs">
                         <span class="font-medium text-foreground">Cash (Tunai)</span>
@@ -83,7 +78,7 @@
             {{-- Cashier Recent Orders --}}
             <div class="card-surface rounded-xl border border-border p-5 shadow-xs">
                 <div class="flex items-center justify-between mb-4">
-                    <h2 class="text-sm font-bold text-foreground">Recent Orders</h2>
+                    <h2 class="text-sm font-semibold text-foreground">Transaksi terakhir pada shift</h2>
                     <a href="{{ route('orders.index') }}" wire:navigate class="text-xs font-semibold text-muted-foreground hover:text-foreground">View all</a>
                 </div>
                 <div class="divide-y divide-border/60">
@@ -104,6 +99,6 @@
                 </div>
             </div>
         </div>
+        @endif
     </section>
 @endif
-

@@ -187,6 +187,7 @@ class OfflinePosSynchronizationTest extends TestCase
         $order = Order::withoutGlobalScopes()->where('offline_client_uuid', $uuid)->first();
         $this->assertNotNull($order);
         $this->assertTrue($order->is_offline_sync);
+        $this->assertNull($order->company_id);
         $this->assertNotNull($order->offline_synced_at);
         $this->assertEquals($this->tenantA->id, $order->tenant_id);
         $this->assertEquals(44400, $order->order_amount);
@@ -195,6 +196,7 @@ class OfflinePosSynchronizationTest extends TestCase
         $payment = Payment::withoutGlobalScopes()->where('order_id', $order->id)->first();
         $this->assertNotNull($payment);
         $this->assertTrue($payment->is_offline_sync);
+        $this->assertNull($payment->captured_at);
         $this->assertNotNull($payment->offline_synced_at);
         $this->assertEquals(44400, $payment->amount);
     }

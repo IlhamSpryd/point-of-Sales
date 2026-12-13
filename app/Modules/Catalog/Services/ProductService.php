@@ -63,7 +63,10 @@ class ProductService
      */
     public function exportCsv(Request $request): StreamedResponse|JsonResponse|RedirectResponse
     {
-        $exporter = new ProductsExport($this->getFilteredQuery($request));
+        $includeCost = $request->user()?->can('dashboard.metric.profit_margin', [
+            'tenant_id' => app(TenantContext::class)->requireTenantId(),
+        ]) === true;
+        $exporter = new ProductsExport($this->getFilteredQuery($request), $includeCost);
         $fileName = 'products_export_'.now()->format('Y-m-d_H-i-s').'.xlsx';
 
         return app(StreamingExportDriver::class)->exportOrQueueMasterList(
@@ -73,7 +76,8 @@ class ProductService
             $fileName,
             'products_export',
             'xlsx',
-            self::MAX_SYNC_EXPORT_ROWS
+            self::MAX_SYNC_EXPORT_ROWS,
+            ['include_product_cost' => $includeCost],
         );
     }
 

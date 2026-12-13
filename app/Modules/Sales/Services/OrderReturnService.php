@@ -10,7 +10,6 @@ use App\Modules\Organization\Models\Device;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\OrderItem;
 use App\Modules\Sales\Models\OrderReturn;
-use App\Modules\Sales\Models\Payment;
 use App\Modules\Sales\Models\Shift;
 use App\Platform\Audit\AuditLoggerInterface;
 use DomainException;
@@ -115,12 +114,12 @@ class OrderReturnService
 
             // 1. Validasi item pesanan dan hitung total estimasi refund
             $returnItemsWithDisposition = [];
-            $totalEstimatedRefund = 0;
+            $quantities = [];
 
             foreach ($items as $item) {
                 $orderItemId = (int) $item['order_item_id'];
                 $qty = (int) $item['quantity'];
-                $disposition = strtoupper(trim((string) ($item['disposition'] ?? 'RESTOCK')));
+                $disposition = strtolower(trim((string) ($item['disposition'] ?? 'restock')));
                 $itemReason = (string) ($item['reason'] ?? $returnReason);
 
                 if ($qty <= 0) {
@@ -141,8 +140,10 @@ class OrderReturnService
                     throw new DomainException("Return quantity ({$qty}) exceeds purchased quantity ({$orderItem->qty}) for product #{$orderItem->product_id}.");
                 }
 
-                $itemSubtotal = ((int) $orderItem->order_price) * $qty;
-                $totalEstimatedRefund += $itemSubtotal;
+                if (isset($quantities[$orderItemId])) {
+                    throw ValidationException::withMessages(['items' => 'Each order item may appear only once per return.']);
+                }
+                $quantities[$orderItemId] = $qty;
 
                 $returnItemsWithDisposition[] = [
                     'order_item_id' => $orderItemId,
@@ -152,48 +153,19 @@ class OrderReturnService
                 ];
             }
 
-            // 2. Alokasikan refund ke pembayaran captured sebelumnya
-            $capturedPayments = Payment::query()
-                ->where('tenant_id', $tenantId)
-                ->where('order_id', $order->id)
-                ->whereIn('status', ['captured', 'completed'])
-                ->get();
-
-            if ($capturedPayments->isEmpty()) {
-                throw new DomainException('No captured payment records found for this order.');
-            }
-
-            $refundAllocations = [];
-            $remainingToRefund = $totalEstimatedRefund;
-
-            foreach ($capturedPayments as $payment) {
-                if ($remainingToRefund <= 0) {
-                    break;
-                }
-
-                $payableOnThisPayment = min((int) $payment->amount, $remainingToRefund);
-                if ($payableOnThisPayment > 0) {
-                    $refundAllocations[] = [
-                        'payment_id' => $payment->id,
-                        'amount' => $payableOnThisPayment,
-                        'refund_method' => $refundMethod,
-                        'reason' => $returnReason,
-                    ];
-                    $remainingToRefund -= $payableOnThisPayment;
-                }
-            }
-
             // 3. Eksekusi alur retur melalui ReturnRefundService
             return $this->returnRefundService->createReturnAndRefund(
                 order: $order,
                 returnItemsWithDisposition: $returnItemsWithDisposition,
-                refundAllocations: $refundAllocations,
+                refundAllocations: [],
                 shiftId: $shiftId,
                 deviceId: $deviceId,
                 actorUserId: $cashierUserId,
                 supervisorPin: $supervisorPin,
                 reason: $returnReason,
-                idempotencyKey: $idempotency
+                idempotencyKey: $idempotency,
+                requireFullValue: true,
+                automaticRefundMethod: strtolower($refundMethod),
             );
         });
     }

@@ -22,9 +22,9 @@ class OrderTotalsCalculatorService
      * @return array{tax_amount: int, total_amount: int, dpp_amount: int, service_charge_amount: int, rounding_adjustment: int}
      */
     public function calculateOrderTotals(
-        float|int|string $subtotalAmount,
-        float|int|string $discountAmount = 0,
-        float|int|string $serviceChargeAmount = 0,
+        string|int|float $subtotalAmount,
+        string|int|float $discountAmount = 0,
+        string|int|float $serviceChargeAmount = 0,
         ?bool $taxInclusive = null
     ): array {
         $subtotalStr = bcadd((string) $subtotalAmount, '0', 4);
@@ -49,7 +49,7 @@ class OrderTotalsCalculatorService
         } else {
             $scAmountStr = '0.0000';
         }
-        $scAmountInt = (int) round((float) $scAmountStr, 0, PHP_ROUND_HALF_UP);
+        $scAmountInt = (int) self::roundHalfUp($scAmountStr, 0);
 
         // 2. Tax Calculation
         $taxRateStr = $tenantId !== null
@@ -63,13 +63,13 @@ class OrderTotalsCalculatorService
             $divisor = bcadd('1', $taxRateStr, 6);
             $dppExTax = bccomp($divisor, '0', 6) > 0 ? bcdiv($dppStr, $divisor, 4) : $dppStr;
             $taxAmountRaw = bcsub($dppStr, $dppExTax, 4);
-            $taxAmountInt = (int) round((float) $taxAmountRaw, 0, PHP_ROUND_HALF_UP);
-            $unroundedTotal = (int) round((float) bcadd($dppStr, (string) $scAmountInt, 4), 0, PHP_ROUND_HALF_UP);
+            $taxAmountInt = (int) self::roundHalfUp($taxAmountRaw, 0);
+            $unroundedTotal = (int) self::roundHalfUp(bcadd($dppStr, (string) $scAmountInt, 4), 0);
         } else {
             // Standar F&B / PB1: Tax = DPP * tax_rate
             $taxAmountRaw = bcmul($dppStr, $taxRateStr, 4);
-            $taxAmountInt = (int) round((float) $taxAmountRaw, 0, PHP_ROUND_HALF_UP);
-            $unroundedTotal = (int) round((float) bcadd(bcadd($dppStr, (string) $scAmountInt, 4), (string) $taxAmountInt, 4), 0, PHP_ROUND_HALF_UP);
+            $taxAmountInt = (int) self::roundHalfUp($taxAmountRaw, 0);
+            $unroundedTotal = (int) self::roundHalfUp(bcadd(bcadd($dppStr, (string) $scAmountInt, 4), (string) $taxAmountInt, 4), 0);
         }
 
         // 3. Cash Rounding
@@ -85,17 +85,17 @@ class OrderTotalsCalculatorService
             return [
                 'tax_amount' => $taxAmountInt,
                 'total_amount' => $unroundedTotal,
-                'dpp_amount' => (int) round((float) $dppStr, 0, PHP_ROUND_HALF_UP),
+                'dpp_amount' => (int) self::roundHalfUp($dppStr, 0),
                 'service_charge_amount' => $scAmountInt,
                 'rounding_adjustment' => 0,
             ];
         }
 
         $roundedTotal = (int) match ($roundingBehavior) {
-            'ROUND_NEAREST' => round($unroundedTotal / $roundingValue) * $roundingValue,
-            'ROUND_UP' => ceil($unroundedTotal / $roundingValue) * $roundingValue,
-            'ROUND_DOWN' => floor($unroundedTotal / $roundingValue) * $roundingValue,
-            default => round($unroundedTotal),
+            'ROUND_NEAREST' => self::roundToNearestMultiple($unroundedTotal, $roundingValue),
+            'ROUND_UP' => (int) (ceil($unroundedTotal / $roundingValue) * $roundingValue),
+            'ROUND_DOWN' => (int) (floor($unroundedTotal / $roundingValue) * $roundingValue),
+            default => $unroundedTotal,
         };
 
         $roundingAdjustment = $roundedTotal - $unroundedTotal;
@@ -103,10 +103,47 @@ class OrderTotalsCalculatorService
         return [
             'tax_amount' => $taxAmountInt,
             'total_amount' => $roundedTotal,
-            'dpp_amount' => (int) round((float) $dppStr, 0, PHP_ROUND_HALF_UP),
+            'dpp_amount' => (int) self::roundHalfUp($dppStr, 0),
             'service_charge_amount' => $scAmountInt,
             'rounding_adjustment' => $roundingAdjustment,
         ];
+    }
+
+    /**
+     * Half-up rounding of a decimal string using integer string arithmetic only (no float cast).
+     */
+    private static function roundHalfUp(string $value, int $scale): string
+    {
+        $value = bcadd($value, '0', $scale + 1);
+        $negative = str_starts_with($value, '-');
+        $abs = $negative ? substr($value, 1) : $value;
+
+        $factor = (int) (10 ** $scale);
+        $scaled = bcmul($abs, (string) $factor, 1);
+        [$integer, $fraction] = array_pad(explode('.', $scaled, 2), 2, '0');
+
+        $result = (int) $fraction >= 5 ? bcadd($integer, '1', 0) : $integer;
+
+        return ($negative && bccomp($abs, '0', $scale + 1) > 0 ? '-' : '').$result;
+    }
+
+    /**
+     * Round an integer amount to the nearest multiple of $multiple, half-up.
+     */
+    private static function roundToNearestMultiple(int $amount, int $multiple): int
+    {
+        if ($multiple <= 0) {
+            return $amount;
+        }
+
+        $quotient = intdiv($amount, $multiple);
+        $remainder = $amount - ($quotient * $multiple);
+
+        if ($remainder * 2 >= $multiple) {
+            $quotient++;
+        }
+
+        return $quotient * $multiple;
     }
 
     /**
@@ -170,8 +207,8 @@ class OrderTotalsCalculatorService
             customPrice: $customPrice
         );
         $extraPrice = $selectedModifiers->sum('extra_price');
-        $unitPrice = (float) bcadd((string) $baseProductPrice, (string) $extraPrice, 2);
-        $lineSubtotal = (float) bcmul((string) $unitPrice, (string) $qty, 2);
+        $unitPrice = bcadd((string) $baseProductPrice, bcadd((string) $extraPrice, '0', 2), 2);
+        $lineSubtotal = bcmul($unitPrice, (string) $qty, 2);
 
         return [
             'product_id' => $product->id,
@@ -194,10 +231,6 @@ class OrderTotalsCalculatorService
      */
     public function compareScaled(string|float $a, string|float $b, int $scale = 4): int
     {
-        $factor = 10 ** $scale;
-        $aInt = (int) round(((float) $a) * $factor);
-        $bInt = (int) round(((float) $b) * $factor);
-
-        return $aInt <=> $bInt;
+        return bccomp(bcadd((string) $a, '0', $scale), bcadd((string) $b, '0', $scale), $scale);
     }
 }

@@ -21,6 +21,8 @@ interface TenantActorInterface extends Authenticatable, Authorizable
 
     public function getStoreId(): ?int;
 
+    public function canAccessStore(int|string $storeId): bool;
+
     public function getName(): string;
 
     public function getRoleId(): ?int;

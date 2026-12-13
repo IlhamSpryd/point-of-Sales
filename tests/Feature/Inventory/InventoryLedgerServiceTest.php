@@ -111,6 +111,34 @@ class InventoryLedgerServiceTest extends TestCase
         $this->assertEquals(20, (int) Product::find($product->id)->stock);
     }
 
+    public function test_fractional_product_movement_matches_the_balance_and_round_trips_through_the_model(): void
+    {
+        $product = Product::create([
+            'tenant_id' => $this->tenant->id, 'category_id' => $this->category->id,
+            'product_name' => 'Fractional product', 'product_price' => 15000, 'stock' => 0, 'is_active' => true,
+        ]);
+        $movement = $this->service->recordMovement(
+            $this->tenant->id, $this->store1->id, 'product', $product->id,
+            '1.234567', StockMovementType::AdjustmentIn, idempotencyKey: 'fractional-in',
+        );
+        $outbound = $this->service->recordMovement(
+            $this->tenant->id, $this->store1->id, 'product', $product->id,
+            '-0.100001', StockMovementType::AdjustmentOut, idempotencyKey: 'fractional-out',
+        );
+
+        $this->assertDatabaseHas('stock_movements', [
+            'id' => $movement['movement']->id, 'quantity' => '1.234567', 'balance_after' => '1.234567',
+        ]);
+        $this->assertDatabaseHas('stock_movements', [
+            'id' => $outbound['movement']->id, 'balance_before' => '1.234567', 'balance_after' => '1.134566',
+        ]);
+        $this->assertSame('1.134566', $outbound['new_quantity']);
+        $this->assertSame('-0.100001', \App\Modules\Inventory\Models\StockMovement::query()->findOrFail($outbound['movement']->id)->quantity);
+        $this->assertSame('1.134566', \App\Modules\Inventory\Models\StockBalance::query()
+            ->where('tenant_id', $this->tenant->id)->where('store_id', $this->store1->id)
+            ->where('product_id', $product->id)->firstOrFail()->quantity);
+    }
+
     public function test_record_ingredient_inbound_movement_updates_balance_and_cost(): void
     {
         $ingredient = Ingredient::create([

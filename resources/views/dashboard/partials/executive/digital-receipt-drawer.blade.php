@@ -1,7 +1,7 @@
 {{-- ========================================================================= --}}
 {{-- SLIDE-OVER INSPECTOR: DIGITAL RECEIPT & DOUBLE-ENTRY GL LEDGER POSTING     --}}
 {{-- ========================================================================= --}}
-<div x-cloak x-show="receiptDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="receipt-drawer-title" role="dialog" aria-modal="true">
+<div x-cloak x-show="receiptDrawerOpen" x-trap.inert.noscroll="receiptDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="receipt-drawer-title" role="dialog" aria-modal="true">
     {{-- Backdrop --}}
     <div x-show="receiptDrawerOpen"
          x-transition:enter="ease-in-out duration-300"
@@ -49,6 +49,7 @@
             {{-- Body --}}
             <div class="p-5 sm:p-6 flex-1 overflow-y-auto space-y-6">
                 {{-- Loading Skeleton --}}
+                @include('dashboard.partials.executive.drawer-error')
                 <template x-if="isLoadingReceipt">
                     <div class="space-y-4 animate-pulse">
                         <div class="h-28 bg-muted rounded-xl"></div>
@@ -58,7 +59,7 @@
                 </template>
 
                 {{-- Loaded Receipt Content --}}
-                <template x-if="!isLoadingReceipt && selectedReceipt">
+                <template x-if="!isLoadingReceipt && receiptDetailData">
                     <div class="space-y-6">
                         {{-- Printable Receipt Paper Simulation --}}
                         <div class="p-5 rounded-2xl bg-secondary border border-border shadow-xs space-y-4 font-mono text-xs">
@@ -121,15 +122,15 @@
                         </div>
 
                         {{-- Double-Entry GL Ledger Posting --}}
-                        <div class="space-y-3">
+                        <div class="space-y-3" x-show="receiptDetailData?.gl_journal_state">
                             <div class="flex items-center justify-between">
                                 <div class="flex items-center gap-1.5">
                                     <span class="material-symbols-rounded text-sm text-primary">account_balance</span>
-                                    <h3 class="text-xs font-bold uppercase tracking-wider text-muted-foreground">GL Subledger Postings</h3>
+                                    <h3 class="text-sm font-semibold text-foreground">Jurnal penjualan POS</h3>
                                 </div>
                                 <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold"
-                                      :class="receiptDetailData?.gl_journal ? 'bg-success-muted text-success border border-success-border' : 'bg-muted text-muted-foreground border border-border'"
-                                      x-text="receiptDetailData?.gl_journal ? 'POSTED & IN SYNC' : 'AUTO POSTED'">
+                                      :class="receiptDetailData?.gl_journal_state === 'posted' ? 'bg-success-muted text-success border border-success-border' : 'bg-muted text-muted-foreground border border-border'"
+                                      x-text="({posted: 'Diposting', reversed: 'Dibalik', pending: 'Menunggu posting', failed: 'Posting perlu ditinjau', unknown_company: 'Company transaksi belum diketahui', unverified: 'Jurnal belum terverifikasi'})[receiptDetailData?.gl_journal_state]">
                                 </span>
                             </div>
 
@@ -163,7 +164,7 @@
 
                             <template x-if="!receiptDetailData?.gl_journal">
                                 <div class="p-3 rounded-lg bg-secondary border border-border text-xs text-muted-foreground">
-                                    Subledger entry posted in real-time to Cash/Bank &amp; Sales Revenue accounts.
+                                    Rincian hanya tersedia jika jurnal dapat ditelusuri ke event penjualan struk ini.
                                 </div>
                             </template>
                         </div>
@@ -188,4 +189,3 @@
         </div>
     </div>
 </div>
-

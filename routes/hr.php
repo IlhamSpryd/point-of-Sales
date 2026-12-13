@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->prefix('hr')->name('hr.')->group(function () {
-    Route::middleware('role:Owner,Manager')->group(function () {
+    Route::middleware('ability:workforce.workspace.enter')->group(function () {
         Route::get('/', fn () => redirect()->route('hr.employees.index'))->name('index');
         Route::get('/employees', EmployeeManager::class)->name('employees.index');
         Route::get('/schedules', WorkforceScheduler::class)->name('schedules.index');

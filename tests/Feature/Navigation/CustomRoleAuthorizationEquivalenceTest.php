@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Navigation;
 
 use App\Core\Context\TenantContext;
+use App\Http\Middleware\RouteAbilityMiddleware;
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
@@ -175,19 +176,19 @@ class CustomRoleAuthorizationEquivalenceTest extends TestCase
 
     // ── Middleware has no navigation dependency (G-3) ───────────────
 
-    public function test_role_middleware_no_longer_reads_the_legacy_navigation_config(): void
+    public function test_route_ability_middleware_does_not_read_the_legacy_navigation_config(): void
     {
-        $source = (string) file_get_contents(app_path('Http/Middleware/RoleMiddleware.php'));
+        $source = (string) file_get_contents((new \ReflectionClass(RouteAbilityMiddleware::class))->getFileName());
 
         $this->assertStringNotContainsString(
             "config('navigation.sections'",
             $source,
-            'RoleMiddleware must not read the legacy sidebar config (ADR-NAV-006).',
+            'RouteAbilityMiddleware must not read the legacy sidebar config (ADR-NAV-006).',
         );
         $this->assertStringNotContainsString(
             "config('navigation.sub_nav'",
             $source,
-            'RoleMiddleware must not read the legacy sub-nav config (ADR-NAV-006).',
+            'RouteAbilityMiddleware must not read the legacy sub-nav config (ADR-NAV-006).',
         );
     }
 

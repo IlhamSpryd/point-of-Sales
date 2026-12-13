@@ -158,6 +158,127 @@ if (! extension_loaded('bcmath')) {
 
             return $out === '' ? '0' : $out;
         }
+
+        /**
+         * Penjumlahan dua string digit non-negatif (tanpa batas PHP_INT_MAX).
+         */
+        function _bc_str_add(string $n1, string $n2): string
+        {
+            $i = strlen($n1) - 1;
+            $j = strlen($n2) - 1;
+            $carry = 0;
+            $out = '';
+            while ($i >= 0 || $j >= 0 || $carry > 0) {
+                $sum = $carry;
+                if ($i >= 0) {
+                    $sum += (int) $n1[$i--];
+                }
+                if ($j >= 0) {
+                    $sum += (int) $n2[$j--];
+                }
+                $out = ($sum % 10).$out;
+                $carry = intdiv($sum, 10);
+            }
+            $out = ltrim($out, '0');
+
+            return $out === '' ? '0' : $out;
+        }
+
+        /**
+         * Pengurangan $n1 - $n2 untuk digit non-negatif dengan syarat $n1 >= $n2.
+         *
+         * @return array{0: int, 1: string} [sign(-1|1), magnitude]
+         */
+        function _bc_str_sub(string $n1, string $n2): array
+        {
+            $cmp = _bc_str_cmp($n1, $n2);
+            if ($cmp === 0) {
+                return [1, '0'];
+            }
+            if ($cmp < 0) {
+                [$s, $mag] = _bc_str_sub($n2, $n1);
+
+                return [-1, $mag];
+            }
+            $i = strlen($n1) - 1;
+            $j = strlen($n2) - 1;
+            $borrow = 0;
+            $out = '';
+            while ($i >= 0) {
+                $d1 = (int) $n1[$i] - $borrow;
+                $d2 = $j >= 0 ? (int) $n2[$j] : 0;
+                if ($d1 < $d2) {
+                    $d1 += 10;
+                    $borrow = 1;
+                } else {
+                    $borrow = 0;
+                }
+                $out = ($d1 - $d2).$out;
+                $i--;
+                $j--;
+            }
+            $out = ltrim($out, '0');
+
+            return [1, $out === '' ? '0' : $out];
+        }
+
+        /**
+         * Perbandingan dua string digit non-negatif (-1, 0, 1).
+         */
+        function _bc_str_cmp(string $n1, string $n2): int
+        {
+            $n1 = ltrim($n1, '0');
+            $n2 = ltrim($n2, '0');
+            $n1 = $n1 === '' ? '0' : $n1;
+            $n2 = $n2 === '' ? '0' : $n2;
+            $l1 = strlen($n1);
+            $l2 = strlen($n2);
+            if ($l1 !== $l2) {
+                return $l1 <=> $l2;
+            }
+
+            return strcmp($n1, $n2) <=> 0;
+        }
+
+        /**
+         * Pembagian string digit non-negatif dengan truncation, dipakai oleh bcdiv().
+         * Binary long division — bebas dari batas int/float PHP.
+         *
+         * @return string digit quotient (tanpa leading zero)
+         */
+        function _bc_str_div(string $num, string $den): string
+        {
+            if ($den === '0') {
+                throw new DivisionByZeroError('Division by zero');
+            }
+            $n = ltrim($num, '0');
+            $n = $n === '' ? '0' : $n;
+            if (_bc_str_cmp($n, $den) < 0) {
+                return '0';
+            }
+            $rem = '0';
+            $out = '';
+            $len = strlen($n);
+            for ($i = 0; $i < $len; $i++) {
+                $rem = ltrim($rem.$n[$i], '0');
+                $rem = $rem === '' ? '0' : $rem;
+                $digit = 0;
+                // Cari digit terbesar (0..9) sehingga den*digit <= rem
+                for ($k = 9; $k > 0; $k--) {
+                    if (_bc_str_cmp(_bc_str_mul($den, (string) $k), $rem) <= 0) {
+                        $digit = $k;
+                        break;
+                    }
+                }
+                if ($digit > 0) {
+                    [, $rem] = _bc_str_sub($rem, _bc_str_mul($den, (string) $digit));
+                }
+                $out .= (string) $digit;
+            }
+            $out = ltrim($out, '0');
+
+            return $out === '' ? '0' : $out;
+        }
     }
 
     if (! function_exists('bcadd')) {
@@ -175,20 +296,19 @@ if (! extension_loaded('bcmath')) {
             $d1 = $i1.$f1;
             $d2 = $i2.$f2;
 
-            if (strlen($d1) < 18 && strlen($d2) < 18) {
-                $val1 = $s1 * (int) $d1;
-                $val2 = $s2 * (int) $d2;
-                $sum = $val1 + $val2;
-                $sign = $sum < 0 ? -1 : 1;
-
-                return _bc_format($sign, (string) abs($sum), $maxDec, $s);
+            // Penjumlahan string murni — aman untuk nilai > PHP_INT_MAX.
+            if ($s1 === $s2) {
+                $sign = $s1;
+                $digits = _bc_str_add($d1, $d2);
+            } elseif (_bc_str_cmp($d1, $d2) >= 0) {
+                $sign = $s1;
+                [, $digits] = _bc_str_sub($d1, $d2);
+            } else {
+                $sign = $s2;
+                [, $digits] = _bc_str_sub($d2, $d1);
             }
 
-            // Fallback float/string jika sangat besar
-            $sum = ($s1 * (float) $d1) + ($s2 * (float) $d2);
-            $sign = $sum < 0 ? -1 : 1;
-
-            return _bc_format($sign, (string) abs((int) $sum), $maxDec, $s);
+            return _bc_format($sign, $digits, $maxDec, $s);
         }
     }
 
@@ -207,19 +327,17 @@ if (! extension_loaded('bcmath')) {
             $d1 = $i1.$f1;
             $d2 = $i2.$f2;
 
-            if (strlen($d1) < 18 && strlen($d2) < 18) {
-                $val1 = $s1 * (int) $d1;
-                $val2 = (-$s2) * (int) $d2;
-                $diff = $val1 + $val2;
-                $sign = $diff < 0 ? -1 : 1;
-
-                return _bc_format($sign, (string) abs($diff), $maxDec, $s);
+            // $d1 - $d2 dengan tanda; gunakan besaran absolut dan bandingkan.
+            // $num1 = $s1*$d1, $num2 = $s2*$d2  =>  hasil = $s1*$d1 - $s2*$d2
+            if ($s1 === $s2) {
+                [$sign, $digits] = _bc_str_sub($d1, $d2);
+                $sign *= $s1;
+            } else {
+                $sign = $s1;
+                $digits = _bc_str_add($d1, $d2);
             }
 
-            $diff = ($s1 * (float) $d1) - ($s2 * (float) $d2);
-            $sign = $diff < 0 ? -1 : 1;
-
-            return _bc_format($sign, (string) abs((int) $diff), $maxDec, $s);
+            return _bc_format($sign, $digits, $maxDec, $s);
         }
     }
 
@@ -260,26 +378,25 @@ if (! extension_loaded('bcmath')) {
             [$s2, $i2, $f2] = _bc_parse($num2);
             $d1 = $i1.$f1;
             $d2 = $i2.$f2;
-            $d2Int = (int) $d2;
-            if ($d2Int === 0) {
+            if (trim(str_replace('0', '', $d2)) === '') {
                 throw new DivisionByZeroError('Division by zero');
             }
 
             $dec1 = strlen($f1);
             $dec2 = strlen($f2);
-            // Tambahkan 1 digit untuk pembulatan HALF_UP pada format()
-            $shift = $s + 1 + $dec2 - $dec1;
+            // bcmath asli memotong (truncate) hasil pembagian pada $scale digit.
+            $shift = $s + $dec2 - $dec1;
             if ($shift >= 0) {
-                $num = (int) $d1 * (10 ** $shift);
-                $denom = (int) $d2;
+                $num = $d1.str_repeat('0', $shift);
+                $denom = $d2;
             } else {
-                $num = (int) $d1;
-                $denom = (int) $d2 * (10 ** (-$shift));
+                $num = $d1;
+                $denom = $d2.str_repeat('0', -$shift);
             }
-            $q = intdiv((int) $num, (int) $denom);
+            $q = _bc_str_div($num, $denom);
             $sign = ($s1 * $s2 === -1) ? -1 : 1;
 
-            return _bc_format($sign, (string) abs($q), $s + 1, $s);
+            return _bc_format($sign, $q, $s, $s);
         }
     }
 

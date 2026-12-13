@@ -1,7 +1,7 @@
 {{-- ========================================================================= --}}
 {{-- SLIDE-OVER INSPECTOR: DATE SALES DRILLDOWN DRAWER                         --}}
 {{-- ========================================================================= --}}
-<div x-cloak x-show="dateDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="date-drawer-title" role="dialog" aria-modal="true">
+<div x-cloak x-show="dateDrawerOpen" x-trap.inert.noscroll="dateDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="date-drawer-title" role="dialog" aria-modal="true">
     {{-- Backdrop --}}
     <div x-show="dateDrawerOpen"
          x-transition:enter="transition-opacity ease-out duration-200"
@@ -32,7 +32,7 @@
                             Detail Penjualan Harian
                         </h2>
                         <p class="text-[11px] text-muted-foreground mt-0.5">
-                            Konsolidasi tiket kasir dan distribusi jam (WIB)
+                            Tanggal bisnis tercatat; transaksi legacy memakai tanggal order atau tanggal UTC retur yang belum terverifikasi. Distribusi jam pesanan ditampilkan dalam WIB.
                         </p>
                     </div>
                 </div>
@@ -46,6 +46,7 @@
 
             {{-- Body --}}
             <div class="p-4 sm:p-5 flex-1 overflow-y-auto space-y-4">
+                @include('dashboard.partials.executive.drawer-error')
                 <template x-if="isLoadingDate">
                     <div class="py-16 text-center space-y-2">
                         <div class="inline-block w-6 h-6 border-2 border-foreground border-t-transparent rounded-full animate-spin"></div>
@@ -129,4 +130,3 @@
         </div>
     </div>
 </div>
-

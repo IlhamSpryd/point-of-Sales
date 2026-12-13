@@ -13,7 +13,9 @@ use App\Modules\Finance\Enums\NormalBalanceEnum;
 use App\Modules\Finance\Models\AccountingPeriod;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Services\JournalEntryService;
+use App\Modules\Finance\Services\PostingEngineService;
 use App\Modules\Organization\Models\User;
+use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -153,5 +155,41 @@ class ManualJournalAndReversalTest extends TestCase
         $this->assertEquals($reversal->id, $journal->fresh()->reversed_by_journal_id);
         $this->assertEquals($journal->id, $reversal->reversal_of_journal_id);
         $this->assertEquals(JournalTypeEnum::REVERSAL->value, $reversal->journal_type->value);
+    }
+
+    public function test_a_closed_original_period_does_not_post_a_reversal_in_the_next_period(): void
+    {
+        $journal = $this->service->postManualJournal(new ManualJournalDto(
+            tenantId: $this->tenant->id,
+            storeId: $this->store->id,
+            postingDate: '2026-10-10',
+            idempotencyKey: 'FIXTURE-CLOSED-REVERSAL',
+            lines: [
+                new JournalLineDto($this->cashAccount->id, '250000.00', '0.00'),
+                new JournalLineDto($this->equityAccount->id, '0.00', '250000.00'),
+            ],
+        ), $this->user);
+        $this->period->update(['status' => AccountingPeriodStatusEnum::CLOSED]);
+        AccountingPeriod::create([
+            'tenant_id' => $this->tenant->id, 'period_code' => '2026-11',
+            'start_date' => '2026-11-01', 'end_date' => '2026-11-30',
+            'fiscal_year' => 2026, 'period_number' => 11, 'status' => AccountingPeriodStatusEnum::OPEN,
+        ]);
+
+        $engine = app(PostingEngineService::class);
+        foreach ([
+            fn () => $engine->reverseJournal($journal, 'Fixture periode tutup', $this->user),
+            fn () => $this->service->reverseJournal($journal, '2026-11-01', 'Fixture periode tutup', $this->user),
+        ] as $reverse) {
+            try {
+                $reverse();
+                self::fail('The presence of an open period cannot authorize a correction of a closed period.');
+            } catch (DomainException $exception) {
+                self::assertStringContainsString('periode asal', $exception->getMessage());
+            }
+        }
+        self::assertSame(JournalStatusEnum::POSTED, $journal->fresh()->status);
+        self::assertNull($journal->fresh()->reversed_by_journal_id);
+        $this->assertDatabaseMissing('journal_entries', ['reversal_of_journal_id' => $journal->id]);
     }
 }

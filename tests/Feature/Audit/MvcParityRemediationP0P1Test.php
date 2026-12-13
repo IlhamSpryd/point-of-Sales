@@ -448,29 +448,29 @@ class MvcParityRemediationP0P1Test extends TestCase
             'is_active' => true,
         ]);
 
-        OrderItem::withoutGlobalScopes()->create([
+        $steak = OrderItem::withoutGlobalScopes()->create([
             'tenant_id' => $this->tenant->id,
             'store_id' => $this->store->id,
             'order_id' => $order->id,
             'product_id' => $sampleProduct->id,
             'product_name_snapshot' => 'Steak Daging',
             'qty' => 1,
-            'unit_price' => 60000,
-            'subtotal' => 60000,
+            'order_price' => 60000,
+            'order_subtotal' => 60000,
         ]);
 
-        OrderItem::withoutGlobalScopes()->create([
+        $juice = OrderItem::withoutGlobalScopes()->create([
             'tenant_id' => $this->tenant->id,
             'store_id' => $this->store->id,
             'order_id' => $order->id,
             'product_id' => $sampleProduct->id,
             'product_name_snapshot' => 'Minuman Jus',
             'qty' => 2,
-            'unit_price' => 20000,
-            'subtotal' => 40000,
+            'order_price' => 20000,
+            'order_subtotal' => 40000,
         ]);
 
-        // Jalankan Split Bill via Livewire POS
+        // Nominal saja tidak dapat memindahkan rincian penjualan.
         Livewire::test(CreateOrder::class)
             ->call('openSplitBillModal', $order->id)
             ->assertSet('showSplitBillModal', true)
@@ -478,17 +478,31 @@ class MvcParityRemediationP0P1Test extends TestCase
             ->set('splitBillMode', 'equal')
             ->set('splitBillAmounts', [50000, 50000])
             ->call('executeSplitBill')
+            ->assertSet('showSplitBillModal', true)
+            ->assertDispatched('toast', type: 'destructive');
+
+        $this->assertDatabaseMissing('orders', [
+            'tenant_id' => $this->tenant->id,
+            'source_reference' => $order->order_code,
+        ]);
+
+        Livewire::test(CreateOrder::class)
+            ->call('openSplitBillModal', $order->id)
+            ->set('splitBillMode', 'item')
+            ->set('splitBillItemAssignments', [$steak->id => 0, $juice->id => 1])
+            ->call('executeSplitBill')
             ->assertSet('showSplitBillModal', false);
 
         // Verifikasi bahwa order induk telah dipecah
         $subOrders = Order::withoutGlobalScopes()
             ->where('tenant_id', $this->tenant->id)
             ->where('source_reference', $order->order_code)
+            ->orderBy('order_code')
             ->get();
 
         $this->assertCount(2, $subOrders);
-        $this->assertEquals(50000, (int) $subOrders[0]->order_amount);
-        $this->assertEquals(50000, (int) $subOrders[1]->order_amount);
+        $this->assertEquals(60000, (int) $subOrders[0]->order_amount);
+        $this->assertEquals(40000, (int) $subOrders[1]->order_amount);
     }
 
     /**

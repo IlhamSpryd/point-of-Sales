@@ -9,14 +9,15 @@ use App\Livewire\Concerns\RequiresTenantContext;
 use App\Modules\Organization\Models\Approval;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Workforce\Enums\PayrollBatchStatusEnum;
+use App\Modules\Workforce\Jobs\PostPayrollToGeneralLedgerJob;
 use App\Modules\Workforce\Models\PayrollBatch;
 use App\Modules\Workforce\Models\PayrollRecord;
 use App\Modules\Workforce\Services\PayrollBatchService;
-use App\Modules\Workforce\Services\PayrollPostingService;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -122,7 +123,7 @@ class PayrollBatchManager extends Component
         }
     }
 
-    public function finalize(int $batchId, PayrollBatchService $batchService, PayrollPostingService $postingService): void
+    public function finalize(int $batchId, PayrollBatchService $batchService): void
     {
         $tenantId = (int) app(TenantContext::class)->requireTenantId();
 
@@ -148,11 +149,7 @@ class PayrollBatchManager extends Component
                 ->where('is_active', true)
                 ->count();
 
-            $isOwner = $currentUser !== null && (
-                (method_exists($currentUser, 'isOwner') && $currentUser->isOwner())
-                || (method_exists($currentUser, 'hasRole') && ($currentUser->hasRole('Owner') || $currentUser->hasRole('owner')))
-                || ($currentUser->role instanceof \App\Modules\Organization\Models\Role && strtolower((string) $currentUser->role->name) === 'owner')
-            );
+            $isOwner = strcasecmp((string) $currentUser?->role?->name, 'Owner') === 0;
 
             $isSoloOwner = $isOwner && $tenantUsersCount <= 1;
 
@@ -177,8 +174,7 @@ class PayrollBatchManager extends Component
                 $currentUserId,
                 $creatorUserId,
                 $isSoloOwner,
-                $batchService,
-                $postingService
+                $batchService
             ) {
                 if ($isSoloOwner && $creatorUserId === $currentUserId) {
                     app(\App\Platform\Audit\ImmutableAuditWriter::class)->write(
@@ -212,8 +208,17 @@ class PayrollBatchManager extends Component
 
                 $finalizedBatch = $batchService->finalizeBatch($batch->id, $currentUserId, $approval->id);
 
-                // Forward accrual journal to GL secara atomik (tanpa silent catch!)
-                $postingService->postAccrualJournal($finalizedBatch, $currentUserId);
+                // ADR-107: GL posting is an eventual effect and MUST NOT run inside this transaction.
+                // Dispatch the idempotent, tenant-aware job only after the batch commit succeeds.
+                DB::afterCommit(static function () use ($finalizedBatch, $currentUserId): void {
+                    PostPayrollToGeneralLedgerJob::dispatch(
+                        payrollBatchId: (int) $finalizedBatch->id,
+                        postingType: 'ACCRUAL',
+                        cashBankAccountId: null,
+                        userId: $currentUserId,
+                        tenantId: (int) $finalizedBatch->tenant_id,
+                    );
+                });
             });
 
             session()->flash('success', "Payroll batch [{$batch->batch_number}] finalized and posted to GL successfully.");

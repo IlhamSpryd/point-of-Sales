@@ -47,7 +47,7 @@ class MarginSimulationService
             }
 
             $discountAmount = $this->calculateProductDiscountFromCampaign($campaign, $product, $unitPrice);
-            $discountedPrice = max(0.0, round($unitPrice - $discountAmount, 2));
+            $discountedPrice = max(0.0, (float) bcsub((string) $unitPrice, $discountAmount, 2));
 
             $lineBaselineRev = round($unitPrice * $qty, 2);
             $lineProposedRev = round($discountedPrice * $qty, 2);
@@ -72,7 +72,7 @@ class MarginSimulationService
                 'product_name' => (string) ($product->product_name ?? $product->name ?? 'Produk'),
                 'unit_price' => $unitPrice,
                 'standard_cost' => $standardCost,
-                'discount_amount' => $discountAmount,
+                'discount_amount' => (float) $discountAmount,
                 'discounted_price' => $discountedPrice,
                 'estimated_qty' => $qty,
                 'baseline_revenue' => $lineBaselineRev,
@@ -131,22 +131,15 @@ class MarginSimulationService
         }
 
         // Jika marjin negatif: hanya aktor dengan peran 'Owner' yang boleh melakukan override publikasi
-        $roleName = $actor->role ? $actor->role->name : '';
-        $isOwner = strcasecmp((string) $roleName, 'Owner') === 0;
-
-        if (! $isOwner && method_exists($actor, 'hasRole')) {
-            $isOwner = $actor->hasRole('Owner');
-        }
-
-        return $isOwner;
+        return strcasecmp((string) $actor->role?->name, 'Owner') === 0;
     }
 
     /**
      * Hitung estimasi diskon per unit produk berdasarkan aturan kampanye.
      */
-    protected function calculateProductDiscountFromCampaign(PromotionCampaign $campaign, Product $product, float $unitPrice): float
+    protected function calculateProductDiscountFromCampaign(PromotionCampaign $campaign, Product $product, string|int|float $unitPrice): string
     {
-        $maxDiscount = 0.0;
+        $maxDiscount = '0.00';
 
         foreach ($campaign->rules as $rule) {
             /** @var PromotionRule $rule */
@@ -163,33 +156,38 @@ class MarginSimulationService
 
             foreach ($rule->rewards as $reward) {
                 /** @var PromotionReward $reward */
-                $discount = 0.0;
+                $unit = bcadd((string) $unitPrice, '0', 2);
+                $discount = '0.00';
                 switch ($reward->reward_type) {
                     case 'PERCENTAGE_DISCOUNT':
-                        $pct = (float) $reward->discount_percentage;
-                        $discount = round($unitPrice * ($pct / 100), 2);
-                        if ($reward->max_discount_amount > 0) {
-                            $discount = min($discount, (float) $reward->max_discount_amount);
+                        $pct = bcadd((string) $reward->discount_percentage, '0', 4);
+                        $discount = bcadd(bcdiv(bcmul($unit, $pct, 6), '100', 6), '0', 2);
+                        if (bccomp((string) $reward->max_discount_amount, '0', 2) > 0
+                            && bccomp($discount, (string) $reward->max_discount_amount, 2) > 0) {
+                            $discount = bcadd((string) $reward->max_discount_amount, '0', 2);
                         }
                         break;
                     case 'FIXED_AMOUNT_DISCOUNT':
-                        $discount = min($unitPrice, (float) $reward->discount_fixed_amount);
+                        $fixed = bcadd((string) $reward->discount_fixed_amount, '0', 2);
+                        $discount = bccomp($unit, $fixed, 2) < 0 ? $unit : $fixed;
                         break;
                     case 'FREE_PRODUCT':
-                        $discount = $unitPrice;
+                        $discount = $unit;
                         break;
                     case 'SPECIAL_PRICE_PRODUCT':
-                        if ($reward->reward_product_id == $product->id && $reward->reward_product_discount_percent > 0) {
-                            $discount = round($unitPrice * ($reward->reward_product_discount_percent / 100), 2);
+                        if ($reward->reward_product_id == $product->id && bccomp((string) $reward->reward_product_discount_percent, '0', 4) > 0) {
+                            $discount = bcadd(bcdiv(bcmul($unit, bcadd((string) $reward->reward_product_discount_percent, '0', 4), 6), '100', 6), '0', 2);
                         }
                         break;
                 }
-
-                $maxDiscount = max($maxDiscount, $discount);
+                if (bccomp($discount, $maxDiscount, 2) > 0) {
+                    $maxDiscount = $discount;
+                }
             }
         }
+        $unit = bcadd((string) $unitPrice, '0', 2);
 
-        return min($unitPrice, $maxDiscount);
+        return bccomp($maxDiscount, $unit, 2) > 0 ? $unit : $maxDiscount;
     }
 
     /**

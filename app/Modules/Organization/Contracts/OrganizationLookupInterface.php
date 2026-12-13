@@ -31,6 +31,7 @@ interface OrganizationLookupInterface
         int $actorUserId,
         int $tenantId,
         string $supervisorPin,
-        array $requiredPermissions = ['can_refund_order']
+        array $requiredPermissions = ['can_refund_order'],
+        ?int $storeId = null,
     ): int;
 }

@@ -219,25 +219,28 @@ class Board extends Component
 
         if ($this->stationFilter !== 'all') {
             $station = $this->stationFilter;
-            $query->where(function ($filterQuery) use ($station) {
+            $stationValues = KitchenStation::databaseValuesForFilter($station);
+            $unassignedValues = KitchenStation::unassignedDatabaseValues();
+
+            $query->where(function ($filterQuery) use ($station, $stationValues, $unassignedValues) {
                 // 1. Explicit product kitchen_station override
-                $filterQuery->whereHas('product', fn ($p) => $p->where('kitchen_station', $station))
+                $filterQuery->whereHas('product', fn ($p) => $p->whereIn('kitchen_station', $stationValues))
                     // 2. Fallback to product category kitchen_station
-                    ->orWhere(function ($fallback) use ($station) {
-                        $fallback->whereHas('product', function ($p) {
+                    ->orWhere(function ($fallback) use ($stationValues, $unassignedValues) {
+                        $fallback->whereHas('product', function ($p) use ($unassignedValues) {
                             $p->whereNull('kitchen_station')
-                                ->orWhere('kitchen_station', KitchenStation::None->value);
-                        })->whereHas('product.category', function ($c) use ($station) {
-                            $c->where('kitchen_station', $station);
+                                ->orWhereIn('kitchen_station', $unassignedValues);
+                        })->whereHas('product.category', function ($c) use ($stationValues) {
+                            $c->whereIn('kitchen_station', $stationValues);
                         });
                     });
 
                 // Default orphan items without category to kitchen
                 if ($station === 'kitchen') {
-                    $filterQuery->orWhere(function ($orphan) {
-                        $orphan->whereHas('product', function ($p) {
+                    $filterQuery->orWhere(function ($orphan) use ($unassignedValues) {
+                        $orphan->whereHas('product', function ($p) use ($unassignedValues) {
                             $p->whereNull('kitchen_station')
-                                ->orWhere('kitchen_station', KitchenStation::None->value);
+                                ->orWhereIn('kitchen_station', $unassignedValues);
                         })->whereDoesntHave('product.category');
                     });
                 }

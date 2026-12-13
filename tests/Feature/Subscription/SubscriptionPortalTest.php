@@ -119,7 +119,86 @@ class SubscriptionPortalTest extends TestCase
             ->assertSee('SaaS Subscription & Quota Portal', false)
             ->assertSee('Physical Stores')
             ->assertSee('POS Registers')
-            ->assertSee('Staff & Users', false);
+            ->assertSee('Staff & Users');
+    }
+
+    public function test_quota_meter_distinguishes_large_finite_unlimited_and_zero_limits(): void
+    {
+        $gate = \Mockery::mock(\App\Modules\Subscription\Contracts\EntitlementGateInterface::class);
+        $gate->shouldReceive('resolveActivePlanForTenant')->with($this->tenant->id)->andReturn($this->starterPlan);
+        $gate->shouldReceive('getQuota')->with($this->tenant->id, 'max_stores')->andReturn(1000);
+        $gate->shouldReceive('getQuota')->with($this->tenant->id, 'max_devices_per_store')->andReturn(PHP_INT_MAX);
+        $gate->shouldReceive('getQuota')->with($this->tenant->id, 'max_employees')->andReturn(0);
+        $this->app->instance(\App\Modules\Subscription\Contracts\EntitlementGateInterface::class, $gate);
+
+        Livewire::actingAs($this->user)->test(SubscriptionPortal::class)
+            ->assertSee('1 / 1000')
+            ->assertSee('Unlimited')
+            ->assertSee('1 / 0')
+            ->assertSee('aria-label="Physical Stores"', false)
+            ->assertDontSee('aria-label="Staff &amp; Users"', false);
+    }
+
+    public function test_invitation_meter_uses_the_same_override_as_staff_enforcement(): void
+    {
+        DB::table('tenant_entitlement_overrides')->insert([
+            ['tenant_id' => $this->tenant->id, 'feature_code' => 'max_employees', 'feature_type' => 'quota', 'value' => '0'],
+            ['tenant_id' => $this->tenant->id, 'feature_code' => 'max_users', 'feature_type' => 'quota', 'value' => '1000'],
+        ]);
+        $entitlement = app(\App\Modules\Subscription\Services\EntitlementService::class);
+        $entitlement->clearCache($this->tenant->id);
+
+        Livewire::actingAs($this->user)->test(SubscriptionPortal::class)
+            ->assertViewHas('userUsage', ['used' => 1, 'limit' => 0]);
+
+        $this->expectException(\DomainException::class);
+        $entitlement->assertCanInviteEmployee($this->tenant->id);
+    }
+
+    public function test_cached_export_and_invitation_overrides_stop_at_their_expiry(): void
+    {
+        $this->freezeTime(function (): void {
+            $tenantId = $this->tenant->id;
+            $entitlement = app(\App\Modules\Subscription\Services\EntitlementService::class);
+            $planQuota = $entitlement->getQuota($tenantId, 'max_employees');
+            $planExport = $entitlement->hasFeature($tenantId, 'async_export');
+            $overrideQuota = $planQuota === 0 ? 2 : 0;
+            DB::table('tenant_entitlement_overrides')->insert([
+                ['tenant_id' => $tenantId, 'feature_code' => 'max_employees', 'feature_type' => 'quota', 'value' => (string) $overrideQuota, 'expires_at' => now()->addMinute()],
+                ['tenant_id' => $tenantId, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => $planExport ? 'false' : 'true', 'expires_at' => now()->addMinute()],
+            ]);
+            $entitlement->clearCache($tenantId);
+
+            self::assertSame($overrideQuota, $entitlement->getQuota($tenantId, 'max_employees'));
+            self::assertSame(! $planExport, $entitlement->hasFeature($tenantId, 'async_export'));
+            $this->travel(61)->seconds();
+            self::assertSame($planQuota, $entitlement->getQuota($tenantId, 'max_employees'));
+            self::assertSame($planExport, $entitlement->hasFeature($tenantId, 'async_export'));
+        });
+    }
+
+    public function test_long_lived_worker_does_not_memoize_entitlements_on_the_console_request(): void
+    {
+        $this->freezeTime(function (): void {
+            $tenantId = $this->tenant->id;
+            $entitlement = app(\App\Modules\Subscription\Services\EntitlementService::class);
+            $planExport = $entitlement->hasFeature($tenantId, 'async_export');
+            DB::table('tenant_entitlement_overrides')->insert([
+                'tenant_id' => $tenantId, 'feature_code' => 'async_export', 'feature_type' => 'feature',
+                'value' => $planExport ? 'false' : 'true', 'expires_at' => now()->addMinute(),
+            ]);
+            $entitlement->clearCache($tenantId);
+
+            $this->app->instance('env', 'local');
+            try {
+                self::assertNull(request()->route());
+                self::assertSame(! $planExport, $entitlement->hasFeature($tenantId, 'async_export'));
+                $this->travel(61)->seconds();
+                self::assertSame($planExport, $entitlement->hasFeature($tenantId, 'async_export'));
+            } finally {
+                $this->app->instance('env', 'testing');
+            }
+        });
     }
 
     public function test_subscription_portal_allows_requesting_plan_upgrade(): void

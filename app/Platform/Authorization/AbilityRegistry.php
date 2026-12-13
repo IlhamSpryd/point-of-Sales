@@ -6,6 +6,37 @@ namespace App\Platform\Authorization;
 
 class AbilityRegistry
 {
+    /**
+     * Admission to a route group is distinct from permission to mutate a particular record.
+     * These grants retain the existing effective-role defaults during the route migration.
+     *
+     * @return list<string>|null
+     */
+    public function routeRoles(string $ability): ?array
+    {
+        return match ($ability) {
+            'organization.onboarding.enter', 'subscription.portal.enter' => ['Owner'],
+            'organization.admin.enter' => ['Owner', 'Admin'],
+            'organization.devices.enter', 'integration.channels.enter' => ['Owner', 'Admin', 'Manager'],
+            'dashboard.executive.enter' => ['Owner', 'Manager', 'Supervisor'],
+            'finance.workspace.enter' => ['Owner', 'Manager', 'Finance', 'Admin'],
+            'workforce.workspace.enter', 'customers.maintenance.enter', 'sales.tables.enter',
+            'reports.workspace.enter', 'pricing.workspace.enter' => ['Owner', 'Manager'],
+            'customers.sales.enter' => ['Owner', 'Manager', 'Sales'],
+            'customers.credit.enter' => ['Owner', 'Manager', 'Finance', 'Sales'],
+            'sales.pos.enter' => ['Owner', 'Manager', 'Kasir', 'Waiter'],
+            'sales.kds.enter' => ['Owner', 'Manager', 'Kasir', 'Barista', 'Waiter', 'Cook'],
+            'sales.shifts.enter', 'sales.order_corrections.enter' => ['Owner', 'Manager', 'Kasir', 'Supervisor'],
+            'sales.history.enter' => ['Owner', 'Manager', 'Kasir', 'Waiter', 'Supervisor'],
+            'sales.b2b.enter' => ['Owner', 'Manager', 'Sales', 'Admin', 'Finance'],
+            'sales.retail.enter' => ['Owner', 'Manager', 'Inventory', 'Kasir', 'Sales'],
+            'catalog.workspace.enter', 'manufacturing.workspace.enter', 'inventory.workspace.enter',
+            'inventory.forecast.enter', 'purchasing.workspace.enter' => ['Owner', 'Manager', 'Inventory'],
+            'purchasing.payables.enter' => ['Owner', 'Manager', 'Inventory', 'Finance'],
+            default => null,
+        };
+    }
+
     /** @var array<string, Ability> */
     protected array $abilities = [];
 
@@ -81,6 +112,7 @@ class AbilityRegistry
         $this->register(new Ability('finance.close_period', 'finance', Scope::COMPANY, true, 'Close accounting period'));
         $this->register(new Ability('finance.reports', 'finance', Scope::COMPANY, false, 'Generate financial statements'));
         $this->register(new Ability('finance.reconcile', 'finance', Scope::COMPANY, false, 'Reconcile bank accounts'));
+        $this->register(new Ability('finance.return_evidence.review', 'finance', Scope::COMPANY, false, 'Review held POS return evidence'));
 
         // HRM & Workforce module abilities
         $this->register(new Ability('hrm.view', 'hrm', Scope::COMPANY, false, 'View employees and departments'));

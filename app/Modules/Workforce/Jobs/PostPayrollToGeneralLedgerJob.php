@@ -8,10 +8,21 @@ use App\Core\Context\TenantContext;
 use App\Modules\Workforce\Models\PayrollBatch;
 use App\Modules\Workforce\Services\PayrollPostingService;
 use App\Platform\Tenancy\TenantAwareJob;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Support\Facades\DB;
 
-class PostPayrollToGeneralLedgerJob extends TenantAwareJob
+/**
+ * Eventual GL posting for an approved payroll batch (ADR-107 / WF-009).
+ *
+ * Idempotency contract:
+ *  - `ShouldBeUnique` collapses concurrent dispatches for the same batch + posting type.
+ *  - `PayrollPostingService` short-circuits on `gl_accrual_journal_id` / journal idempotency key,
+ *    so a duplicate execution is a no-op rather than a double-posting.
+ */
+class PostPayrollToGeneralLedgerJob extends TenantAwareJob implements ShouldBeUnique
 {
+    public int $uniqueFor = 3600;
+
     public function __construct(
         public int $payrollBatchId,
         public string $postingType = 'ACCRUAL',
@@ -24,6 +35,14 @@ class PostPayrollToGeneralLedgerJob extends TenantAwareJob
             ?? (int) DB::table('payroll_batches')->where('id', $payrollBatchId)->value('tenant_id');
 
         parent::__construct(tenantId: (int) $resolvedTenantId, actorId: $userId);
+    }
+
+    /**
+     * Unique lock key — one in-flight posting job per batch + posting type.
+     */
+    public function uniqueId(): string
+    {
+        return "payroll-gl:{$this->tenantId}:{$this->payrollBatchId}:{$this->postingType}";
     }
 
     /**
@@ -42,8 +61,11 @@ class PostPayrollToGeneralLedgerJob extends TenantAwareJob
 
         if ($this->postingType === 'PAYMENT' && $this->cashBankAccountId) {
             $postingService->postPaymentJournal($batch, $this->cashBankAccountId, $this->userId);
-        } else {
-            $postingService->postAccrualJournal($batch, $this->userId);
+
+            return;
         }
+
+        // Idempotent: the posting service returns the existing journal when already posted.
+        $postingService->postAccrualJournal($batch, $this->userId);
     }
 }

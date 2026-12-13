@@ -28,6 +28,7 @@ use App\Modules\Sales\Models\PaymentAttempt;
 use App\Modules\Sales\Models\Shift;
 use App\Modules\Sales\Models\Table;
 use App\Platform\Documents\DocumentSequenceService;
+use App\Platform\Money\Money;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -51,26 +52,45 @@ class CheckoutOrderHandler
         protected OrderLinePreparationService $linePreparationService
     ) {}
 
+    /**
+     * Invoke the Midtrans Snap gateway and persist the resulting token.
+     *
+     * MUST only be called outside the synchronous DB transaction (DB::afterCommit or the test harness),
+     * never from inside the checkout closure itself (ADR-107 / NoHttpInTransactionTest).
+     *
+     * @param  array<string, mixed>  $snapParams
+     */
+    private function requestSnapTokenAfterCommit(Order $order, array $snapParams): void
+    {
+        try {
+            $token = $this->onlinePaymentHandler->requestMidtransSnapToken($snapParams, $order);
+            $order->forceFill(['snap_token' => $token])->save();
+        } catch (\Throwable $e) {
+            Log::error('[SNAP] gagal membuat token', ['order' => $order->order_code, 'error' => $e->getMessage()]);
+
+            try {
+                $this->onlinePaymentHandler->updateStatusFromMidtransNotification($order->order_code, 'cancel', null, (int) $order->order_amount);
+            } catch (\Throwable $inner) {
+                Log::critical('[SNAP] gagal membatalkan order setelah Snap gagal', ['order' => $order->order_code, 'error' => $inner->getMessage()]);
+            }
+        }
+    }
+
     public function createTransaction(array $data, int $userId): Order
     {
         $tenantContext = app(TenantContext::class);
-        $activeContextTenantId = $tenantContext->getTenantId() ?? auth()->user()?->tenant_id;
+        $resolver = app(\App\Platform\Tenancy\TenantContextResolver::class);
+        $actor = auth()->user();
 
-        if ($activeContextTenantId !== null) {
-            $tenantId = (int) $activeContextTenantId;
-            if (isset($data['tenant_id']) && (int) $data['tenant_id'] !== $tenantId) {
-                throw ValidationException::withMessages([
-                    'tenant_id' => 'Cross-tenant payload manipulation detected: tenant context mismatch.',
-                ]);
-            }
-        } else {
-            $tenantId = isset($data['tenant_id']) ? (int) $data['tenant_id'] : null;
-        }
+        // ADR-104: tenant/store identity is NEVER trusted from the payload. The resolver validates any
+        // claimed tenant/store against the authenticated context and the actor's allowed store set.
+        $tenantId = $resolver->tenantId($data, $actor instanceof \App\Core\Contracts\TenantActorInterface ? $actor : null);
+        $requestedStoreId = $resolver->storeId($data, $actor instanceof \App\Core\Contracts\TenantActorInterface ? $actor : null);
 
-        if (! empty($data['idempotency_key']) && $tenantId !== null) {
+        if (! empty($data['idempotency_key'])) {
             $existingOrder = $tenantContext->runAs(
                 $tenantId,
-                $tenantContext->getStoreId(),
+                $requestedStoreId,
                 fn () => Order::allStores()
                     ->where('tenant_id', $tenantId)
                     ->where('idempotency_key', $data['idempotency_key'])
@@ -82,47 +102,8 @@ class CheckoutOrderHandler
         }
 
         try {
-            return DB::transaction(function () use ($data, $userId, $tenantId, $tenantContext) {
-                $contextStoreId = $tenantContext->getStoreId();
-                if ($contextStoreId !== null) {
-                    $contextStoreId = (int) $contextStoreId;
-                    if (isset($data['store_id']) && (int) $data['store_id'] !== $contextStoreId) {
-                        $allowedStoreIds = $tenantContext->getAllowedStoreIds();
-                        $targetStoreId = (int) $data['store_id'];
-                        if (! empty($allowedStoreIds) && ! in_array($targetStoreId, $allowedStoreIds, true) && ! $tenantContext->isOwnerScope()) {
-                            throw ValidationException::withMessages([
-                                'store_id' => 'Unauthorized store access: you do not have permission for this store.',
-                            ]);
-                        }
-                        if ($tenantId !== null) {
-                            $validStore = DB::table('stores')
-                                ->where('tenant_id', $tenantId)
-                                ->where('id', $targetStoreId)
-                                ->exists();
-                            if (! $validStore) {
-                                throw ValidationException::withMessages([
-                                    'store_id' => 'The selected store does not belong to the active tenant.',
-                                ]);
-                            }
-                        }
-                        $activeStoreId = $targetStoreId;
-                    } else {
-                        $activeStoreId = $contextStoreId;
-                    }
-                } else {
-                    $activeStoreId = isset($data['store_id']) ? (int) $data['store_id'] : null;
-                    if ($activeStoreId !== null && $tenantId !== null) {
-                        $validStore = DB::table('stores')
-                            ->where('tenant_id', $tenantId)
-                            ->where('id', $activeStoreId)
-                            ->exists();
-                        if (! $validStore) {
-                            throw ValidationException::withMessages([
-                                'store_id' => 'The selected store does not belong to the active tenant.',
-                            ]);
-                        }
-                    }
-                }
+            return DB::transaction(function () use ($data, $userId, $tenantId, $requestedStoreId) {
+                $activeStoreId = $requestedStoreId;
                 $tablesEnabled = app(\App\Modules\Subscription\Services\EntitlementService::class)->isTablesEnabled((int) $tenantId, $activeStoreId ? (int) $activeStoreId : null);
                 $orderType = OrderType::coerce($data['order_type'] ?? null) ?? OrderType::DineIn;
 
@@ -137,10 +118,7 @@ class CheckoutOrderHandler
                         ->exists();
                 }
 
-                if (! $tablesEnabled || $orderType !== OrderType::DineIn) {
-                    $tableId = null;
-                    $tableNumber = null;
-                } else {
+                if ($tablesEnabled && $orderType === OrderType::DineIn) {
                     $requestedTableId = $data['table_id'] ?? null;
 
                     if (! empty($requestedTableId)) {
@@ -234,7 +212,7 @@ class CheckoutOrderHandler
                 $prep = $this->linePreparationService->prepareOrderLines($mergedItems, $data, $activeStoreId, $userId);
                 $lines = $prep['lines'];
                 $subtotalAmount = $prep['subtotalAmount'];
-                $approvalRequiredItemDiscountSum = (float) $prep['approvalRequiredItemDiscountSum'];
+                $approvalRequiredItemDiscountSum = $prep['approvalRequiredItemDiscountSum'];
                 $bomBreakdownByLineIndex = $prep['bomBreakdownByLineIndex'];
                 $products = $prep['products'];
                 $lockedIngredients = $prep['lockedIngredients'];
@@ -289,7 +267,7 @@ class CheckoutOrderHandler
 
                 $manualDiscount = (int) ($data['manual_discount_amount'] ?? 0);
                 app(\App\Modules\Pricing\Services\DiscountApprovalService::class)->validateOrderDiscountsAndApprovals(
-                    (float) $subtotalAmount, $manualDiscount, $approvalRequiredItemDiscountSum,
+                    (string) $subtotalAmount, $manualDiscount, $approvalRequiredItemDiscountSum,
                     ! empty($data['approval_id']) ? (int) $data['approval_id'] : null, (int) $tenantId, $activeStoreId, $userId
                 );
                 if ($manualDiscount > 0) {
@@ -299,21 +277,30 @@ class CheckoutOrderHandler
                 }
 
                 $lineNets = array_column($lines, 'effective_subtotal');
-                $allocatedOrderDiscounts = app(\App\Modules\Pricing\Services\DiscountAllocationService::class)->allocate(
-                    (float) $discountAmount,
+                // Discount allocation runs in integer minor units (ADR-106); the returned map is minor units.
+                $allocatedOrderDiscountsMinor = app(\App\Modules\Pricing\Services\DiscountAllocationService::class)->allocate(
+                    Money::fromDecimal($discountAmount)->minor,
                     $lineNets
                 );
+                $allocatedOrderDiscounts = [];
+                $appliedOrderDiscount = Money::zero();
+                foreach ($allocatedOrderDiscountsMinor as $lineIndex => $allocatedMinor) {
+                    $lineMoney = new Money($allocatedMinor);
+                    $allocatedOrderDiscounts[$lineIndex] = $lineMoney->toDecimal();
+                    $appliedOrderDiscount = $appliedOrderDiscount->add($lineMoney);
+                }
+                $totalDiscount = $appliedOrderDiscount->add(Money::fromDecimal($totalItemDiscounts))->toDecimal();
 
                 $calculatedTotals = $this->totalsCalculator->calculateOrderTotals(
                     $subtotalAmount,
-                    $discountAmount,
+                    $totalDiscount,
                     $data['service_charge_amount'] ?? 0
                 );
                 $taxAmount = $calculatedTotals['tax_amount'];
                 $totalAmount = $calculatedTotals['total_amount'];
-                $dppAmount = (float) $calculatedTotals['dpp_amount'];
-                $serviceChargeAmount = (float) $calculatedTotals['service_charge_amount'];
-                $roundingAdjustment = (float) $calculatedTotals['rounding_adjustment'];
+                $dppAmount = (int) $calculatedTotals['dpp_amount'];
+                $serviceChargeAmount = (int) $calculatedTotals['service_charge_amount'];
+                $roundingAdjustment = (int) $calculatedTotals['rounding_adjustment'];
 
                 $resolvedPayments = $this->paymentTenderService->resolveCheckoutPayments(
                     parsedPaymentLegs: $parsedPaymentLegs,
@@ -333,7 +320,7 @@ class CheckoutOrderHandler
                 $offlineCashVariance = $resolvedPayments['offline_cash_variance'];
                 $offlineVarianceApprovalId = $resolvedPayments['offline_variance_approval_id'];
                 if ($offlineCashVariance !== 0) {
-                    $roundingAdjustment = (float) ($roundingAdjustment + $offlineCashVariance);
+                    $roundingAdjustment = (int) ($roundingAdjustment + $offlineCashVariance);
                     $totalAmount = $resolvedPayments['effective_order_amount'];
                 }
 
@@ -343,15 +330,22 @@ class CheckoutOrderHandler
                     date('Ym')
                 );
 
+                $companyId = $activeStoreId !== null && empty($data['is_offline_sync'])
+                    ? DB::table('stores')->where('tenant_id', $tenantId)->where('id', $activeStoreId)->sharedLock()->value('company_id')
+                    : null;
+
                 $order = Order::forceCreate([
                     'user_id' => $userId,
+                    'company_id' => $companyId,
+                    'recognition_requires_handover' => $orderType !== OrderType::Delivery
+                        && ($data['origin_channel'] ?? 'pos_cashier') === 'pos_cashier',
                     'shift_id' => $data['shift_id'] ?? null,
                     'order_code' => $orderCode,
                     'idempotency_key' => $data['idempotency_key'] ?? (string) Str::uuid(),
                     'order_date' => now()->toDateString(),
                     'subtotal_amount' => $subtotalAmount,
                     'discount_id' => $discountId,
-                    'discount_amount' => $discountAmount,
+                    'discount_amount' => $totalDiscount,
                     'dpp_amount' => $dppAmount,
                     'service_charge_amount' => $serviceChargeAmount,
                     'tax_amount' => $taxAmount,
@@ -427,9 +421,10 @@ class CheckoutOrderHandler
 
                 $createdItems = [];
                 foreach ($lines as $idx => $line) {
-                    $itemDiscountAmount = (float) $line['item_discount_amount'];
-                    $allocatedOrderDiscount = (float) ($allocatedOrderDiscounts[$idx] ?? 0.00);
-                    $netLineTotal = max(0, (float) $line['order_subtotal'] - $itemDiscountAmount - $allocatedOrderDiscount);
+                    $itemDiscountAmount = Money::fromDecimal((string) $line['item_discount_amount']);
+                    $allocatedOrderDiscount = Money::fromDecimal((string) ($allocatedOrderDiscounts[$idx] ?? '0.00'));
+                    $lineSubtotal = Money::fromDecimal((string) $line['order_subtotal']);
+                    $netLineTotal = $lineSubtotal->subtract($itemDiscountAmount)->subtract($allocatedOrderDiscount);
 
                     $prodModel = $products->firstWhere('id', (int) $line['product_id']);
                     $hasBomOrRecipe = $prodModel ? $prodModel->ingredients->isNotEmpty() : false;
@@ -442,9 +437,9 @@ class CheckoutOrderHandler
                         'tenant_id' => $order->tenant_id,
                         'store_id' => $order->store_id,
                         'item_discount_id' => $line['item_discount_id'] ?? null,
-                        'item_discount_amount' => $itemDiscountAmount,
-                        'allocated_order_discount_amount' => $allocatedOrderDiscount,
-                        'net_line_total' => $netLineTotal,
+                        'item_discount_amount' => $itemDiscountAmount->toDecimal(),
+                        'allocated_order_discount_amount' => $allocatedOrderDiscount->toDecimal(),
+                        'net_line_total' => $netLineTotal->isNegative() ? '0.00' : $netLineTotal->toDecimal(),
                         'fulfillment_channel' => $fulfillmentChannel,
                         'kitchen_prep_status' => $kitchenPrep,
                         'shipping_dispatch_status' => $shippingDispatch,
@@ -478,7 +473,7 @@ class CheckoutOrderHandler
                             'change_amount' => $leg['change_amount'] ?? 0,
                             'reference_number' => $leg['reference_number'] ?? null,
                             'status' => PaymentStatusEnum::Captured,
-                            'captured_at' => now(),
+                            'captured_at' => ! empty($data['is_offline_sync']) ? null : now(),
                             'processed_by' => $userId,
                             'idempotency_key' => $leg['idempotency_key'] ?? ('payment:'.$order->order_code.':'.$i),
                             'is_offline_sync' => (bool) ($data['is_offline_sync'] ?? false),
@@ -507,7 +502,7 @@ class CheckoutOrderHandler
                         'amount_tendered' => $cashReceivedForReceipt ?? $totalAmount,
                         'change_amount' => $orderChangeForReceipt,
                         'status' => PaymentStatusEnum::Captured,
-                        'captured_at' => now(),
+                        'captured_at' => ! empty($data['is_offline_sync']) ? null : now(),
                         'processed_by' => $userId,
                         'idempotency_key' => 'payment:'.$order->order_code.':0',
                         'is_offline_sync' => (bool) ($data['is_offline_sync'] ?? false),
@@ -516,11 +511,11 @@ class CheckoutOrderHandler
                 }
 
                 if (! empty($data['customer_id']) && $initialStatus === OrderStatus::Paid) {
-                    $dppAmount = max(0, (float) $subtotalAmount - (float) ($order->discount_amount ?? 0));
-                    $this->onlinePaymentHandler->grantLoyaltyPoints((int) $data['customer_id'], $order, $dppAmount);
+                    $dppMinor = max(0, Money::fromDecimal((string) $subtotalAmount)->minor - Money::fromDecimal((string) ($order->discount_amount ?? '0.00'))->minor);
+                    $this->onlinePaymentHandler->grantLoyaltyPoints((int) $data['customer_id'], $order, (new Money($dppMinor))->toDecimal());
                 }
 
-                if ($discountId && $discountAmount > 0) {
+                if ($discountId && ! $appliedOrderDiscount->isZero()) {
                     \App\Modules\Pricing\Models\DiscountRedemption::create([
                         'tenant_id' => $order->tenant_id,
                         'store_id' => $order->store_id,
@@ -529,7 +524,7 @@ class CheckoutOrderHandler
                         'customer_id' => $order->customer_id,
                         'redeemed_by_user_id' => $userId,
                         'discount_code_snapshot' => $discount->code,
-                        'amount_discounted' => $discountAmount,
+                        'amount_discounted' => $appliedOrderDiscount->toDecimal(),
                         'status' => \App\Modules\Pricing\Models\DiscountRedemption::STATUS_APPLIED,
                         'redeemed_at' => now(),
                     ]);
@@ -562,37 +557,28 @@ class CheckoutOrderHandler
                     }
 
                     $snapParams = $this->onlinePaymentHandler->buildSnapParams(
-                        $order, $subtotalAmount, (float) $discountAmount, $taxAmount, $totalAmount,
+                        $order, (string) $subtotalAmount, $totalDiscount, $taxAmount, $totalAmount,
                         (string) $dominantPaymentMethod, ! empty($data['customer_id']) ? (int) $data['customer_id'] : null, $serviceChargeAmount
                     );
 
                     $capturedOrder = $order;
                     $capturedParams = $snapParams;
-                    $snapCallback = function () use ($capturedOrder, $capturedParams) {
-                        try {
-                            $token = $this->onlinePaymentHandler->requestMidtransSnapToken($capturedParams, $capturedOrder);
-                            $capturedOrder->forceFill(['snap_token' => $token])->save();
-                        } catch (\Throwable $e) {
-                            Log::error('[SNAP] gagal membuat token', ['order' => $capturedOrder->order_code, 'error' => $e->getMessage()]);
-                            try {
-                                $this->onlinePaymentHandler->updateStatusFromMidtransNotification($capturedOrder->order_code, 'cancel', null, (int) $capturedOrder->order_amount);
-                            } catch (\Throwable $inner) {
-                                Log::critical('[SNAP] gagal membatalkan order setelah Snap gagal', ['order' => $capturedOrder->order_code, 'error' => $inner->getMessage()]);
-                            }
-                        }
-                    };
 
                     if (DB::transactionLevel() <= 2 && app()->environment('testing')) {
-                        $snapCallback();
+                        // Test harness runs the gateway inline (no live HTTP is issued).
+                        $this->requestSnapTokenAfterCommit($capturedOrder, $capturedParams);
                     } else {
-                        DB::afterCommit($snapCallback);
+                        // ADR-107: network I/O is deferred until AFTER the DB transaction commits.
+                        DB::afterCommit(function () use ($capturedOrder, $capturedParams): void {
+                            $this->requestSnapTokenAfterCommit($capturedOrder, $capturedParams);
+                        });
                     }
                 }
 
                 if ($order->order_status === OrderStatus::Paid) {
                     $outbox = app(\App\Modules\Finance\Services\FinancialOutboxDispatcherService::class);
                     in_array($order->order_channel, ['grabfood', 'gofood'], true)
-                        ? $outbox->dispatchOfdOrderCompleted($order, (float) $order->platform_commission_amount, (float) $order->merchant_promo_subsidy)
+                        ? $outbox->dispatchOfdOrderCompleted($order, (string) $order->platform_commission_amount, (string) $order->merchant_promo_subsidy)
                         : $outbox->dispatchPosOrderPaid($order);
                 }
 
@@ -601,7 +587,7 @@ class CheckoutOrderHandler
                 return $order;
             }, attempts: 3);
         } catch (UniqueConstraintViolationException $e) {
-            if (! empty($data['idempotency_key']) && $tenantId !== null) {
+            if (! empty($data['idempotency_key'])) {
                 $existingOrder = $tenantContext->runAs(
                     $tenantId,
                     $tenantContext->getStoreId(),
@@ -633,7 +619,7 @@ class CheckoutOrderHandler
         $this->paymentTenderService->processPaymentLegTenders($order, $legs, $userId);
     }
 
-    public function grantLoyaltyPoints(int $customerId, Order $order, float|int $dppAmount): void
+    public function grantLoyaltyPoints(int $customerId, Order $order, string|int|float $dppAmount): void
     {
         $this->onlinePaymentHandler->grantLoyaltyPoints($customerId, $order, $dppAmount);
     }

@@ -28,7 +28,7 @@ class CustomerCreditLimitService
     public function setCreditLimit(
         int $tenantId,
         int $customerId,
-        float|string $creditLimit,
+        string|int|float $creditLimit,
         int $paymentTermsDays = 30,
         int $gracePeriodDays = 7,
         ?int $actorUserId = null,
@@ -106,7 +106,7 @@ class CustomerCreditLimitService
     public function checkCreditAvailability(
         int $tenantId,
         int $customerId,
-        float|string $requiredAmount
+        string|int|float $requiredAmount
     ): bool {
         /** @var numeric-string $amountStr */
         $amountStr = bcadd((string) (float) $requiredAmount, '0', 2);
@@ -136,7 +136,7 @@ class CustomerCreditLimitService
     public function reserveCredit(
         int $tenantId,
         int $customerId,
-        float|string $amount,
+        string|int|float $amount,
         string $referenceType,
         int $referenceId,
         ?int $actorUserId = null

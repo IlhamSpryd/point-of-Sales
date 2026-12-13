@@ -15,32 +15,42 @@
         </div>
 
         {{-- Export Action & Feedback --}}
-        <div class="flex items-center gap-3">
+        @if ($canExportAnalytics)
+        <div class="flex flex-wrap items-center gap-3">
             @if ($exportFeedback)
-                <div class="text-xs px-3 py-1.5 rounded-md bg-success-muted border border-success-border text-success flex items-center gap-1.5 animate-fade-in">
-                    <span class="material-symbols-rounded text-sm">check_circle</span>
+                <div role="status" class="text-xs px-3 py-1.5 rounded-md border border-border text-foreground">
                     <span>{{ $exportFeedback }}</span>
                 </div>
             @endif
 
-            @if ($activeExportTask && $activeExportTask->status->value === 'completed')
+            @if ($activeExportTask && in_array($activeExportTask->status->value, ['pending', 'processing'], true))
+                <span wire:poll.3s role="status" class="text-xs text-muted-foreground">CSV sedang diproses.</span>
+            @elseif ($activeExportTask && $activeExportTask->status->value === 'failed')
+                <span role="alert" class="text-xs text-destructive">Ekspor gagal. Coba lagi.</span>
+            @elseif ($activeExportTask && $activeExportTask->status->value === 'completed')
                 <a href="{{ route('exports.download', $activeExportTask) }}"
                     class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-colors">
                     <span class="material-symbols-rounded text-base">download</span>
-                    <span>Download CSV</span>
+                    <span>{{ $activeExportTask->type === 'sales_trend_series' ? 'Unduh CSV seri chart' : 'Download summary CSV' }}</span>
                 </a>
-            @else
-                <button wire:click="dispatchExport('{{ $activeTab }}_analytics')"
+            @endif
+            @if ($canExportSummary)
+                <button wire:click="dispatchExport(@js(match ($activeTab) {
+                    'finance' => 'financial_bi',
+                    'customers' => 'customer_analytics',
+                    default => $activeTab . '_analytics',
+                }))"
                     wire:loading.attr="disabled"
                     type="button"
                     class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-all disabled:opacity-50 cursor-pointer">
                     <span wire:loading.remove wire:target="dispatchExport" class="material-symbols-rounded text-base">file_download</span>
                     <span wire:loading wire:target="dispatchExport" class="material-symbols-rounded text-base animate-spin">progress_activity</span>
-                    <span wire:loading.remove wire:target="dispatchExport">Export Report (Async)</span>
+                    <span wire:loading.remove wire:target="dispatchExport">Export summary CSV</span>
                     <span wire:loading wire:target="dispatchExport">Scheduling...</span>
                 </button>
             @endif
         </div>
+        @endif
     </div>
 
     {{-- Filter Bar --}}
@@ -54,6 +64,7 @@
                     <span>Sales</span>
                 </span>
             </button>
+            @if ($canReadInventoryBi)
             <button wire:click="setTab('inventory')" type="button"
                 class="pb-2.5 pt-1 border-b-2 text-xs transition-colors cursor-pointer {{ $activeTab === 'inventory' ? 'border-foreground text-foreground font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground' }}">
                 <span class="flex items-center gap-1.5">
@@ -61,6 +72,8 @@
                     <span>Inventory</span>
                 </span>
             </button>
+            @endif
+            @if ($canReadFinancialBi)
             <button wire:click="setTab('finance')" type="button"
                 class="pb-2.5 pt-1 border-b-2 text-xs transition-colors cursor-pointer {{ $activeTab === 'finance' ? 'border-foreground text-foreground font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground' }}">
                 <span class="flex items-center gap-1.5">
@@ -68,6 +81,8 @@
                     <span>General Ledger</span>
                 </span>
             </button>
+            @endif
+            @if ($canReadCustomerBi)
             <button wire:click="setTab('customers')" type="button"
                 class="pb-2.5 pt-1 border-b-2 text-xs transition-colors cursor-pointer {{ $activeTab === 'customers' ? 'border-foreground text-foreground font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground' }}">
                 <span class="flex items-center gap-1.5">
@@ -75,18 +90,21 @@
                     <span>Customers & CRM</span>
                 </span>
             </button>
+            @endif
         </div>
 
         {{-- Date Presets & Store Filter --}}
         <div class="flex flex-wrap items-center gap-3">
             {{-- Store Select --}}
             <div class="flex items-center gap-1.5">
-                <span class="text-xs text-muted-foreground">Branch:</span>
-                <select wire:model.live="selectedStoreId"
+                <label for="bi-store" class="text-xs text-muted-foreground">Branch:</label>
+                <select id="bi-store" wire:model.live="selectedStoreId"
                     class="text-xs py-1.5 px-2.5 rounded-lg border border-input bg-background text-foreground focus:ring-1 focus:ring-ring">
-                    <option value="">All Branches (Tenant Scope)</option>
+                    @if ($canConsolidate)
+                        <option value="">All Branches (Tenant Scope)</option>
+                    @endif
                     @foreach ($stores as $st)
-                        <option value="{{ $st->id }}">{{ $st->name }}</option>
+                        <option wire:key="bi-store-{{ $st->id }}" value="{{ $st->id }}">{{ $st->name }}</option>
                     @endforeach
                 </select>
             </div>
@@ -105,10 +123,10 @@
 
             {{-- Custom Date Inputs --}}
             <div class="flex items-center gap-1">
-                <input type="date" wire:model.live="startDate"
+                <input type="date" wire:model.live="startDate" aria-label="Tanggal awal laporan BI"
                     class="text-xs py-1.5 px-2 rounded-lg border border-input bg-background text-foreground">
                 <span class="text-xs text-muted-foreground">to</span>
-                <input type="date" wire:model.live="endDate"
+                <input type="date" wire:model.live="endDate" aria-label="Tanggal akhir laporan BI"
                     class="text-xs py-1.5 px-2 rounded-lg border border-input bg-background text-foreground">
             </div>
         </div>
@@ -124,18 +142,25 @@
 
     {{-- Active Tab Content --}}
     <div wire:loading.remove>
+        @if (!empty($invalidDateRange))
+            <p role="status" class="text-sm text-muted-foreground">Pilih rentang tanggal yang valid, maksimal 366 hari.</p>
+        @else
         {{-- ================= TAB 1: PENJUALAN ================= --}}
         @if ($activeTab === 'sales')
             <div class="space-y-6">
                 {{-- MoM Growth Metric Cards --}}
                 @if (isset($momComparison))
+                    <p class="text-xs text-muted-foreground">
+                        Perbandingan kalender POS: awal bulan s.d. {{ $momComparison['current_through'] }} vs awal bulan sebelumnya s.d. {{ $momComparison['previous_through'] }}.
+                        Filter company berlaku untuk tren.
+                    </p>
                     <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
                         <div class="bg-card p-4 rounded-xl border border-border shadow-xs">
-                            <span class="text-xs font-medium text-muted-foreground">Current Month Revenue</span>
+                            <span class="text-xs font-medium text-muted-foreground">Penjualan net periode acuan</span>
                             <div class="mt-1 flex items-baseline justify-between">
                                 <span class="text-[20px] font-semibold text-foreground tracking-[-0.02em] tabular-nums whitespace-nowrap">Rp {{ number_format((float) $momComparison['current_revenue'], 0, ',', '.') }}</span>
                                 <span class="text-xs font-semibold tabular-nums {{ (float) $momComparison['revenue_growth_pct'] >= 0 ? 'text-success' : 'text-destructive' }}">
-                                    {{ (float) $momComparison['revenue_growth_pct'] >= 0 ? '↗ +' : '↘ ' }}{{ $momComparison['revenue_growth_pct'] }}% MoM
+                                    {{ $momComparison['revenue_growth_pct'] === null ? '—' : $momComparison['revenue_growth_pct'].'% MoM' }}
                                 </span>
                             </div>
                             <span class="text-[11px] text-muted-foreground mt-1 block">Prior month: Rp {{ number_format((float) $momComparison['previous_revenue'], 0, ',', '.') }}</span>
@@ -146,7 +171,7 @@
                             <div class="mt-1 flex items-baseline justify-between">
                                 <span class="text-[20px] font-semibold text-foreground tracking-[-0.02em] tabular-nums whitespace-nowrap">{{ number_format($momComparison['current_orders']) }}</span>
                                 <span class="text-xs font-semibold tabular-nums {{ (float) $momComparison['orders_growth_pct'] >= 0 ? 'text-success' : 'text-destructive' }}">
-                                    {{ (float) $momComparison['orders_growth_pct'] >= 0 ? '↗ +' : '↘ ' }}{{ $momComparison['orders_growth_pct'] }}%
+                                    {{ $momComparison['orders_growth_pct'] === null ? '—' : $momComparison['orders_growth_pct'].'%' }}
                                 </span>
                             </div>
                             <span class="text-[11px] text-muted-foreground mt-1 block">Prior month: {{ number_format($momComparison['previous_orders']) }} orders</span>
@@ -155,12 +180,12 @@
                         <div class="bg-card p-4 rounded-xl border border-border shadow-xs">
                             <span class="text-xs font-medium text-muted-foreground">Average Order Value (AOV)</span>
                             <div class="mt-1 flex items-baseline justify-between">
-                                <span class="text-[20px] font-semibold text-foreground tracking-[-0.02em] tabular-nums whitespace-nowrap">Rp {{ number_format((float) $momComparison['current_aov'], 0, ',', '.') }}</span>
+                                <span class="text-[20px] font-semibold text-foreground tracking-[-0.02em] tabular-nums whitespace-nowrap">{{ $momComparison['current_orders'] === 0 ? '—' : 'Rp '.number_format((float) $momComparison['current_aov'], 0, ',', '.') }}</span>
                                 <span class="text-xs font-semibold tabular-nums {{ (float) $momComparison['aov_growth_pct'] >= 0 ? 'text-success' : 'text-destructive' }}">
-                                    {{ (float) $momComparison['aov_growth_pct'] >= 0 ? '↗ +' : '↘ ' }}{{ $momComparison['aov_growth_pct'] }}%
+                                    {{ $momComparison['aov_growth_pct'] === null ? '—' : $momComparison['aov_growth_pct'].'%' }}
                                 </span>
                             </div>
-                            <span class="text-[11px] text-muted-foreground mt-1 block">Prior month: Rp {{ number_format((float) $momComparison['previous_aov'], 0, ',', '.') }}</span>
+                            <span class="text-[11px] text-muted-foreground mt-1 block">Prior month: {{ $momComparison['previous_orders'] === 0 ? '—' : 'Rp '.number_format((float) $momComparison['previous_aov'], 0, ',', '.') }}</span>
                         </div>
 
                         <div class="bg-card p-4 rounded-xl border border-border shadow-xs">
@@ -173,7 +198,7 @@
                                     {{ (float) $nominalDiff >= 0 ? '+' : '' }}Rp {{ number_format((float) $nominalDiff, 0, ',', '.') }}
                                 </span>
                                 <span class="text-xs font-semibold tabular-nums {{ (float) $momComparison['revenue_growth_pct'] >= 0 ? 'text-success' : 'text-destructive' }}">
-                                    {{ (float) $momComparison['revenue_growth_pct'] >= 0 ? '↗ +' : '↘ ' }}{{ $momComparison['revenue_growth_pct'] }}%
+                                    {{ $momComparison['revenue_growth_pct'] === null ? '—' : $momComparison['revenue_growth_pct'].'%' }}
                                 </span>
                             </div>
                             <span class="text-[11px] text-muted-foreground mt-1 block">Comparison: {{ $momComparison['current_period'] }} vs {{ $momComparison['previous_period'] }}</span>
@@ -182,18 +207,60 @@
                 @endif
 
                 {{-- Interactive ECharts Sales Trend Visualizer --}}
-                @if (isset($salesTrend) && count($salesTrend) > 0)
+                @if (isset($salesTrend))
                     <div class="bg-card p-5 sm:p-6 rounded-xl border border-border shadow-xs">
-                        <div class="flex items-center justify-between mb-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                             <div>
                                 <h3 class="text-sm font-bold text-foreground">Sales Trend & Revenue Evolution</h3>
-                                <p class="text-xs text-muted-foreground mt-0.5">Penjualan harian teragregasi akrual PSAK/SAP</p>
+                                <p class="text-xs text-muted-foreground mt-0.5">Penjualan net POS (IDR) per tanggal bisnis. Snapshot: {{ $salesTrendAsOf }}</p>
                             </div>
-                            <span class="text-xs text-muted-foreground tabular-nums">
-                                {{ count($salesTrend) }} titik waktu
-                            </span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label for="bi-trend-company" class="text-xs text-muted-foreground">Company (tren)</label>
+                                <select id="bi-trend-company" wire:model.live="trendCompanyId" class="min-h-11 rounded-md border border-input bg-background px-2 text-sm text-foreground">
+                                    <option value="">Semua company</option>
+                                    @foreach ($trendCompanies as $company)
+                                        <option value="{{ $company->id }}">{{ $company->company_name }}</option>
+                                    @endforeach
+                                </select>
+                                @if ($canExportAnalytics)
+                                    <button type="button" wire:click="dispatchExport('sales_trend_series')" wire:loading.attr="disabled"
+                                            class="min-h-11 rounded-md border border-border bg-card px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                                        Ekspor seri chart CSV
+                                    </button>
+                                @endif
+                            </div>
                         </div>
-                        <x-erp.chart id="advanced-analytics-sales-trend" :options="$salesTrendChartOptions ?? []" height="h-72" />
+                        @if ($salesTrend === [])
+                            <p role="status" class="py-4 text-sm text-muted-foreground">Tidak ada penjualan untuk filter ini.</p>
+                        @else
+                        <div wire:key="bi-sales-trend-{{ hash('sha256', json_encode($salesTrendChartOptions ?? [], JSON_THROW_ON_ERROR)) }}">
+                            <x-erp.chart id="advanced-analytics-sales-trend" :options="$salesTrendChartOptions ?? []" height="h-72" />
+                        </div>
+                        <details class="mt-3">
+                            <summary class="min-h-11 cursor-pointer py-2 text-sm text-primary focus-visible:ring-2 focus-visible:ring-ring">Data tren penjualan</summary>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left text-xs">
+                                    <thead><tr>
+                                        <th scope="col" class="p-2">Tanggal</th>
+                                        <th scope="col" class="p-2">Penjualan net</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        @foreach ($salesTrend as $point)
+                                            <tr wire:key="bi-sales-day-{{ $point['period_key'] }}">
+                                                <td role="rowheader" class="p-2">
+                                                    {{ $point['period_key'] }}
+                                                    @if ($point['date_basis'] === 'legacy_unverified')
+                                                        <span class="block">Memuat tanggal legacy yang belum terverifikasi</span>
+                                                    @endif
+                                                </td>
+                                                <td class="p-2 tabular-nums">Rp {{ number_format((float) $point['net_sales'], 2, ',', '.') }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        </details>
+                        @endif
                     </div>
                 @endif
 
@@ -568,6 +635,7 @@
                     </div>
                 </div>
             </div>
+        @endif
         @endif
     </div>
 </div>

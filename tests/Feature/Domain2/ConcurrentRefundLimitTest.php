@@ -386,5 +386,14 @@ class ConcurrentRefundLimitTest extends TestCase
         $this->assertNotNull($return);
         $this->assertEquals(0, $payment1->getRefundableBalance());
         $this->assertEquals(75000, $payment2->getRefundableBalance());
+        $externalRefund = $return->refunds()->where('payment_id', $payment2->id)->sole();
+        self::assertSame(PaymentRefund::PROVIDER_PENDING, $externalRefund->provider_status);
+        self::assertSame(PaymentRefund::FINANCIAL_UNSETTLED, $externalRefund->financial_status);
+        self::assertNull($externalRefund->settled_at);
+        $outbox = \App\Modules\Finance\Models\FinancialEventOutbox::where('event_type', 'sales.return.refunded')
+            ->where('source_id', $return->id)->sole();
+        self::assertSame('75000.00', $outbox->payload['refund_allocated_amount']);
+        self::assertSame('50000.00', $outbox->payload['total_refund_amount']);
+        self::assertNotNull($outbox->payload['posting_hold_reason']);
     }
 }

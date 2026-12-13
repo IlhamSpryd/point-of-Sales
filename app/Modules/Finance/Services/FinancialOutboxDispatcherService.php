@@ -14,6 +14,7 @@ use App\Modules\Sales\Contracts\PosOrderReaderInterface;
 use App\Modules\Sales\Contracts\ShiftReaderInterface;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -67,7 +68,10 @@ class FinancialOutboxDispatcherService
                     Log::warning("Posting sync outbox #{$outbox->id} tertunda: ".$e->getMessage());
                 }
             } else {
-                ProcessFinancialOutboxJob::dispatch($outbox->id);
+                $job = ProcessFinancialOutboxJob::dispatch($outbox->id);
+                if ($eventType === 'sales.return.refunded') {
+                    $job->afterCommit();
+                }
             }
         }
 
@@ -165,6 +169,8 @@ class FinancialOutboxDispatcherService
 
             $payload = [
                 'order_id' => $order->getId(),
+                'company_id' => $order->getCompanyId(),
+                'currency_code' => $order->getCurrencyCode(),
                 'order_number' => $order->getOrderNumber(),
                 'accounting_date' => Carbon::parse($order->getCreatedAt() ?? now())->toDateString(),
                 'subtotal' => $subtotal,
@@ -204,62 +210,95 @@ class FinancialOutboxDispatcherService
      */
     public function dispatchSalesReturnRefunded(OrderReturnReaderInterface $orderReturn): FinancialEventOutbox
     {
-        $returnItems = DB::table('order_return_items')
-            ->where('order_return_id', $orderReturn->getId())
-            ->get();
+        $tenantId = $orderReturn->getTenantId();
+        $storeId = $orderReturn->getStoreId();
+        $orderId = $orderReturn->getOrderId();
+        $returnItems = DB::table('order_return_items as ri')
+            ->leftJoin('order_items as oi', fn (JoinClause $join) => $join
+                ->on('oi.tenant_id', '=', 'ri.tenant_id')->on('oi.store_id', '=', 'ri.store_id')
+                ->on('oi.id', '=', 'ri.order_item_id')->on('oi.product_id', '=', 'ri.product_id')->where('oi.order_id', $orderId))
+            ->leftJoin('stock_movements as sm', fn (JoinClause $join) => $join
+                ->on('sm.tenant_id', '=', 'ri.tenant_id')->on('sm.store_id', '=', 'ri.store_id')
+                ->on('sm.id', '=', 'ri.stock_movement_id')->on('sm.order_item_id', '=', 'ri.order_item_id')
+                ->on('sm.product_id', '=', 'ri.product_id')
+                ->on('sm.quantity', '=', 'ri.quantity_returned')->where('sm.type', 'restore_compensation')
+                ->where('sm.order_id', $orderId))
+            ->where('ri.tenant_id', $tenantId)->where('ri.store_id', $storeId)->where('ri.order_return_id', $orderReturn->getId())
+            ->get(['ri.order_item_id', 'ri.quantity_returned', 'ri.disposition', 'oi.qty', 'oi.hpp_snapshot',
+                'oi.hpp_snapshot_confirmed', 'sm.id as restock_movement_id']);
+        $originalRecipeCosts = DB::table('ingredient_stock_movements')
+            ->where('tenant_id', $tenantId)->where('store_id', $storeId)->where('order_id', $orderId)
+            ->where('type', 'sale_deduction')->where('quantity', '<', 0)->groupBy('order_item_id')
+            ->selectRaw('order_item_id, CASE WHEN COUNT(*) = COUNT(unit_cost) THEN SUM(-quantity * unit_cost) END AS cost')
+            ->pluck('cost', 'order_item_id');
 
         $restockCogs = '0.00';
         $wasteCogs = '0.00';
+        $missingRestockCost = false;
+        $wasteNotReclassified = false;
 
         foreach ($returnItems as $item) {
-            $product = DB::table('products')->where('id', $item->product_id)->first();
-            $cost = (string) ($product?->standard_cost ?? $product?->cost_price ?? '0.00');
-            $lineCost = bcmul(bc_num((float) $item->quantity_returned), bc_num($cost), 2);
+            $cost = (string) ($item->hpp_snapshot ?? '0');
+            $knownCost = $item->hpp_snapshot !== null && (bccomp($cost, '0', 4) > 0
+                || (bccomp($cost, '0', 4) === 0 && $item->hpp_snapshot_confirmed));
+            $lineCost = bcmul((string) $item->quantity_returned, $cost, 4);
 
-            $rawDisposition = $item->disposition ?? null;
-            $isRestock = $rawDisposition === 'restock';
-
-            if ($isRestock) {
-                $restockCogs = bcadd($restockCogs, $lineCost, 2);
-            } else {
-                $wasteCogs = bcadd($wasteCogs, $lineCost, 2);
-            }
-        }
-
-        $orderCode = null;
-        if ($orderReturn->getOrderId()) {
-            $orderRow = DB::table('orders')->where('id', $orderReturn->getOrderId())->first();
-            $orderCode = $orderRow ? (string) ($orderRow->order_code ?? '') : null;
-        }
-
-        $discReversed = $orderReturn->getDiscountReversed();
-        $scReturned = $orderReturn->getServiceChargeReturned();
-
-        $accountingDate = Carbon::parse($orderReturn->getCompletedAt() ?? now())->toDateString();
-        if ($orderReturn->getOrderId()) {
-            $orderRow = DB::table('orders')->where('id', $orderReturn->getOrderId())->first();
-            if ($orderRow && ! empty($orderRow->order_date)) {
-                try {
-                    app(AccountingPeriodService::class)->resolveOpenPeriodForDate($orderRow->order_date, (int) $orderReturn->getTenantId());
-                } catch (\Throwable) {
-                    $accountingDate = Carbon::parse($orderReturn->getCompletedAt() ?? now())->toDateString();
+            if ($item->disposition === 'restock') {
+                if ($item->restock_movement_id === null || ! $knownCost) {
+                    $missingRestockCost = true;
+                } else {
+                    $restockCogs = bcadd($restockCogs, $lineCost, 4);
+                }
+            } elseif ($item->disposition === 'write_off_waste') {
+                $recipeCost = $originalRecipeCosts->get($item->order_item_id);
+                if ($knownCost && $recipeCost !== null && bccomp((string) $recipeCost, bcmul($cost, (string) $item->qty, 4), 2) === 0) {
+                    $wasteCogs = bcadd($wasteCogs, $lineCost, 4);
+                } else {
+                    $wasteNotReclassified = true;
                 }
             }
         }
+
+        $orderRow = DB::table('orders')->where('tenant_id', $tenantId)
+            ->where('store_id', $storeId)->where('id', $orderId)
+            ->first(['order_code', 'company_id', 'currency_code']);
+
+        $discReversed = $orderReturn->getDiscountReversed();
+        $scReturned = $orderReturn->getServiceChargeReturned();
+        $accountingDate = Carbon::parse($orderReturn->getCompletedAt() ?? now())->toDateString();
+        $tenders = DB::table('payment_refunds')->where('tenant_id', $tenantId)->where('store_id', $storeId)
+            ->where('order_return_id', $orderReturn->getId())->where('financial_status', 'settled')->where('request_status', 'completed')
+            ->selectRaw('refund_method, SUM(amount) AS amount')->groupBy('refund_method')->pluck('amount', 'refund_method');
+        $settledRefund = $tenders->reduce(static fn (string $sum, mixed $amount): string => bcadd($sum, (string) $amount, 2), '0.00');
+        $expectedRefund = bcsub(bcadd(bcadd((string) $orderReturn->getSubtotalReturned(),
+            (string) $orderReturn->getTaxReturned(), 2), (string) $scReturned, 2), (string) $discReversed, 2);
+        $postingHold = match (true) {
+            $missingRestockCost => 'HPP atau mutasi restock historis tidak dapat dibuktikan.',
+            bccomp((string) $tenders->get('cash', '0'), $expectedRefund, 2) !== 0,
+            $tenders->count() !== 1 => 'Aturan jurnal retur saat ini memerlukan refund tunai lunas sesuai nilai retur.',
+            default => null,
+        };
 
         $payload = [
             'order_return_id' => $orderReturn->getId(),
             'return_number' => $orderReturn->getReturnNumber(),
             'order_id' => $orderReturn->getOrderId(),
-            'order_number' => $orderCode,
+            'order_number' => $orderRow->order_code ?? null,
+            'company_id' => $orderRow->company_id ?? null,
+            'currency_code' => $orderRow->currency_code ?? 'IDR',
             'accounting_date' => $accountingDate,
-            'total_refund_amount' => bcadd((string) $orderReturn->getRefundAmount(), '0', 2),
+            'return_value' => $expectedRefund,
+            'refund_allocated_amount' => bcadd((string) $orderReturn->getRefundAmount(), '0', 2),
+            'total_refund_amount' => $settledRefund,
             'subtotal_returned' => bcadd((string) $orderReturn->getSubtotalReturned(), '0', 2),
             'tax_returned' => bcadd((string) $orderReturn->getTaxReturned(), '0', 2),
             'discount_reversed' => bcadd((string) $discReversed, '0', 2),
             'service_charge_returned' => bcadd((string) $scReturned, '0', 2),
-            'restock_cogs' => $restockCogs,
-            'waste_cogs' => $wasteCogs,
+            'restock_cogs' => bcadd($restockCogs, '0', 2),
+            'waste_cogs' => bcadd($wasteCogs, '0', 2),
+            'waste_not_reclassified' => $wasteNotReclassified,
+            'refund_tenders' => $tenders->all(),
+            'posting_hold_reason' => $postingHold,
         ];
 
         return $this->recordOutboxEvent(
@@ -399,6 +438,8 @@ class FinancialOutboxDispatcherService
 
         $payload = [
             'order_id' => $orderId,
+            'company_id' => $order->getCompanyId(),
+            'currency_code' => $order->getCurrencyCode(),
             'order_number' => $orderNumber,
             'accounting_date' => $resolvedDate,
             'subtotal' => $subtotal,
@@ -487,8 +528,8 @@ class FinancialOutboxDispatcherService
      */
     public function dispatchOfdOrderCompleted(
         PosOrderReaderInterface $order,
-        float|string $commissionAmount = '0.00',
-        float|string $merchantPromoSubsidy = '0.00'
+        string|int|float $commissionAmount = '0.00',
+        string|int|float $merchantPromoSubsidy = '0.00'
     ): FinancialEventOutbox {
         $gross = bcadd((string) $order->getSubtotal(), '0', 2);
         $tax = bcadd((string) $order->getTaxAmount(), '0', 2);
@@ -502,6 +543,8 @@ class FinancialOutboxDispatcherService
 
         $payload = [
             'order_id' => $order->getId(),
+            'company_id' => $order->getCompanyId(),
+            'currency_code' => $order->getCurrencyCode(),
             'order_code' => $order->getOrderNumber(),
             'subtotal' => $gross,
             'tax_amount' => $tax,
@@ -537,7 +580,7 @@ class FinancialOutboxDispatcherService
         int $tenantId,
         int $storeId,
         string $payoutReference,
-        float|string $settledAmount
+        string|int|float $settledAmount
     ): FinancialEventOutbox {
         $amount = bcadd((string) $settledAmount, '0', 2);
 

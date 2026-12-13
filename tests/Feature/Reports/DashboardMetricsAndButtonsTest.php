@@ -75,16 +75,14 @@ class DashboardMetricsAndButtonsTest extends TestCase
         $response = $this->get(route('dashboard'));
         $response->assertStatus(200);
 
-        // Verify modern Wave 1.1 Business Overview and period switching
-        $response->assertSee('Business Overview', false);
+        $response->assertSee('data-dashboard-view="executive"', false);
         $response->assertSee('period=today', false);
         $response->assertSee('period=7d', false);
         $response->assertSee('period=14d', false);
         $response->assertSee('period=30d', false);
 
-        // Verify modern SVG charts from dashboardCharts.js
         $response->assertSee('Revenue Analytics', false);
-        $response->assertSee('dashboardChart', false);
+        $response->assertSee('dashboardEcharts', false);
 
         // Verify legacy spline element is removed cleanly
         $response->assertDontSee('dashboardSplineGrad', false);

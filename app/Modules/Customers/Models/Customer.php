@@ -76,20 +76,16 @@ class Customer extends Model
     }
 
     /**
-     * @return HasMany<\App\Modules\Sales\Models\Order, $this>
-     */
-    public function orders(): HasMany
-    {
-        return $this->hasMany(\App\Modules\Sales\Models\Order::class);
-    }
-
-    /**
      * @return HasMany<\App\Modules\Pricing\Models\LoyaltyLedger, $this>
      */
     public function loyaltyLedgers(): HasMany
     {
         return $this->hasMany(\App\Modules\Pricing\Models\LoyaltyLedger::class);
     }
+
+    // Sales-owned facts (`orders`, `invoices`, `ar_ledger_entries`, `ar_payment_allocations`) are
+    // intentionally NOT exposed as Eloquent relations here: Customers is Tier 2 and must not depend
+    // on the Tier 4 Sales context (ADR-111). Read them through a Sales-owned read contract instead.
 
     /**
      * @return BelongsTo<CustomerGroup, $this>
@@ -190,30 +186,6 @@ class Customer extends Model
     public function creditLogs(): HasMany
     {
         return $this->hasMany(CustomerCreditLog::class);
-    }
-
-    /**
-     * @return HasMany<\App\Modules\Sales\Models\CustomerInvoice, $this>
-     */
-    public function invoices(): HasMany
-    {
-        return $this->hasMany(\App\Modules\Sales\Models\CustomerInvoice::class);
-    }
-
-    /**
-     * @return HasMany<\App\Modules\Sales\Models\ArLedgerEntry, $this>
-     */
-    public function arLedgerEntries(): HasMany
-    {
-        return $this->hasMany(\App\Modules\Sales\Models\ArLedgerEntry::class);
-    }
-
-    /**
-     * @return HasMany<\App\Modules\Sales\Models\ArPaymentAllocation, $this>
-     */
-    public function arPaymentAllocations(): HasMany
-    {
-        return $this->hasMany(\App\Modules\Sales\Models\ArPaymentAllocation::class);
     }
 
     /**

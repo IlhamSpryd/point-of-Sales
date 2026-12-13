@@ -246,7 +246,7 @@ class AccountsReceivableIntegrationTest extends TestCase
         $currentStock = ProductStockBalance::where('store_id', $this->storeA->id)
             ->where('product_id', $this->product->id)
             ->value('quantity');
-        $this->assertSame('45.0000', (string) $currentStock);
+        $this->assertSame('45.000000', (string) $currentStock);
 
         // 4. Terbitkan dan Posting Faktur Penjualan (Customer Invoice)
         $invoice = $this->arService->createInvoice(

@@ -18,7 +18,7 @@ class StatutoryBpjsService
      * @return array<string, mixed>
      */
     public function calculateContributions(
-        float $effectiveWage,
+        string|int|float $effectiveWage,
         CarbonInterface|string $effectiveDate,
         string $jkkRiskClass = 'class_1',
         string $jurisdiction = 'ID',

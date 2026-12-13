@@ -12,10 +12,10 @@ class PromotionCombinationEngine
      * Menyelesaikan kombinasi promosi tingkat item (eksklusif vs stackable).
      *
      * @param  array<AppliedPromotionDto>  $candidateItemPromotions  Kandidat promo item untuk sebuah baris
-     * @param  float  $lineSubtotal  Nilai subtotal baris item
+     * @param  string|int|float  $lineSubtotal  Nilai subtotal baris item
      * @return array<AppliedPromotionDto> Promo yang terpilih untuk diterapkan
      */
-    public function resolveItemPromotions(array $candidateItemPromotions, float $lineSubtotal): array
+    public function resolveItemPromotions(array $candidateItemPromotions, string|int|float $lineSubtotal): array
     {
         if (empty($candidateItemPromotions)) {
             return [];
@@ -52,7 +52,7 @@ class PromotionCombinationEngine
                     ruleId: $bestExclusive->ruleId,
                     rewardId: $bestExclusive->rewardId,
                     type: $bestExclusive->type,
-                    discountAmount: $bestExclusiveDiscount,
+                    discountAmount: bcadd((string) $bestExclusiveDiscount, '0', 2),
                     targetLineIndex: $bestExclusive->targetLineIndex,
                     description: $bestExclusive->description,
                     meta: $bestExclusive->meta,
@@ -75,7 +75,7 @@ class PromotionCombinationEngine
                 ruleId: $promo->ruleId,
                 rewardId: $promo->rewardId,
                 type: $promo->type,
-                discountAmount: $discount,
+                discountAmount: bcadd((string) $discount, '0', 2),
                 targetLineIndex: $promo->targetLineIndex,
                 description: $promo->description,
                 meta: $promo->meta,
@@ -120,12 +120,12 @@ class PromotionCombinationEngine
      */
     public function resolveOrderPromotionVsVoucher(
         ?AppliedPromotionDto $autoOrderPromo,
-        ?float $voucherDiscount,
+        string|int|float $voucherDiscount,
         bool $voucherIsStackable = false,
         bool $autoOrderIsStackable = false
     ): array {
         $autoDiscount = $autoOrderPromo ? (float) $autoOrderPromo->discountAmount : 0.0;
-        $vDiscount = $voucherDiscount !== null ? max(0.0, (float) $voucherDiscount) : 0.0;
+        $vDiscount = max(0.0, (float) $voucherDiscount);
 
         if ($autoDiscount <= 0 && $vDiscount <= 0) {
             return [
@@ -188,28 +188,29 @@ class PromotionCombinationEngine
      *
      * @param  array<int, array{type: string, amount: float, is_stackable: bool}>  $orderDiscounts
      */
-    public function resolveOrderDiscounts(array $orderDiscounts, float $orderSubtotal): float
+    public function resolveOrderDiscounts(array $orderDiscounts, string|int|float $orderSubtotal): string
     {
         if (empty($orderDiscounts)) {
-            return 0.0;
+            return '0.00';
         }
 
-        $nonStackableMax = 0.0;
-        $stackableSum = 0.0;
+        $nonStackableMax = '0.00';
+        $stackableSum = '0.00';
 
         foreach ($orderDiscounts as $disc) {
-            $amount = (float) $disc['amount'];
+            $amount = bcadd((string) $disc['amount'], '0', 2);
             $isStackable = (bool) $disc['is_stackable'];
 
             if ($isStackable) {
-                $stackableSum += $amount;
-            } else {
-                $nonStackableMax = max($nonStackableMax, $amount);
+                $stackableSum = bcadd($stackableSum, $amount, 2);
+            } elseif (bccomp($amount, $nonStackableMax, 2) > 0) {
+                $nonStackableMax = $amount;
             }
         }
 
-        $total = $nonStackableMax + $stackableSum;
+        $total = bcadd($nonStackableMax, $stackableSum, 2);
+        $subtotal = bcadd((string) $orderSubtotal, '0', 2);
 
-        return min($orderSubtotal, $total);
+        return bccomp($total, $subtotal, 2) > 0 ? $subtotal : $total;
     }
 }

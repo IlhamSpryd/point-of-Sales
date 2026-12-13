@@ -236,8 +236,8 @@ class SalesOrderFulfillmentIntegrationTest extends TestCase
         // Stok fisik awal tetap 100 dan 50 (Draft belum mereservasi stok)
         $stockA0 = ProductStockBalance::where('store_id', $this->storeA->id)->where('product_id', $this->productA->id)->value('quantity');
         $stockB0 = ProductStockBalance::where('store_id', $this->storeA->id)->where('product_id', $this->productB->id)->value('quantity');
-        $this->assertSame('100.0000', (string) $stockA0);
-        $this->assertSame('50.0000', (string) $stockB0);
+        $this->assertSame('100.000000', (string) $stockA0);
+        $this->assertSame('50.000000', (string) $stockB0);
 
         // 2. Konfirmasi Sales Order (CONFIRMED) -> Reservasi stok dicatat pada baris SO
         $confirmedSO = $this->salesOrderService->confirmOrder($so, $this->ownerA);
@@ -260,7 +260,7 @@ class SalesOrderFulfillmentIntegrationTest extends TestCase
 
         // Verifikasi pemotongan stok aktual fisik M4: Product A menjadi 90 (100 - 10)
         $stockA1 = ProductStockBalance::where('store_id', $this->storeA->id)->where('product_id', $this->productA->id)->value('quantity');
-        $this->assertSame('90.0000', (string) $stockA1);
+        $this->assertSame('90.000000', (string) $stockA1);
 
         // Verifikasi mutasi dicatat pada ledger M4
         $this->assertDatabaseHas('stock_movements', [
@@ -284,8 +284,8 @@ class SalesOrderFulfillmentIntegrationTest extends TestCase
         // Verifikasi stok fisik M4: Product A menjadi 70 (90 - 20), Product B menjadi 35 (50 - 15)
         $stockA2 = ProductStockBalance::where('store_id', $this->storeA->id)->where('product_id', $this->productA->id)->value('quantity');
         $stockB2 = ProductStockBalance::where('store_id', $this->storeA->id)->where('product_id', $this->productB->id)->value('quantity');
-        $this->assertSame('70.0000', (string) $stockA2);
-        $this->assertSame('35.0000', (string) $stockB2);
+        $this->assertSame('70.000000', (string) $stockA2);
+        $this->assertSame('35.000000', (string) $stockB2);
 
         $lineA->refresh();
         $lineB->refresh();
@@ -307,7 +307,7 @@ class SalesOrderFulfillmentIntegrationTest extends TestCase
 
         // Stok fisik Product B tidak berubah saat pembatalan sisa (tetap 35)
         $stockBFinal = ProductStockBalance::where('store_id', $this->storeA->id)->where('product_id', $this->productB->id)->value('quantity');
-        $this->assertSame('35.0000', (string) $stockBFinal);
+        $this->assertSame('35.000000', (string) $stockBFinal);
     }
 
     public function test_multi_tenant_isolation_on_sales_orders(): void

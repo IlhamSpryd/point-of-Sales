@@ -15,6 +15,7 @@ use App\Modules\Subscription\Models\Plan;
 use App\Modules\Subscription\Models\ProvisioningRequest;
 use App\Modules\Subscription\Models\TenantSubscription;
 use App\Modules\Subscription\Services\EntitlementEnforcementService;
+use App\Modules\Subscription\Services\EntitlementService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Component;
@@ -138,10 +139,12 @@ class SubscriptionPortal extends Component
         $maxStores = $gate->getQuota($tenantId, EntitlementEnforcementService::QUOTA_MAX_STORES);
         $currentStores = Store::query()->where('tenant_id', $tenantId)->count();
 
-        $maxDevices = $gate->getQuota($tenantId, EntitlementEnforcementService::QUOTA_MAX_DEVICES);
-        $currentDevices = Device::allStores()->where('tenant_id', $tenantId)->count();
+        $maxDevices = $gate->getQuota($tenantId, EntitlementService::QUOTA_MAX_DEVICES_PER_STORE);
+        $currentDevices = (int) Device::allStores()->where('tenant_id', $tenantId)
+            ->whereNotNull('store_id')->selectRaw('COUNT(*) AS devices')->groupBy('store_id')
+            ->orderByDesc('devices')->value('devices');
 
-        $maxUsers = $gate->getQuota($tenantId, EntitlementEnforcementService::QUOTA_MAX_USERS);
+        $maxUsers = $gate->getQuota($tenantId, EntitlementService::QUOTA_MAX_EMPLOYEES);
         $currentUsers = User::query()->where('tenant_id', $tenantId)->count();
 
         $allPlans = Plan::where('is_active', true)->orderBy('price')->get();

@@ -83,8 +83,8 @@ class CatalogPriceResolverService
             // 0. Prioritas 0 — Harga Khusus / Terbuka / Timbangan Digital (Custom / Open Price)
             if ($context->customPrice !== null) {
                 return new ResolvedPriceDto(
-                    unitPrice: (float) $context->customPrice,
-                    baseUnitPrice: (float) $context->customPrice,
+                    unitPrice: bcadd((string) $context->customPrice, '0', 2),
+                    baseUnitPrice: bcadd((string) $context->customPrice, '0', 2),
                     pricingSource: ResolvedPriceDto::SOURCE_OPEN_PRICE,
                     meta: ['tier' => 0, 'custom_price' => true]
                 );
@@ -127,13 +127,13 @@ class CatalogPriceResolverService
                         [$item, $priceList, $resolvedUnit] = $match;
 
                         return new ResolvedPriceDto(
-                            unitPrice: $resolvedUnit,
-                            baseUnitPrice: $baseUnitPrice,
+                            unitPrice: bcadd((string) $resolvedUnit, '0', 2),
+                            baseUnitPrice: bcadd((string) $baseUnitPrice, '0', 2),
                             priceListId: (int) $priceList->id,
                             priceListItemId: (int) $item->id,
                             pricingSource: ResolvedPriceDto::SOURCE_CUSTOMER_CONTRACT,
                             allowPromoStacking: (bool) $priceList->allow_promo_stacking,
-                            discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
+                            discountPercentage: $item->discount_percentage !== null ? (string) $item->discount_percentage : null,
                             meta: ['tier' => 1, 'price_list_name' => $priceList->name]
                         );
                     }
@@ -167,13 +167,13 @@ class CatalogPriceResolverService
                         [$item, $priceList, $resolvedUnit] = $match;
 
                         return new ResolvedPriceDto(
-                            unitPrice: $resolvedUnit,
-                            baseUnitPrice: $baseUnitPrice,
+                            unitPrice: bcadd((string) $resolvedUnit, '0', 2),
+                            baseUnitPrice: bcadd((string) $baseUnitPrice, '0', 2),
                             priceListId: (int) $priceList->id,
                             priceListItemId: (int) $item->id,
                             pricingSource: ResolvedPriceDto::SOURCE_CUSTOMER_GROUP,
                             allowPromoStacking: (bool) $priceList->allow_promo_stacking,
-                            discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
+                            discountPercentage: $item->discount_percentage !== null ? (string) $item->discount_percentage : null,
                             meta: ['tier' => 2, 'customer_group_id' => $customerGroupId, 'price_list_name' => $priceList->name]
                         );
                     }
@@ -220,13 +220,13 @@ class CatalogPriceResolverService
                     [$item, $priceList, $resolvedUnit] = $match;
 
                     return new ResolvedPriceDto(
-                        unitPrice: $resolvedUnit,
-                        baseUnitPrice: $baseUnitPrice,
+                        unitPrice: bcadd((string) $resolvedUnit, '0', 2),
+                        baseUnitPrice: bcadd((string) $baseUnitPrice, '0', 2),
                         priceListId: (int) $priceList->id,
                         priceListItemId: (int) $item->id,
                         pricingSource: ResolvedPriceDto::SOURCE_STORE_PRICE_LIST,
                         allowPromoStacking: (bool) $priceList->allow_promo_stacking,
-                        discountPercentage: $item->discount_percentage !== null ? (float) $item->discount_percentage : null,
+                        discountPercentage: $item->discount_percentage !== null ? (string) $item->discount_percentage : null,
                         meta: ['tier' => 3, 'price_list_name' => $priceList->name]
                     );
                 }
@@ -248,8 +248,8 @@ class CatalogPriceResolverService
 
                     if ($variantAssortment && $variantAssortment->store_price_override !== null) {
                         return new ResolvedPriceDto(
-                            unitPrice: (float) $variantAssortment->store_price_override,
-                            baseUnitPrice: $baseUnitPrice,
+                            unitPrice: bcadd((string) $variantAssortment->store_price_override, '0', 2),
+                            baseUnitPrice: bcadd((string) $baseUnitPrice, '0', 2),
                             pricingSource: ResolvedPriceDto::SOURCE_STORE_OVERRIDE,
                             meta: ['tier' => 3, 'scope' => 'variant_assortment']
                         );
@@ -270,8 +270,8 @@ class CatalogPriceResolverService
 
                 if ($productAssortment && $productAssortment->store_price_override !== null) {
                     return new ResolvedPriceDto(
-                        unitPrice: (float) $productAssortment->store_price_override,
-                        baseUnitPrice: $baseUnitPrice,
+                        unitPrice: bcadd((string) $productAssortment->store_price_override, '0', 2),
+                        baseUnitPrice: bcadd((string) $baseUnitPrice, '0', 2),
                         pricingSource: ResolvedPriceDto::SOURCE_STORE_OVERRIDE,
                         meta: ['tier' => 3, 'scope' => 'product_assortment']
                     );
@@ -283,16 +283,16 @@ class CatalogPriceResolverService
             // -------------------------------------------------------------
             if ($variant !== null && $variant->price_override !== null) {
                 return new ResolvedPriceDto(
-                    unitPrice: (float) $variant->price_override,
-                    baseUnitPrice: $baseUnitPrice,
+                    unitPrice: bcadd((string) $variant->price_override, '0', 2),
+                    baseUnitPrice: bcadd((string) $baseUnitPrice, '0', 2),
                     pricingSource: ResolvedPriceDto::SOURCE_VARIANT_OVERRIDE,
                     meta: ['tier' => 4, 'variant_id' => $variant->id]
                 );
             }
 
             return new ResolvedPriceDto(
-                unitPrice: $baseUnitPrice,
-                baseUnitPrice: $baseUnitPrice,
+                unitPrice: bcadd((string) $baseUnitPrice, '0', 2),
+                baseUnitPrice: bcadd((string) $baseUnitPrice, '0', 2),
                 pricingSource: ResolvedPriceDto::SOURCE_BASE_PRODUCT,
                 meta: ['tier' => 4]
             );
@@ -300,7 +300,7 @@ class CatalogPriceResolverService
     }
 
     /**
-     * Backward-compatible helper method yang mengembalikan float unit price.
+     * @return numeric-string
      */
     public function resolvePrice(
         Product $product,
@@ -311,8 +311,8 @@ class CatalogPriceResolverService
         ?int $loyaltyTierId = null,
         ?string $channel = null,
         ?int $uomId = null,
-        ?float $customPrice = null
-    ): float {
+        string|int|float|null $customPrice = null
+    ): string {
         $context = new PriceResolutionContextDto(
             tenantId: (int) $product->tenant_id,
             productId: (int) $product->id,
@@ -335,7 +335,7 @@ class CatalogPriceResolverService
      * kuantitas minimum (quantity break), dan tie-breaker harga terendah.
      *
      * @param  Collection<int, PriceList>  $priceLists
-     * @return array{0: PriceListItem, 1: PriceList, 2: float}|null
+     * @return array{0: PriceListItem, 1: PriceList, 2: numeric-string}|null
      */
     protected function findBestMatchingItemAcrossPriceLists(
         int $tenantId,
@@ -344,7 +344,7 @@ class CatalogPriceResolverService
         ?int $variantId,
         float $quantity,
         ?int $uomId,
-        float $baseUnitPrice
+        string|int|float $baseUnitPrice
     ): ?array {
         $priceListIds = $priceLists->pluck('id')->all();
         $priceListsById = $priceLists->keyBy('id');
@@ -407,7 +407,7 @@ class CatalogPriceResolverService
             $priceA = $this->calculateItemEffectivePrice($a, $baseUnitPrice);
             $priceB = $this->calculateItemEffectivePrice($b, $baseUnitPrice);
 
-            return $priceA <=> $priceB;
+            return bccomp($priceA, $priceB, 2);
         });
 
         /** @var PriceListItem|null $bestItem */
@@ -424,18 +424,19 @@ class CatalogPriceResolverService
     }
 
     /**
-     * Menghitung harga efektif baris price_list_item (apakah nominal tetap atau persentase diskon).
+     * @return numeric-string
      */
-    protected function calculateItemEffectivePrice(PriceListItem $item, float $baseUnitPrice): float
+    protected function calculateItemEffectivePrice(PriceListItem $item, string|int|float $baseUnitPrice): string
     {
+        $base = bcadd((string) $baseUnitPrice, '0', 4);
         if ($item->price > 0 || $item->discount_percentage === null) {
-            return (float) $item->price;
+            return bcadd((string) $item->price, '0', 2);
         }
+        $discountPercent = bcadd((string) $item->discount_percentage, '0', 4);
+        $discountAmount = bcdiv(bcmul($base, $discountPercent, 8), '100', 8);
+        $net = bcsub($base, $discountAmount, 4);
 
-        $discount = (float) $item->discount_percentage;
-        $discountAmount = ($discount / 100.0) * $baseUnitPrice;
-
-        return max(0.0, round($baseUnitPrice - $discountAmount, 2));
+        return bccomp($net, '0.00', 2) < 0 ? '0.00' : bcadd($net, '0', 2);
     }
 
     /**

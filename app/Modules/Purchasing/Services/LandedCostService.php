@@ -76,10 +76,7 @@ class LandedCostService
     {
         $this->authorizeUser($actor);
 
-        $tenantId = app(TenantContext::class)->getTenantId();
-        if ($tenantId === null) {
-            throw new DomainException('Invalid tenant context.');
-        }
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($data, $actor);
 
         $amount = (string) $data['amount'];
         if (bccomp(bc_num($amount), '0.00', 2) <= 0) {
@@ -88,7 +85,10 @@ class LandedCostService
             ]);
         }
 
-        $storeId = (int) $data['store_id'];
+        $storeId = app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor);
+        if ($storeId === null) {
+            throw new DomainException('Invalid store context.');
+        }
 
         return DB::transaction(function () use ($data, $actor, $tenantId, $storeId, $amount) {
             $costCode = $this->sequenceService->nextNumber(

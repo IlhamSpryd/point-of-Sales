@@ -5,6 +5,7 @@ namespace App\Modules\Reporting\Controllers;
 use App\Core\Context\TenantContext;
 use App\Enums\OrderStatus;
 use App\Http\Controllers\Controller;
+use App\Modules\Finance\Services\BranchJournalSummary;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\CashierPinService;
@@ -14,6 +15,7 @@ use App\Modules\Reporting\Services\DashboardOperationsQueryService;
 use App\Modules\Reporting\Services\DashboardService;
 use App\Modules\Reporting\Services\ExecutiveDashboardService;
 use App\Modules\Reporting\Services\ManagerDashboardService;
+use App\Modules\Reporting\Services\ReportingAccess;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Shift;
 use App\Modules\Sales\Services\TransactionService;
@@ -22,6 +24,7 @@ use App\Platform\Authorization\AbilityEvaluator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -42,6 +45,7 @@ class DashboardController extends Controller
         protected CashierPinService $cashierPinService,
         protected AuditLoggerInterface $auditTrailService,
         protected TenantContext $tenantContext,
+        protected ReportingAccess $reportingAccess,
         protected ?AbilityEvaluator $abilityEvaluator = null,
         protected ?DashboardOperationsQueryService $operationsQueryService = null,
     ) {
@@ -52,7 +56,7 @@ class DashboardController extends Controller
     /**
      * Mengkalkulasi pendapatan dan statistik sadar-peran, lalu merendernya dalam View.
      */
-    public function index(Request $request): View
+    public function index(Request $request, BranchJournalSummary $journals): View|Response
     {
         /** @var User|null $user */
         $user = auth()->user();
@@ -60,90 +64,89 @@ class DashboardController extends Controller
 
         $tenantId = $this->tenantContext->requireTenantId();
 
-        // 1. Resolusi Dynamic RBAC Workspace Archetype dengan evaluasi AbilityEvaluator
-        $userArchetype = $user->getDashboardArchetype();
-        $evaluator = $this->abilityEvaluator ?? app(AbilityEvaluator::class);
+        $filters = $request->validate([
+            'view' => ['nullable', 'string'],
+            'store_id' => ['nullable', 'integer', 'min:1'],
+            'company_id' => ['nullable', 'integer', 'min:1'],
+            'scope' => ['nullable', 'in:all'],
+            'period' => ['nullable', 'in:today,7d,14d,30d,this_month,last_month,this_year'],
+        ]);
+        $views = $this->reportingAccess->dashboardViews($user);
+        $defaultView = $user->getDashboardArchetype();
+        $defaultView = $defaultView === 'cashier' ? 'cashier_workspace' : $defaultView;
+        $requestedView = $filters['view'] ?? $defaultView;
+        $requestedView = $requestedView === 'cashier' ? 'cashier_workspace' : $requestedView;
+        $activeArchetype = isset($views[$requestedView]) ? $requestedView : (isset($views[$defaultView]) ? $defaultView : array_key_first($views));
+        abort_if($activeArchetype === null, 403);
 
-        $isOwnerOrAdmin = in_array($user->role?->name, ['Owner', 'Superadmin', 'Administrator'], true)
-            || (bool) ($user->role ? $user->role->is_admin : false)
-            || $user->canViewConsolidatedStores();
-
-        $allowedViews = [];
-        if ($isOwnerOrAdmin || $evaluator->can($user, 'dashboard.scope.all_stores')) {
-            $allowedViews[] = 'executive';
+        $shift = $user->getActiveShift($tenantId);
+        $workStoreId = $shift ? (int) $shift->store_id : $this->tenantContext->getStoreId();
+        $requestedStoreId = isset($filters['store_id']) ? (int) $filters['store_id'] : null;
+        $storeId = $this->reportingAccess->storeId(
+            $user,
+            $tenantId,
+            $requestedStoreId,
+            $workStoreId,
+            $activeArchetype === 'executive' && (isset($filters['scope']) || $request->session()->get('active_store_id') === 'all'),
+        );
+        if ($activeArchetype !== 'executive' && $requestedStoreId !== null) {
+            $storeId = $this->reportingAccess->storeId($user, $tenantId, null, $workStoreId, consolidated: false);
         }
-        if ($isOwnerOrAdmin || $evaluator->can($user, 'dashboard.perspective.branch_ops') || in_array($user->role?->name, ['Manager'], true)) {
-            $allowedViews[] = 'branch_ops';
-        }
-        if ($isOwnerOrAdmin || $evaluator->can($user, 'dashboard.perspective.cashier') || in_array($user->role?->name, ['Cashier', 'Kasir'], true)) {
-            $allowedViews[] = 'cashier_workspace';
-            $allowedViews[] = 'cashier';
-        }
-        if ($isOwnerOrAdmin || $evaluator->can($user, 'dashboard.perspective.inventory') || (bool) $user->hasPermission('inventory.view')) {
-            $allowedViews[] = 'inventory';
-        }
-        if ($isOwnerOrAdmin || $evaluator->can($user, 'dashboard.perspective.finance') || (bool) $user->hasPermission('finance.view')) {
-            $allowedViews[] = 'finance';
-        }
-
-        $requestedView = $request->filled('view') ? (string) $request->query('view') : null;
-        if ($requestedView && in_array($requestedView, $allowedViews, true)) {
-            $activeArchetype = $requestedView === 'cashier' ? 'cashier_workspace' : $requestedView;
-        } else {
-            $activeArchetype = $userArchetype;
-        }
-
-        $canSwitchArchetype = count(array_unique($allowedViews)) > 1;
-
-        // 2. Konteks filter 5-tier: hormati ?store_id= (terotorisasi) lalu jatuh ke cabang aktif header (TenantContext)
-        $storeId = null;
-        if ($request->filled('store_id') && is_numeric($request->query('store_id'))) {
-            $requestedStoreId = (int) $request->query('store_id');
-            if (! $user->canAccessStore($requestedStoreId)) {
-                abort(403, 'Anda tidak memiliki akses ke cabang yang diminta.');
-            }
-            $storeId = $requestedStoreId;
-        } else {
-            $storeId = $this->tenantContext->getStoreId();
-        }
-        $companyId = $request->filled('company_id') && is_numeric($request->query('company_id'))
-            ? (int) $request->query('company_id')
-            : null;
-        $period = (string) ($request->query('period') ?? '30d');
-
-        // 3. Pengambilan data HANYA untuk archetype aktif (eliminasi overhead 3 archetype non-aktif & legacy metrics)
+        $companyId = isset($filters['company_id']) ? (int) $filters['company_id'] : null;
+        $period = $filters['period'] ?? '30d';
         $executiveData = [];
         $managerData = [];
         $cashierData = [];
+        $financeData = null;
+        $activeCompanyId = $this->tenantContext->getCompanyId();
 
-        if ($activeArchetype === 'branch_ops') {
-            $managerData = $this->managerDashboardService->getMetrics($user, $storeId);
-        } elseif (in_array($activeArchetype, ['cashier_workspace', 'cashier'], true)) {
-            $cashierData = $this->cashierWorkspaceService->getWorkspaceData($user);
-        } else {
-            $executiveData = $this->executiveDashboardService->getMetrics($user, $period, $storeId, $companyId);
-        }
+        match ($activeArchetype) {
+            'executive' => $executiveData = $this->executiveDashboardService->getMetrics($user, $period, $storeId, $companyId),
+            'branch_ops' => $managerData = $this->managerDashboardService->getMetrics($user, $storeId),
+            'cashier_workspace' => $cashierData = $this->cashierWorkspaceService->getWorkspaceData($user, $storeId),
+            'inventory' => $executiveData['inventory_intelligence'] = $this->operationsQueryService->getInventoryIntelligence($tenantId, $storeId),
+            'finance' => $financeData = $storeId !== null && $activeCompanyId !== null
+                ? $journals->get($tenantId, $storeId, $activeCompanyId) : null,
+            default => abort(403),
+        };
 
         // 4. Daftar cabang aktif untuk modal target cabang
         $availableStores = Store::where('tenant_id', $tenantId)
+            ->whereIn('id', $this->reportingAccess->storeIds($user, $tenantId))
             ->where('is_active', true)
             ->orderBy('name')
             ->get();
 
-        $resolvedStoreId = $executiveData['store_id'] ?? $managerData['store_id'] ?? $storeId;
+        $resolvedStoreId = $executiveData['store_id'] ?? $managerData['store_id'] ?? $cashierData['store_id'] ?? $storeId;
         $activeStore = $resolvedStoreId !== null ? $availableStores->firstWhere('id', (int) $resolvedStoreId) : null;
-        $activeStoreName = $activeStore !== null ? (string) $activeStore->name : ($resolvedStoreId !== null ? 'Cabang' : 'All Outlets');
+        $activeStoreName = $activeStore !== null ? (string) $activeStore->name
+            : ($resolvedStoreId !== null ? 'Cabang' : ($companyId === null ? 'Semua cabang berizin' : 'Cabang dalam perusahaan'));
 
-        return view('dashboard', [
+        $data = [
             'activeArchetype' => $activeArchetype,
-            'canSwitchArchetype' => $canSwitchArchetype,
+            'canSwitchArchetype' => count($views) > 1,
+            'dashboardViews' => $views,
             'activeStoreId' => $resolvedStoreId,
             'activeStoreName' => $activeStoreName,
+            'dashboardPeriod' => $period,
+            'canConsolidateDashboard' => $user->canViewConsolidatedStores(),
             'executiveData' => $executiveData,
             'managerData' => $managerData,
             'cashierData' => $cashierData,
+            'financeData' => $financeData,
+            'dashboardShiftOpen' => $shift !== null,
             'availableStores' => $availableStores,
-        ]);
+            'reportStores' => $activeArchetype === 'executive' && $companyId !== null
+                ? $availableStores->whereIn('id', $this->reportingAccess->companyStoreIds($tenantId, $companyId, $this->reportingAccess->storeIds($user, $tenantId)))
+                : $availableStores,
+        ];
+        if ($request->header('X-Dashboard-Fragment') === '1') {
+            return response()->view('dashboard.partials.workspace', $data, headers: [
+                'X-Dashboard-Fragment' => '1', 'Cache-Control' => 'private, no-store', 'Vary' => 'X-Dashboard-Fragment',
+            ]);
+        }
+
+        return view('dashboard', $data);
     }
 
     /**
@@ -380,7 +383,7 @@ class DashboardController extends Controller
 
         $validated = $request->validate([
             'store_id' => 'required|integer',
-            'target_period' => ['nullable', 'string', 'regex:/^\d{4}-\d{2}$/'],
+            'target_period' => ['nullable', 'date_format:Y-m'],
             'target_net_sales' => 'required|numeric|min:0',
             'target_gross_margin_pct' => 'nullable|numeric|between:0,100',
             'max_shrinkage_pct' => 'nullable|numeric|between:0,100',
@@ -391,6 +394,7 @@ class DashboardController extends Controller
 
         $store = Store::where('tenant_id', $tenantId)
             ->findOrFail((int) $validated['store_id']);
+        abort_unless($user->canAccessStore($store->id), 403);
 
         $targetPeriod = ! empty($validated['target_period'])
             ? (string) $validated['target_period']
@@ -411,7 +415,7 @@ class DashboardController extends Controller
             ]
         );
 
-        $this->dashboardService->invalidateCache($tenantId, (int) $store->id);
+        $this->executiveDashboardService->invalidateCache($tenantId, (int) $store->id);
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -429,7 +433,18 @@ class DashboardController extends Controller
     public function orderReceipt(Request $request, int $orderId): JsonResponse
     {
         $tenantId = $this->tenantContext->requireTenantId();
-        $detail = $this->operationsQueryService->getTransactionReceiptDetail($tenantId, $orderId);
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $allowedStores = $this->authorizedDetailStoreIds($request, $user, $tenantId);
+        $detail = $this->operationsQueryService->getTransactionReceiptDetail(
+            $tenantId,
+            $orderId,
+            $allowedStores,
+            $this->abilityEvaluator->can($user, 'dashboard.metric.finance_gl', ['tenant_id' => $tenantId]),
+            $request->filled('company_id') ? $request->integer('company_id') : null,
+            includeCustomer: $this->abilityEvaluator->can($user, 'customers.view', ['tenant_id' => $tenantId]),
+        );
+        abort_if($detail['order'] === null, 404);
 
         return response()->json($detail);
     }
@@ -440,8 +455,39 @@ class DashboardController extends Controller
     public function productRecipeBom(Request $request, int $productId): JsonResponse
     {
         $tenantId = $this->tenantContext->requireTenantId();
-        $detail = $this->operationsQueryService->getProductRecipeBom($tenantId, $productId);
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+        $allowedStoreIds = $this->authorizedDetailStoreIds($request, $user, $tenantId, includeHistory: false);
+        abort_if($allowedStoreIds === [], 403);
+        $detail = $this->operationsQueryService->getProductRecipeBom(
+            $tenantId,
+            $productId,
+            $allowedStoreIds,
+            $this->abilityEvaluator->can($user, 'dashboard.metric.profit_margin', ['tenant_id' => $tenantId]),
+        );
+        abort_if($detail['product'] === null, 404);
 
         return response()->json($detail);
+    }
+
+    /** @return list<int> */
+    private function authorizedDetailStoreIds(Request $request, User $user, int $tenantId, bool $includeHistory = true): array
+    {
+        $filters = $request->validate([
+            'store_id' => ['nullable', 'integer', 'min:1'],
+            'company_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $allowedStoreIds = $this->reportingAccess->storeIds($user, $tenantId);
+        if (isset($filters['company_id'])) {
+            $allowedStoreIds = $this->reportingAccess->companyStoreIds($tenantId, (int) $filters['company_id'], $allowedStoreIds, $includeHistory);
+        }
+        if (isset($filters['store_id'])) {
+            $storeId = (int) $filters['store_id'];
+            abort_unless(in_array($storeId, $allowedStoreIds, true), 403);
+
+            return [$storeId];
+        }
+
+        return $allowedStoreIds;
     }
 }

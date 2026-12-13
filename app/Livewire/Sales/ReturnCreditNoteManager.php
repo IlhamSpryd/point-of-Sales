@@ -123,21 +123,6 @@ class ReturnCreditNoteManager extends Component
         }
     }
 
-    public function convertToStoreCredit(int $creditNoteId, ReturnRefundService $service): void
-    {
-        $this->reset(['errorMessage', 'successMessage']);
-
-        $cn = SalesCreditNote::findOrFail($creditNoteId);
-        $this->authorize('apply', $cn);
-
-        try {
-            $service->convertCreditNoteToStoreCredit($cn, (int) Auth::id());
-            $this->successMessage = "Credit Note #{$cn->credit_note_number} converted to Store Credit successfully.";
-        } catch (Exception $e) {
-            $this->errorMessage = $e->getMessage();
-        }
-    }
-
     public function render(): View
     {
         $tenantId = app(TenantContext::class)->requireTenantId();

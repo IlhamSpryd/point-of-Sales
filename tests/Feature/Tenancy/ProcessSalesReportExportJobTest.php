@@ -5,11 +5,14 @@ namespace Tests\Feature\Tenancy;
 use App\Core\Context\TenantContext;
 use App\Enums\ExportTaskStatus;
 use App\Jobs\ProcessSalesReportExportJob;
+use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
 use App\Modules\Reporting\Models\ExportTask;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -33,9 +36,14 @@ class ProcessSalesReportExportJobTest extends TestCase
             $this->tenantA = Tenant::forceCreate(['name' => 'Tenant A']);
             $this->tenantB = Tenant::forceCreate(['name' => 'Tenant B']);
             $storeA = Store::forceCreate(['tenant_id' => $this->tenantA->id, 'name' => 'Store A']);
+            $role = Role::forceCreate(['tenant_id' => $this->tenantA->id, 'name' => 'Owner', 'is_active' => true]);
+            DB::table('tenant_entitlement_overrides')->insert([
+                'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+            ]);
 
             $this->userA = User::forceCreate([
                 'tenant_id' => $this->tenantA->id,
+                'role_id' => $role->id,
                 'name' => 'User A',
                 'email' => 'a@test.com',
                 'password' => bcrypt('password'),
@@ -55,13 +63,13 @@ class ProcessSalesReportExportJobTest extends TestCase
 
     public function test_job_processes_successfully_with_valid_tenant_id()
     {
-        // Execute job with Tenant A's context
+        Storage::fake('local');
         $job = new ProcessSalesReportExportJob($this->taskA, $this->tenantA->id);
         $job->handle();
 
-        // If it reaches here without exception, success.
         $this->taskA->refresh();
         $this->assertEquals(ExportTaskStatus::Completed, $this->taskA->status);
+        Storage::disk('local')->assertExists($this->taskA->file_path);
     }
 
     public function test_job_fails_if_tenant_id_is_missing()

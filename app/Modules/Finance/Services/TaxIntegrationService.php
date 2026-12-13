@@ -34,8 +34,8 @@ class TaxIntegrationService implements TaxIntegrationServiceInterface
     }
 
     public function calculateTax(
-        float|string $taxableAmount,
-        float|string $taxRatePercent,
+        string|int|float $taxableAmount,
+        string|int|float $taxRatePercent,
         bool $isInclusive = false
     ): array {
         return $this->calculationService->calculateTax($taxableAmount, $taxRatePercent, $isInclusive);

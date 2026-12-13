@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->group(function () {
-    Route::middleware('role:Owner,Manager,Inventory')->group(function () {
+    Route::middleware('ability:catalog.workspace.enter')->group(function () {
         Route::post('products/import', [ProductController::class, 'import'])->name('products.import');
         Route::post('products/bulk-update', [ProductController::class, 'bulkUpdate'])->name('products.bulk-update');
         Route::get('products/export', [ProductController::class, 'export'])->name('products.export');

@@ -39,8 +39,11 @@ class ApPaymentService
      */
     public function createDraft(array $data, User $actor): ApPayment
     {
-        $tenantId = (int) ($data['tenant_id'] ?? $actor->tenant_id);
-        $storeId = (int) $data['store_id'];
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($data, $actor);
+        $storeId = app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor);
+        if ($storeId === null) {
+            throw new DomainException('FIN-M7-01: AP payment requires a resolved store context.');
+        }
         $supplierId = (int) $data['supplier_id'];
         $cashBankAccountId = (int) $data['cash_bank_account_id'];
         $totalPaymentAmount = (string) $data['total_payment_amount'];

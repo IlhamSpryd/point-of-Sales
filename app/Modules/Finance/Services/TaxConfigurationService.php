@@ -26,10 +26,7 @@ class TaxConfigurationService
      */
     public function createTaxCode(array $data, ?TenantActorInterface $actor = null): TaxCode
     {
-        $tenantId = (int) ($data['tenant_id'] ?? ($actor ? $actor->getTenantId() : 0));
-        if ($tenantId <= 0) {
-            throw new DomainException('Tenant ID wajib ditentukan.');
-        }
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($data, $actor);
 
         $codeStr = strtoupper(trim((string) ($data['code'] ?? '')));
         if ($codeStr === '') {

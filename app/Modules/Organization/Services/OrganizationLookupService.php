@@ -72,37 +72,27 @@ class OrganizationLookupService implements OrganizationLookupInterface
         int $actorUserId,
         int $tenantId,
         string $supervisorPin,
-        array $requiredPermissions = ['can_refund_order']
+        array $requiredPermissions = ['can_refund_order'],
+        ?int $storeId = null,
     ): int {
         $actorUser = User::query()->findOrFail($actorUserId);
-        $roleName = $actorUser->role?->name;
+        $canApprove = static fn (User $user): bool => $user->is_active && ($storeId === null || $user->canAccessStore($storeId))
+            && $user->rolesForStore($storeId)->contains(static fn ($role): bool => $role->is_active
+                && ($role->is_admin || in_array($role->name, ['Owner', 'Manager', 'Supervisor', 'Admin'], true)
+                    || collect($requiredPermissions)->contains(fn (string $permission): bool => $role->hasPermission($permission))));
 
-        $hasPermission = false;
-        foreach ($requiredPermissions as $permission) {
-            if ((bool) $actorUser->role?->hasPermission($permission)) {
-                $hasPermission = true;
-                break;
-            }
-        }
-
-        $isSupervisorRole = in_array($roleName, ['Owner', 'Manager', 'Supervisor', 'Admin'], true)
-            || (bool) $actorUser->role?->is_admin
-            || $hasPermission;
-
-        if ($isSupervisorRole && $this->pinService->verifyPin($actorUser, $supervisorPin)) {
+        if ($canApprove($actorUser) && $this->pinService->verifyPin($actorUser, $supervisorPin)) {
             return (int) $actorUser->id;
         }
 
         $approver = User::query()
             ->where('tenant_id', $tenantId)
             ->where('is_active', true)
-            ->whereHas('role', function ($q) {
-                $q->whereIn('name', ['Owner', 'Manager', 'Supervisor', 'Admin']);
-            })
+            ->whereNotNull('pin_hash')
+            ->whereKeyNot($actorUserId)
+            ->with('role')
             ->get()
-            ->first(function (User $supervisor) use ($supervisorPin) {
-                return $this->pinService->verifyPin($supervisor, $supervisorPin);
-            });
+            ->first(fn (User $supervisor): bool => $canApprove($supervisor) && $this->pinService->verifyPin($supervisor, $supervisorPin));
 
         if (! $approver) {
             throw ValidationException::withMessages([

@@ -11,6 +11,7 @@ use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\CashierPinService;
+use App\Modules\Reporting\Services\DashboardOperationsQueryService;
 use App\Modules\Reporting\Services\ExecutiveDashboardService;
 use App\Modules\Reporting\Services\ManagerDashboardService;
 use App\Modules\Sales\Models\Order;
@@ -177,6 +178,9 @@ class DashboardOperationalWiringTest extends TestCase
     public function test_owner_can_save_store_targets_via_ui_endpoint_and_refreshes_plan_vs_actual(): void
     {
         $currentPeriod = Carbon::now('Asia/Jakarta')->format('Y-m');
+        app(TenantContext::class)->setTenantId($this->tenant->id);
+        $execService = app(ExecutiveDashboardService::class);
+        $before = $execService->getMetrics($this->ownerUser, '30d', $this->store->id);
 
         $response = $this->actingAs($this->ownerUser)
             ->postJson(route('dashboard.store-targets.save'), [
@@ -200,13 +204,71 @@ class DashboardOperationalWiringTest extends TestCase
             'target_net_sales' => 175000000.00,
         ]);
 
-        // Verifikasi kalkulasi Plan vs Actual langsung ter-update di Executive Dashboard
         app(TenantContext::class)->setTenantId($this->tenant->id);
-        $execService = app(ExecutiveDashboardService::class);
-        $data = $execService->getMetrics($this->ownerUser, '30d', $this->store->id, null, true);
+        $data = $execService->getMetrics($this->ownerUser, '30d', $this->store->id);
 
+        $this->assertNotEquals(175000000, (float) $before['planVsActual']['target_revenue']);
         $this->assertNotNull($data['planVsActual']);
         $this->assertEquals(175000000, (float) $data['planVsActual']['target_revenue']);
+    }
+
+    public function test_branch_manager_cannot_set_targets_outside_assigned_store(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenant->id);
+        $otherStore = Store::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Cabang di luar penugasan',
+            'is_active' => true,
+        ]);
+        $role = Role::firstOrCreate(['name' => 'Manager', 'tenant_id' => $this->tenant->id]);
+        $role->update(['permissions' => ['stores.manage'], 'is_admin' => false]);
+        $manager = User::factory()->create(['tenant_id' => $this->tenant->id, 'role_id' => $role->id, 'email_verified_at' => now()]);
+        $manager->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
+        $this->actingAs($manager)->withSession(['active_store_id' => $this->store->id]);
+
+        $this->postJson(route('dashboard.store-targets.save'), [
+            'store_id' => $otherStore->id, 'target_period' => '2026-12', 'target_net_sales' => 42000,
+        ])->assertForbidden();
+        $this->postJson(route('dashboard.store-targets.save'), [
+            'store_id' => $this->store->id, 'target_period' => '2026-13', 'target_net_sales' => 42000,
+        ])->assertUnprocessable()->assertJsonValidationErrors('target_period');
+        $this->postJson(route('dashboard.store-targets.save'), [
+            'store_id' => $this->store->id, 'target_period' => '2026-12', 'target_net_sales' => 42000,
+        ])->assertOk();
+    }
+
+    public function test_executive_cache_keeps_snapshot_time_until_expiry(): void
+    {
+        config(['cache.default' => 'database']);
+
+        $this->travelTo(Carbon::parse('2026-12-12 10:00:00', 'Asia/Jakarta'), function (): void {
+            app(TenantContext::class)->setTenantId($this->tenant->id);
+            $execService = app(ExecutiveDashboardService::class);
+            $metrics = fn (): array => $execService->getMetrics($this->ownerUser, '30d', $this->store->id);
+
+            self::assertSame('2026-12-12T10:00:00+07:00', $metrics()['generated_at']);
+            $this->travel(120)->seconds();
+            self::assertSame('2026-12-12T10:00:00+07:00', $metrics()['generated_at']);
+            $this->travel(61)->seconds();
+            self::assertSame('2026-12-12T10:03:01+07:00', $metrics()['generated_at']);
+            $this->travel(1)->seconds();
+            $execService->invalidateCache($this->tenant->id, $this->store->id);
+            self::assertSame('2026-12-12T10:03:02+07:00', $metrics()['generated_at']);
+        });
+    }
+
+    public function test_recent_transaction_count_caches_large_branch_scopes_in_database(): void
+    {
+        config(['cache.default' => 'database']);
+
+        $transactions = app(DashboardOperationsQueryService::class)->getRecentTransactions(
+            $this->tenant->id,
+            range(90001, 90100),
+            page: 2,
+        );
+
+        self::assertSame(0, $transactions['total']);
+        self::assertSame([], $transactions['items']);
     }
 
     public function test_supervisor_can_approve_void_order_with_valid_pin(): void
@@ -563,14 +625,14 @@ class DashboardOperationalWiringTest extends TestCase
 
         $this->assertNotNull($data['glTrustIndicator']);
         $this->assertEquals('audit_pending', $data['glTrustIndicator']['status_state']);
-        $this->assertTrue($data['glTrustIndicator']['is_trusted']);
+        $this->assertFalse($data['glTrustIndicator']['is_trusted']);
         $this->assertFalse($data['glTrustIndicator']['is_reconciled']);
-        $this->assertEquals('Audit Pending', $data['glTrustIndicator']['status_badge']);
-        $this->assertEquals(0, $data['glTrustIndicator']['reconciliation_variance']);
+        $this->assertEquals('Belum lengkap', $data['glTrustIndicator']['status_badge']);
+        $this->assertNull($data['glTrustIndicator']['reconciliation_variance']);
         $this->assertGreaterThan(0, $data['glTrustIndicator']['unclosed_shifts']);
     }
 
-    public function test_gl_trust_indicator_returns_reconciled_when_all_shifts_closed(): void
+    public function test_gl_trust_indicator_does_not_claim_a_match_when_no_journal_is_available(): void
     {
         app(TenantContext::class)->setTenantId($this->tenant->id);
 
@@ -581,10 +643,41 @@ class DashboardOperationalWiringTest extends TestCase
         $data = $execService->getMetrics($this->ownerUser, 'today', $this->store->id, null, true);
 
         $this->assertNotNull($data['glTrustIndicator']);
-        $this->assertEquals('reconciled', $data['glTrustIndicator']['status_state']);
-        $this->assertTrue($data['glTrustIndicator']['is_trusted']);
-        $this->assertTrue($data['glTrustIndicator']['is_reconciled']);
-        $this->assertEquals('100% Reconciled', $data['glTrustIndicator']['status_badge']);
-        $this->assertEquals(0, $data['glTrustIndicator']['reconciliation_variance']);
+        $this->assertEquals('unavailable', $data['glTrustIndicator']['status_state']);
+        $this->assertFalse($data['glTrustIndicator']['is_trusted']);
+        $this->assertFalse($data['glTrustIndicator']['is_reconciled']);
+        $this->assertNull($data['glTrustIndicator']['reconciliation_variance']);
+    }
+
+    public function test_finance_dashboard_counts_outstanding_outbox_states_without_claiming_synchronization(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenant->id);
+        $this->actingAs($this->ownerUser)->get(route('finance.index'))->assertOk()
+            ->assertSee('No financial events recorded')->assertDontSee('100% Synchronized');
+
+        foreach (\App\Modules\Finance\Enums\OutboxStatusEnum::cases() as $status) {
+            \App\Modules\Finance\Models\FinancialEventOutbox::create([
+                'tenant_id' => $this->tenant->id,
+                'store_id' => $this->store->id,
+                'event_id' => 'OUTBOX-TEST-'.$status->value,
+                'event_type' => 'pos.order.paid',
+                'source_module' => 'SALES',
+                'source_type' => 'ORDER',
+                'source_id' => 1,
+                'idempotency_key' => 'OUTBOX-TEST-'.$status->value,
+                'payload' => [],
+                'status' => $status,
+                'occurred_at' => now(),
+            ]);
+        }
+
+        $this->get(route('finance.index'))->assertOk()
+            ->assertViewHas('outboxStatus', ['pending' => 1, 'processing' => 1, 'failed' => 1, 'dead_letter' => 1])
+            ->assertSee('4 outstanding')->assertSee('Check failed events');
+
+        DB::table('financial_event_outboxes')->where('tenant_id', $this->tenant->id)
+            ->update(['status' => \App\Modules\Finance\Enums\OutboxStatusEnum::PROCESSED->value]);
+        $this->get(route('finance.index'))->assertOk()
+            ->assertSee('No outstanding events')->assertDontSee('No financial events recorded');
     }
 }

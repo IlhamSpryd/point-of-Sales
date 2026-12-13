@@ -2179,18 +2179,23 @@ class PopulateEnterpriseDatasetCommand extends Command
                 ->exists();
 
             if (! $exists) {
-                DB::table('ingredient_recipes')->insert([
-                    'tenant_id' => $tenantId,
-                    'company_id' => $tenantId,
-                    'store_id' => $storeId,
-                    'parent_ingredient_id' => $parentId,
-                    'component_ingredient_id' => $compId,
-                    'quantity_required' => $r['qty'],
-                    'unit' => $r['unit'],
-                    'notes' => $r['notes'],
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
+                DB::transaction(function () use ($tenantId, $storeId, $parentId, $compId, $r, $now): void {
+                    app(\App\Modules\Manufacturing\Services\IngredientRecipeService::class)
+                        ->assertNoCycle(DB::connection(), $tenantId, $parentId, $compId);
+
+                    DB::table('ingredient_recipes')->insert([
+                        'tenant_id' => $tenantId,
+                        'company_id' => $tenantId,
+                        'store_id' => $storeId,
+                        'parent_ingredient_id' => $parentId,
+                        'component_ingredient_id' => $compId,
+                        'quantity_required' => $r['qty'],
+                        'unit' => $r['unit'],
+                        'notes' => $r['notes'],
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                });
             }
         }
 

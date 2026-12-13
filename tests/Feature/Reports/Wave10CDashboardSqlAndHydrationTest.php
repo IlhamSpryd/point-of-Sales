@@ -199,7 +199,7 @@ class Wave10CDashboardSqlAndHydrationTest extends TestCase
         $this->assertSame(1, $intelStore2['summary']['low_stock_count']);
         $this->assertEqualsWithDelta(60000.0, (float) $intelStore2['summary']['valuation'], 1.0);
         $this->assertNotEmpty($intelStore2['stock_control_table']);
-        $this->assertSame(3, $intelStore2['stock_control_table'][0]['current_stock']);
+        $this->assertSame(3.0, $intelStore2['stock_control_table'][0]['current_stock']);
     }
 
     public function test_livewire_components_use_computed_bounded_collections(): void

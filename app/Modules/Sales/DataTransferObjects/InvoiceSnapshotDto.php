@@ -81,4 +81,27 @@ final readonly class InvoiceSnapshotDto implements InvoiceReaderInterface
     {
         return $this->customerAddress;
     }
+
+    /**
+     * @param  list<array{product_id: ?int, description: ?string, unit_price: string, quantity: string, discount_amount: string, tax_amount: string}>|null  $lines
+     * @return array{id: int, tenant_id: int, invoice_number: string, invoice_date: mixed, tax_invoice_serial_number: ?string, subtotal: string, tax_amount: string, total_amount: string, status: ?string, customer_name: ?string, customer_tax_id: ?string, customer_address: ?string, lines: list<array{product_id: ?int, description: ?string, unit_price: string, quantity: string, discount_amount: string, tax_amount: string}>}
+     */
+    public function toExportArray(?array $lines = null): array
+    {
+        return [
+            'id' => $this->id,
+            'tenant_id' => $this->tenantId,
+            'invoice_number' => $this->invoiceNumber,
+            'invoice_date' => $this->invoiceDate,
+            'tax_invoice_serial_number' => $this->taxInvoiceSerialNumber,
+            'subtotal' => (string) $this->subtotal,
+            'tax_amount' => (string) $this->taxAmount,
+            'total_amount' => (string) $this->totalAmount,
+            'status' => null,
+            'customer_name' => $this->customerName,
+            'customer_tax_id' => $this->customerTaxId,
+            'customer_address' => $this->customerAddress,
+            'lines' => $lines ?? [],
+        ];
+    }
 }

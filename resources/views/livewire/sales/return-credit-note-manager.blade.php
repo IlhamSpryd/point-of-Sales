@@ -124,9 +124,6 @@
                                             <x-ui.table-action-item icon="receipt_long" wire:click="openApplyModal({{ $cn->id }})" aria-label="Apply to Invoice">
                                                 Apply to Invoice
                                             </x-ui.table-action-item>
-                                            <x-ui.table-action-item icon="account_balance_wallet" wire:click="convertToStoreCredit({{ $cn->id }})" aria-label="Convert to Store Credit">
-                                                Convert to Store Credit
-                                            </x-ui.table-action-item>
                                         </x-ui.table-actions>
                                     @else
                                         <span class="text-xs text-muted-foreground">-</span>

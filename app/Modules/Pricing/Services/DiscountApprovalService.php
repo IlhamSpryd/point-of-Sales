@@ -8,16 +8,17 @@ use App\Core\Context\TenantContext;
 use App\Modules\Organization\Models\Approval;
 use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\CashierPinService;
+use App\Modules\Pricing\Contracts\DiscountApprovalPortInterface;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
-class DiscountApprovalService
+class DiscountApprovalService implements DiscountApprovalPortInterface
 {
-    public const SAFE_DISCOUNT_PERCENTAGE = 5.0;
+    public const SAFE_DISCOUNT_PERCENTAGE = '5.0';
 
-    public const SAFE_DISCOUNT_AMOUNT = 10000.0;
+    public const SAFE_DISCOUNT_AMOUNT = '10000.00';
 
     public function __construct(
         protected CashierPinService $cashierPinService,
@@ -29,9 +30,13 @@ class DiscountApprovalService
      * Mengembalikan false jika dalam batas aman PRD OD-13 (<= 5% DAN <= Rp10.000).
      * Mengembalikan true jika melebihi batas aman (wajib approval).
      */
-    public function evaluateThreshold(float $discountPercent, float $discountAmount, float $orderSubtotal = 0.0): bool
+    public function evaluateThreshold(string|int|float $discountPercent, string|int|float $discountAmount, string|int|float $orderSubtotal = 0): bool
     {
-        if ($discountPercent <= self::SAFE_DISCOUNT_PERCENTAGE && $discountAmount <= self::SAFE_DISCOUNT_AMOUNT) {
+        $percent = bcadd((string) $discountPercent, '0', 4);
+        $amount = bcadd((string) $discountAmount, '0', 2);
+
+        if (bccomp($percent, self::SAFE_DISCOUNT_PERCENTAGE, 4) <= 0
+            && bccomp($amount, self::SAFE_DISCOUNT_AMOUNT, 2) <= 0) {
             return false;
         }
 
@@ -48,7 +53,7 @@ class DiscountApprovalService
         int $requesterId,
         string $pin,
         string $action,
-        float $amount,
+        string|int|float $amount,
         string $reason,
         int $storeId,
         ?int $approverId = null
@@ -141,21 +146,24 @@ class DiscountApprovalService
      * @throws ValidationException
      */
     public function validateOrderDiscountsAndApprovals(
-        float $subtotalAmount,
+        string $subtotalAmount,
         int $manualDiscount,
-        float $approvalRequiredItemDiscountSum,
+        string|int|float $approvalRequiredItemDiscountSum,
         ?int $approvalId,
         int $tenantId,
         ?int $storeId,
         int $actorUserId
     ): void {
+        $subtotal = bcadd($subtotalAmount, '0', 2);
+        $manualDiscountAmount = bcadd((string) $manualDiscount, '0', 2);
+
         if ($manualDiscount < 0) {
             throw ValidationException::withMessages([
                 'manual_discount_amount' => 'Manual discount cannot be negative.',
             ]);
         }
 
-        if ($manualDiscount > $subtotalAmount) {
+        if (bccomp($manualDiscountAmount, $subtotal, 2) > 0) {
             throw ValidationException::withMessages([
                 'manual_discount_amount' => 'Manual discount cannot exceed order subtotal.',
             ]);
@@ -163,12 +171,19 @@ class DiscountApprovalService
 
         $manualDiscountNeedsApproval = false;
         if ($manualDiscount > 0) {
-            $manualPercent = $subtotalAmount > 0 ? (($manualDiscount / $subtotalAmount) * 100.0) : 100.0;
-            $manualDiscountNeedsApproval = $this->evaluateThreshold($manualPercent, (float) $manualDiscount, $subtotalAmount);
+            $manualPercent = bccomp($subtotal, '0', 2) > 0
+                ? bcmul(bcdiv($manualDiscountAmount, $subtotal, 8), '100', 4)
+                : '100.0000';
+            $manualDiscountNeedsApproval = $this->evaluateThreshold($manualPercent, $manualDiscountAmount, $subtotal);
         }
 
-        $totalApprovalRequired = $approvalRequiredItemDiscountSum + ($manualDiscountNeedsApproval ? (float) $manualDiscount : 0.0);
-        if ($totalApprovalRequired > 0.0) {
+        $totalApprovalRequired = bcadd(
+            bcadd((string) $approvalRequiredItemDiscountSum, '0', 2),
+            $manualDiscountNeedsApproval ? $manualDiscountAmount : '0.00',
+            2
+        );
+
+        if (bccomp($totalApprovalRequired, '0.00', 2) > 0) {
             if ($approvalId === null || $approvalId <= 0) {
                 throw ValidationException::withMessages([
                     'approval_id' => 'Discount exceeds cashier safe threshold and requires Supervisor approval.',
@@ -177,7 +192,7 @@ class DiscountApprovalService
 
             $this->assertValidApproval($approvalId, $tenantId, $storeId, $actorUserId, $totalApprovalRequired);
         } elseif ($approvalId !== null && $approvalId > 0) {
-            $this->assertValidApproval($approvalId, $tenantId, $storeId, $actorUserId, (float) $manualDiscount);
+            $this->assertValidApproval($approvalId, $tenantId, $storeId, $actorUserId, $manualDiscountAmount);
         }
     }
 
@@ -191,9 +206,9 @@ class DiscountApprovalService
         int $tenantId,
         ?int $storeId,
         int $actorUserId,
-        float $requestedAmount,
+        string $requestedAmount,
         string $expectedAction = Approval::ACTION_MANUAL_DISCOUNT
-    ): Approval {
+    ): \App\Modules\Pricing\DataTransferObjects\DiscountApprovalSnapshot {
         /** @var Approval|null $approval */
         $approval = $this->tenantContext->runAs($tenantId, $storeId, function () use ($tenantId, $approvalId) {
             return Approval::query()
@@ -233,13 +248,23 @@ class DiscountApprovalService
             ]);
         }
 
-        if (bccomp((string) $approval->amount, number_format($requestedAmount, 2, '.', ''), 2) < 0) {
+        if (bccomp(bcadd((string) $approval->amount, '0', 2), bcadd($requestedAmount, '0', 2), 2) < 0) {
             throw ValidationException::withMessages([
                 'approval_id' => 'Discount amount exceeds the Supervisor approved limit.',
             ]);
         }
 
-        return $approval;
+        return new \App\Modules\Pricing\DataTransferObjects\DiscountApprovalSnapshot(
+            id: (int) $approval->id,
+            tenantId: (int) $approval->tenant_id,
+            storeId: $approval->store_id,
+            requesterUserId: (int) $approval->requester_user_id,
+            approverUserId: (int) $approval->approver_user_id,
+            actionCode: (string) $approval->action_code,
+            approvedAmount: bcadd((string) $approval->amount, '0', 2),
+            status: (string) $approval->status,
+            isConsumed: false,
+        );
     }
 
     /**

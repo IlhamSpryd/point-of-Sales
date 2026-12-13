@@ -18,7 +18,6 @@ use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Enums\SalesOrderStatusEnum;
-use App\Modules\Sales\Models\SalesOrder;
 use App\Modules\Sales\Services\SalesOrderService;
 use DomainException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -261,7 +260,7 @@ class CustomerCreditManagementTest extends TestCase
             ->first();
         $this->assertNotNull($overrideLog);
         $this->assertSame($overrideReason, $overrideLog->reason);
-        $this->assertSame(SalesOrder::class, $overrideLog->reference_type);
+        $this->assertSame('sales_order', $overrideLog->reference_type);
         $this->assertSame($confirmedSO2->id, $overrideLog->reference_id);
 
         // 5. Pembatalan SO 1 -> melepaskan reservasi eksposur sebesar 12.000.000

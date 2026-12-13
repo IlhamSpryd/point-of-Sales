@@ -19,14 +19,15 @@ test.describe('Journey 01 — Auth, Tenancy Isolation & Multi-Branch Switching',
         try {
             await ownerPage.goto('/dashboard');
             await ownerPage.waitForLoadState('networkidle');
-            await expect(ownerPage.locator('header')).toBeVisible();
+            const banner = ownerPage.getByRole('banner');
+            await expect(banner).toBeVisible();
 
             // 2. Switch branch -> Cabang Bandung via header Branch Switcher
-            const switcherBtn = ownerPage.locator('header button[aria-label="Select active branch"]');
+            const switcherBtn = banner.getByRole('button', { name: 'Select active branch' });
             await expect(switcherBtn).toBeVisible();
             await switcherBtn.click();
 
-            const bdgButton = ownerPage.locator('header form[action*="switch-store"] button[type="submit"]', { hasText: 'Cabang Bandung' });
+            const bdgButton = banner.locator('form[action*="switch-store"] button[type="submit"]', { hasText: 'Cabang Bandung' });
             await expect(bdgButton).toBeVisible();
             await Promise.all([
                 ownerPage.waitForLoadState('networkidle'),
@@ -43,7 +44,7 @@ test.describe('Journey 01 — Auth, Tenancy Isolation & Multi-Branch Switching',
 
             // Switch branch -> Flagship Jakarta and confirm distinct JKT stock (43)
             await switcherBtn.click();
-            const jktButton = ownerPage.locator('header form[action*="switch-store"] button[type="submit"]', { hasText: 'Flagship Jakarta' });
+            const jktButton = banner.locator('form[action*="switch-store"] button[type="submit"]', { hasText: 'Flagship Jakarta' });
             await Promise.all([
                 ownerPage.waitForLoadState('networkidle'),
                 jktButton.click(),
@@ -121,4 +122,3 @@ test.describe('Journey 01 — Auth, Tenancy Isolation & Multi-Branch Switching',
         assertCleanConsole();
     });
 });
-

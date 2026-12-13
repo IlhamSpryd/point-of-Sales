@@ -402,7 +402,7 @@ trait ManagesPosCartAndVariants
         return (int) collect($this->cartLines)->sum('order_subtotal');
     }
 
-    public function configuratorTotalPrice(): float
+    public function configuratorTotalPrice(): string
     {
         return app(PosCartCoordinatorService::class)->calculateConfiguratorPrice(
             $this->selectingProductId,
@@ -416,7 +416,7 @@ trait ManagesPosCartAndVariants
     #[Computed]
     public function formattedModalTotal(): string
     {
-        return 'Rp '.number_format($this->configuratorTotalPrice(), 0, ',', '.');
+        return 'Rp '.number_format((float) $this->configuratorTotalPrice(), 0, ',', '.');
     }
 
     #[Computed]

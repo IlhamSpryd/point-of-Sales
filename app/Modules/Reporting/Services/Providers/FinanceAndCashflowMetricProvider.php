@@ -117,9 +117,10 @@ class FinanceAndCashflowMetricProvider
     public function computeGlRevenueBreakdown(
         Carbon $start,
         Carbon $end,
-        ?int $storeId = null,
+        int|array|null $storeId = null,
         ?int $tenantId = null,
-        ?string $accountCode = null
+        ?string $accountCode = null,
+        ?int $companyId = null,
     ): array {
         $resolvedTenantId = $tenantId ?? $this->tenantContext->requireTenantId();
         $startStr = $start->toDateString();
@@ -139,6 +140,7 @@ class FinanceAndCashflowMetricProvider
                     ->on('ap.tenant_id', '=', 'je.tenant_id');
             })
             ->where('je.tenant_id', $resolvedTenantId)
+            ->when($companyId !== null, fn ($query) => $query->where('je.company_id', $companyId))
             ->whereBetween('je.posting_date', [$startStr, $endStr])
             ->where(function ($q): void {
                 $q->whereNull('ap.id')
@@ -172,7 +174,7 @@ class FinanceAndCashflowMetricProvider
         }
 
         if ($storeId !== null) {
-            $query->whereRaw('COALESCE(jl.store_id, je.store_id) = ?', [$storeId]);
+            $query->whereIn(DB::raw('COALESCE(jl.store_id, je.store_id)'), (array) $storeId);
         }
 
         $rows = $query->selectRaw('

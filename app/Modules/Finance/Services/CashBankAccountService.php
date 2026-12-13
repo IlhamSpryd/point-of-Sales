@@ -22,9 +22,9 @@ class CashBankAccountService
      */
     public function createAccount(array $data, TenantActorInterface $actor): CashBankAccount
     {
-        $tenantId = (int) ($data['tenant_id'] ?? $actor->getTenantId());
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($data, $actor);
 
-        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($data, $tenantId): CashBankAccount {
+        return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($data, $tenantId, $actor): CashBankAccount {
             // 1. Validasi Chart of Account
             $glAccountId = (int) ($data['gl_account_id'] ?? 0);
             $glAccount = ChartOfAccount::where('tenant_id', $tenantId)
@@ -73,7 +73,7 @@ class CashBankAccountService
 
             return CashBankAccount::create([
                 'tenant_id' => $tenantId,
-                'store_id' => ! empty($data['store_id']) ? (int) $data['store_id'] : null,
+                'store_id' => app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor),
                 'account_code' => $accountCode,
                 'account_name' => (string) ($data['account_name'] ?? $glAccount->account_name),
                 'account_type' => $accountType,

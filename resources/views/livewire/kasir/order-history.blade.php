@@ -381,7 +381,7 @@
                                 <span>Sync Midtrans Status</span>
                             </button>
                         @endif
-                        @if (in_array($detail->order_status->value, ['paid', 'completed'], true))
+                        @if (in_array($detail->order_status->value, ['paid', 'completed'], true) && auth()->user()->can('requestReturn', $detail))
                             <button type="button" wire:click="openReturnModal({{ $detail->id }})"
                                 x-on:click="window.erpMotion?.pulseHighlight($el)"
                                 class="min-h-[44px] min-w-[44px] px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-warning text-on-warning text-xs font-bold hover:bg-warning/90 transition-all active:scale-95 shadow-xs">
@@ -477,12 +477,23 @@
         </x-slot:header>
 
         <div class="space-y-4 text-xs">
-            @if ($returnErrorMessage)
+            @if ($returnReviewReference !== null)
+                <section role="alert" class="space-y-2 rounded-xl border border-border bg-muted p-3 text-foreground">
+                    <h4 class="font-bold">Perlu pemeriksaan Finance</h4>
+                    <p>{{ $returnErrorMessage }}</p>
+                    <p>Hubungi Finance dengan nomor transaksi <strong>{{ $returnReviewReference }}</strong>, struk asli, dan bukti pembayaran.</p>
+                    <p>Barang belum tercatat diterima. Refund belum disetujui atau diproses.</p>
+                    <p class="text-muted-foreground">
+                        {{ $returnHoldAudited ? 'Penahanan tercatat di audit. Hubungi Finance untuk meneruskan pemeriksaan.' : 'Penahanan belum tercatat di audit. Sampaikan nomor transaksi dan alasan kepada Finance.' }}
+                    </p>
+                </section>
+            @elseif ($returnErrorMessage)
                 <div class="p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-xs font-semibold">
-                    {{ $returnErrorMessage }}
+                    <span role="alert">{{ $returnErrorMessage }}</span>
                 </div>
             @endif
 
+            @if ($returnReviewReference === null)
             {{-- Item selection table --}}
             <div>
                 <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">1. Select Items &amp; Disposition</h4>
@@ -501,8 +512,8 @@
                             @if (!empty($item['selected']))
                                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-border text-xs">
                                     <div>
-                                        <label class="block text-[11px] font-bold text-muted-foreground mb-1">Return Quantity</label>
-                                        <input type="number" wire:model.live.debounce.300ms="returnItems.{{ $id }}.qty"
+                                        <label for="return-qty-{{ $id }}" class="block text-[11px] font-bold text-muted-foreground mb-1">Return Quantity</label>
+                                        <input id="return-qty-{{ $id }}" type="number" wire:model.live.debounce.300ms="returnItems.{{ $id }}.qty"
                                             min="1" max="{{ $item['remaining_qty'] }}"
                                             class="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs font-bold text-foreground focus:ring-1 focus:ring-ring outline-none">
                                     </div>
@@ -536,18 +547,26 @@
             {{-- Refund Allocations --}}
             <div>
                 <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">2. Refund Allocation</h4>
+                <p role="status" class="mb-2 text-sm tabular-nums text-foreground">
+                    Nilai retur berdasarkan item:
+                    {{ $returnQuoteAmount === null ? '—' : 'Rp '.str_replace('.', ',', $returnQuoteAmount) }}
+                </p>
+                @if ($returnQuoteAmount === '0.00')
+                    <p class="mb-2 text-foreground">Barang dapat diretur tanpa pengembalian dana.</p>
+                @endif
+                <p class="mb-2 text-xs text-muted-foreground">Mengubah item atau kuantitas menghitung ulang alokasi refund.</p>
                 <div class="space-y-2.5">
                     @foreach ($refundAllocations as $pId => $alloc)
                         <div wire:key="refund-alloc-{{ $pId }}" class="p-3 rounded-xl border border-border bg-muted/30 space-y-2 text-xs">
                             <div class="flex justify-between items-center">
                                 <span class="font-bold text-foreground">Payment #{{ $pId }} (Original Method: <strong class="uppercase">{{ $alloc['orig_method'] }}</strong>)</span>
-                                <span class="text-muted-foreground">Max: <strong class="text-foreground">Rp {{ number_format($alloc['max_amount'], 0, ',', '.') }}</strong></span>
+                                <span class="text-muted-foreground tabular-nums">Max: <strong class="text-foreground">Rp {{ str_replace('.', ',', $alloc['max_amount']) }}</strong></span>
                             </div>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                                 <div>
-                                    <label class="block text-[11px] font-bold text-muted-foreground mb-1">Refund Amount (Rp)</label>
-                                    <input type="number" wire:model.live.debounce.300ms="refundAllocations.{{ $pId }}.amount"
-                                        min="1" max="{{ $alloc['max_amount'] }}"
+                                    <label for="refund-amount-{{ $pId }}" class="block text-[11px] font-bold text-muted-foreground mb-1">Refund Amount (Rp)</label>
+                                    <input id="refund-amount-{{ $pId }}" type="number" wire:model.live.debounce.300ms="refundAllocations.{{ $pId }}.amount"
+                                        min="0" step="{{ $alloc['refund_method'] === 'cash' ? '1' : '0.01' }}" max="{{ $alloc['max_amount'] }}"
                                         class="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs font-bold text-foreground focus:ring-1 focus:ring-ring outline-none">
                                 </div>
                                 <div>
@@ -577,16 +596,17 @@
             {{-- Form Footer Inputs --}}
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border">
                 <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1">Return / Refund Reason *</label>
-                    <input type="text" wire:model="returnReason" placeholder="Minimum 5 characters..."
+                    <label for="return-reason" class="block text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1">Return / Refund Reason *</label>
+                    <input id="return-reason" type="text" wire:model="returnReason" placeholder="Minimum 5 characters..."
                         class="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground focus:ring-1 focus:ring-ring outline-none shadow-xs">
                 </div>
                 <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-destructive mb-1">Supervisor / Manager PIN *</label>
-                    <input type="password" wire:model="returnSupervisorPin" maxlength="6" placeholder="Authorization PIN (6 digits)"
+                    <label for="return-approval-pin" class="block text-xs font-bold uppercase tracking-wider text-destructive mb-1">Supervisor / Manager PIN *</label>
+                    <input id="return-approval-pin" type="password" wire:model="returnSupervisorPin" maxlength="6" placeholder="Authorization PIN (6 digits)"
                         class="w-full rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-center font-sans font-bold tracking-widest text-destructive focus:ring-1 focus:ring-destructive outline-none shadow-xs">
                 </div>
             </div>
+            @endif
         </div>
 
         <x-slot:footer>
@@ -596,7 +616,7 @@
                     Cancel
                 </button>
                 <button type="button" wire:click="processReturn"
-                    wire:loading.attr="disabled" wire:target="processReturn"
+                    wire:loading.attr="disabled" wire:target="processReturn,returnItems" @disabled($returnQuoteAmount === null)
                     x-on:click="window.erpMotion?.pulseHighlight($el)"
                     class="px-5 py-2 rounded-xl bg-warning text-on-warning text-xs font-bold hover:bg-warning shadow-sm disabled:opacity-50 flex items-center gap-2">
                     <span wire:loading wire:target="processReturn" class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current"></span>

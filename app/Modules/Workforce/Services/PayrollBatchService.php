@@ -103,12 +103,12 @@ class PayrollBatchService
                 ->get();
 
             $totalEmployees = 0;
-            $totalGross = 0.00;
-            $totalTax = 0.00;
-            $totalBpjsEr = 0.00;
-            $totalBpjsEe = 0.00;
-            $totalOtherDeductions = 0.00;
-            $totalNet = 0.00;
+            $totalGross = '0.00';
+            $totalTax = '0.00';
+            $totalBpjsEr = '0.00';
+            $totalBpjsEe = '0.00';
+            $totalOtherDeductions = '0.00';
+            $totalNet = '0.00';
 
             foreach ($employees as $employee) {
                 $calcResult = $this->pipeline->calculateEmployeePayroll(
@@ -162,8 +162,8 @@ class PayrollBatchService
                     'tax_pph21_dtp_amount' => $calcResult->taxPph21DtpAmount,
                     'bpjs_ks_employer_amount' => $calcResult->bpjsKsEmployer,
                     'bpjs_ks_employee_amount' => $calcResult->bpjsKsEmployee,
-                    'bpjs_tk_employer_amount' => $calcResult->bpjsTkJhtEmployer + $calcResult->bpjsTkJpEmployer + $calcResult->bpjsTkJkkEmployer + $calcResult->bpjsTkJkmEmployer,
-                    'bpjs_tk_employee_amount' => $calcResult->bpjsTkJhtEmployee + $calcResult->bpjsTkJpEmployee,
+                    'bpjs_tk_employer_amount' => bcadd(bcadd(bcadd($calcResult->bpjsTkJhtEmployer, $calcResult->bpjsTkJpEmployer, 2), $calcResult->bpjsTkJkkEmployer, 2), $calcResult->bpjsTkJkmEmployer, 2),
+                    'bpjs_tk_employee_amount' => bcadd($calcResult->bpjsTkJhtEmployee, $calcResult->bpjsTkJpEmployee, 2),
                     'other_deductions_amount' => $calcResult->otherDeductionsAmount,
                     'net_pay_amount' => $calcResult->netPayAmount,
                     'payslip_token' => Str::random(64),
@@ -184,12 +184,12 @@ class PayrollBatchService
                 }
 
                 $totalEmployees++;
-                $totalGross += $calcResult->grossEarningsAmount;
-                $totalTax += $calcResult->taxPph21Deducted;
-                $totalBpjsEr += $calcResult->bpjsEmployerTotal;
-                $totalBpjsEe += $calcResult->bpjsEmployeeTotal;
-                $totalOtherDeductions += $calcResult->otherDeductionsAmount;
-                $totalNet += $calcResult->netPayAmount;
+                $totalGross = bcadd($totalGross, $calcResult->grossEarningsAmount, 2);
+                $totalTax = bcadd($totalTax, $calcResult->taxPph21Deducted, 2);
+                $totalBpjsEr = bcadd($totalBpjsEr, $calcResult->bpjsEmployerTotal, 2);
+                $totalBpjsEe = bcadd($totalBpjsEe, $calcResult->bpjsEmployeeTotal, 2);
+                $totalOtherDeductions = bcadd($totalOtherDeductions, $calcResult->otherDeductionsAmount, 2);
+                $totalNet = bcadd($totalNet, $calcResult->netPayAmount, 2);
             }
 
             $batch->total_employees = $totalEmployees;

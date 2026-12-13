@@ -19,7 +19,7 @@ class StatutoryTaxService
      * @return array<string, mixed>
      */
     public function calculateMonthlyTerTax(
-        float $taxGrossAmount,
+        string|int|float $taxGrossAmount,
         string $ptkpStatus,
         CarbonInterface|string $effectiveDate,
         bool $isDtpEligible = false,
@@ -92,10 +92,10 @@ class StatutoryTaxService
      * @return array<string, mixed>
      */
     public function calculateAnnualPasal17Tax(
-        float $annualGross,
-        float $annualJhtJpEmployee,
+        string|int|float $annualGross,
+        string|int|float $annualJhtJpEmployee,
         string $ptkpStatus,
-        float $priorTaxesPaid,
+        string|int|float $priorTaxesPaid,
         CarbonInterface|string $effectiveDate,
         string $jurisdiction = 'ID'
     ): array {
@@ -160,7 +160,7 @@ class StatutoryTaxService
      *
      * @param  array<int, array{min: float|int, max: float|int|null, rate: float|int}>  $brackets
      */
-    protected function calculateGrossUpAllowance(float $taxGross, string $category, array $brackets): float
+    protected function calculateGrossUpAllowance(string|int|float $taxGross, string $category, array $brackets): float
     {
         $allowance = 0.00;
         for ($i = 0; $i < 10; $i++) {

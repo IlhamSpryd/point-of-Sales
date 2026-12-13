@@ -5,51 +5,40 @@
     $inv = $executiveData['inventory_intelligence'] ?? [];
     $sum = $inv['summary'] ?? [];
     $stockRows = $inv['stock_control_table'] ?? [];
-    $totalSkus = (int) ($sum['total_skus'] ?? 0);
-    $lowStock = (int) ($sum['low_stock_count'] ?? 0);
-    $outOfStock = (int) ($sum['out_of_stock_count'] ?? 0);
-    $valuationFormatted = $sum['valuation_formatted'] ?? 'Rp 0';
+    $totalSkus = $sum['total_skus'] ?? null;
+    $lowStock = $sum['low_stock_count'] ?? null;
+    $outOfStock = $sum['out_of_stock_count'] ?? null;
 @endphp
 
 <section aria-label="Inventory Intelligence" class="rounded-[10px] border border-border bg-card p-3.5 sm:p-4 space-y-3">
-    {{-- Stock Health Index Safe Stock Critical / Low $paymentBreakdown QRIS Cash E-Wallet Card --}}
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
-            <h2 class="text-[13.5px] font-semibold text-foreground tracking-[-0.01em]">Restock Forecast &amp; Inventory Intelligence</h2>
-            <p class="text-[11px] text-muted-foreground mt-0.5">Real-time raw material thresholds, stock valuation, and replenishment actions.</p>
+            <h2 class="text-sm font-semibold text-foreground">Saldo inventori saat ini</h2>
+            <p class="text-xs text-muted-foreground mt-0.5">Mengikuti cakupan cabang, terlepas dari periode penjualan. Saldo yang belum tercatat tidak dihitung sebagai nol.</p>
         </div>
-        <a href="{{ route('inventory.ingredients') }}" wire:navigate
-           class="text-[11px] font-semibold text-foreground hover:underline self-start sm:self-auto flex items-center gap-1">
-            <span>Open Full Stock Ledger</span>
-            <span class="material-symbols-rounded text-sm">arrow_forward</span>
-        </a>
     </div>
 
-    <!-- Compact Structured Operational Summary Strip (6 Metrics) -->
-    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 rounded-[6px] border border-border bg-secondary divide-y md:divide-y-0 md:divide-x divide-border">
+    <div class="grid grid-cols-2 md:grid-cols-4 rounded-md border border-border bg-secondary divide-y md:divide-y-0 md:divide-x divide-border">
         <div class="p-2.5">
-            <div class="text-[10.5px] text-muted-foreground font-medium">Total Active SKUs</div>
-            <div class="text-sm font-bold tabular-nums text-foreground mt-0.5">{{ number_format($totalSkus) }}</div>
+            <div class="text-[10.5px] text-muted-foreground font-medium">SKU dengan Saldo Tercatat</div>
+            <div class="text-sm font-bold tabular-nums text-foreground mt-0.5">{{ $totalSkus === null ? '—' : number_format($totalSkus) }}</div>
         </div>
         <div class="p-2.5">
             <div class="text-[10.5px] text-muted-foreground font-medium">Low-Stock Items</div>
-            <div class="text-sm font-bold tabular-nums text-warning mt-0.5">{{ number_format($lowStock) }} SKUs</div>
+            <div class="text-sm font-bold tabular-nums text-warning mt-0.5">{{ $lowStock === null ? '—' : number_format($lowStock).' SKU' }}</div>
         </div>
         <div class="p-2.5">
             <div class="text-[10.5px] text-muted-foreground font-medium">Out-of-Stock</div>
-            <div class="text-sm font-bold tabular-nums text-destructive mt-0.5">{{ number_format($outOfStock) }} SKUs</div>
+            <div class="text-sm font-bold tabular-nums text-destructive mt-0.5">{{ $outOfStock === null ? '—' : number_format($outOfStock).' SKU' }}</div>
         </div>
         <div class="p-2.5">
-            <div class="text-[10.5px] text-muted-foreground font-medium">Inventory Valuation</div>
-            <div class="text-sm font-bold tabular-nums text-foreground mt-0.5">{{ $valuationFormatted }}</div>
-        </div>
-        <div class="p-2.5">
-            <div class="text-[10.5px] text-muted-foreground font-medium">Fast-Moving Velocity</div>
-            <div class="text-[11.5px] font-bold text-foreground truncate mt-0.5">High Attach Items</div>
-        </div>
-        <div class="p-2.5">
-            <div class="text-[10.5px] text-muted-foreground font-medium">Restock Cutoff</div>
-            <div class="text-[11.5px] font-bold text-muted-foreground truncate mt-0.5">17:00 WIB Daily</div>
+            <div class="text-[10.5px] text-muted-foreground font-medium">Valuasi Saldo Tercatat</div>
+            <div class="text-sm font-bold tabular-nums text-foreground mt-0.5">{{ $sum['valuation_formatted'] ?? '—' }}</div>
+            @if ($sum['valuation_is_partial'] ?? false)
+                <p class="text-[11px] text-muted-foreground">Sebagian SKU belum memiliki biaya tercatat.</p>
+            @elseif ($totalSkus !== null && ($sum['valuation'] ?? null) === null)
+                <p class="text-[11px] text-muted-foreground">Biaya saldo belum tersedia.</p>
+            @endif
         </div>
     </div>
 
@@ -70,7 +59,7 @@
             <tbody class="divide-y divide-border/60">
                 @forelse($stockRows as $idx => $item)
                     @php
-                        $isOut = $item['status'] === 'out_of_stock' || (int)$item['current_stock'] <= 0;
+                        $isOut = $item['status'] === 'out_of_stock';
                     @endphp
                     <tr wire:key="stock-ctrl-row-{{ $item['product_id'] ?? $idx }}"
                         class="hover:bg-secondary/30 transition-colors">
@@ -98,7 +87,7 @@
                 @empty
                     <tr>
                         <td colspan="7" class="py-6 text-center text-xs text-muted-foreground">
-                            All storage and outlet inventory items are above minimum buffer levels.
+                            {{ $totalSkus === null ? 'Saldo inventori belum tersedia untuk cakupan ini.' : 'Tidak ada stok rendah atau habis pada saldo yang tersedia.' }}
                         </td>
                     </tr>
                 @endforelse

@@ -50,6 +50,10 @@ use Illuminate\Support\Carbon;
  * @property int|null $discount_id
  * @property int|null $customer_id
  * @property int|null $sales_order_id
+ * @property int|null $company_id
+ * @property bool $recognition_requires_handover
+ * @property \Illuminate\Support\Carbon|null $business_date
+ * @property \Illuminate\Support\Carbon|null $control_transferred_at
  * @property int|null $table_id
  * @property int|null $created_by_device_id
  * @property int|null $device_id
@@ -83,6 +87,16 @@ class Order extends Model implements PosOrderReaderInterface
     public function getOrderNumber(): string
     {
         return (string) ($this->order_number ?? $this->order_code);
+    }
+
+    public function getCompanyId(): ?int
+    {
+        return $this->company_id;
+    }
+
+    public function getCurrencyCode(): string
+    {
+        return (string) ($this->currency_code ?? 'IDR');
     }
 
     public function getTotalAmount(): float|string
@@ -183,6 +197,10 @@ class Order extends Model implements PosOrderReaderInterface
     {
         return [
             'order_date' => 'date',
+            'business_date' => 'date',
+            'control_transferred_at' => 'datetime',
+            'recognition_requires_handover' => 'boolean',
+            'company_id' => 'integer',
             'order_type' => OrderTypeCast::class,
             'order_status' => OrderStatus::class,
             'order_lifecycle_status' => OrderLifecycleStatus::class,

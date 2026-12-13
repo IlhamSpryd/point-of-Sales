@@ -243,11 +243,10 @@ class OperationalAlertsAndRolePerspectivesTest extends BaseE2eReportTestCase
      */
     public function test_finance_perspective_renders_cash_flow_and_3_state_gl_notice(): void
     {
-        // 1. Reconciled state (no open shifts, no draft journals)
-        $glReconciled = $this->executiveService->computeGlTrustIndicator($this->tenant->id, $this->store->id);
-        $this->assertEquals('reconciled', $glReconciled['status_state']);
-        $this->assertTrue($glReconciled['is_reconciled']);
-        $this->assertEquals('100% Reconciled', $glReconciled['status_badge']);
+        $glUnavailable = $this->executiveService->computeGlTrustIndicator($this->tenant->id, $this->store->id);
+        $this->assertSame('unavailable', $glUnavailable['status_state']);
+        $this->assertFalse($glUnavailable['is_reconciled']);
+        $this->assertNull($glUnavailable['reconciliation_variance']);
 
         // 2. Audit Pending state (open shift present)
         $this->createShift($this->tenant, $this->store, $this->ownerUser, [
@@ -258,7 +257,7 @@ class OperationalAlertsAndRolePerspectivesTest extends BaseE2eReportTestCase
         $glPending = $this->executiveService->computeGlTrustIndicator($this->tenant->id, $this->store->id);
         $this->assertEquals('audit_pending', $glPending['status_state']);
         $this->assertFalse($glPending['is_reconciled']);
-        $this->assertEquals('Audit Pending', $glPending['status_badge']);
+        $this->assertEquals('Belum lengkap', $glPending['status_badge']);
     }
 
     /**
@@ -277,9 +276,8 @@ class OperationalAlertsAndRolePerspectivesTest extends BaseE2eReportTestCase
         $response = $this->actingAs($cashierUser)->get('/dashboard?view=executive');
 
         $response->assertOk();
-        // Since cashier has no multi-role switching ability (* or is_admin or canViewConsolidatedStores),
-        // activeArchetype remains cashier
-        $response->assertViewHas('activeArchetype', 'cashier');
+        $response->assertViewHas('activeArchetype', 'cashier_workspace');
+        $response->assertSee('data-dashboard-view="cashier_workspace"', false);
         $response->assertViewHas('canSwitchArchetype', false);
     }
 }

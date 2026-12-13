@@ -11,8 +11,10 @@ use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\ExportTaskStatus;
 use Carbon\CarbonInterface;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * @property int $id
@@ -29,6 +31,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class ExportTask extends Model
 {
+    public const ANALYTICS_TYPES = ['sales_analytics', 'sales_trend_series', 'inventory_analytics', 'financial_bi', 'customer_analytics'];
+
+    public const MASTER_LIST_TYPES = ['products_export', 'categories_export', 'users_export', 'roles_export'];
+
     use AssignsStore;
     use AssignsTenant;
     use HasUserRelation;
@@ -49,8 +55,24 @@ class ExportTask extends Model
         ];
     }
 
+    public function analyticsStoreId(): ?int
+    {
+        return ($this->parameters['scope_kind'] ?? null) === 'consolidated' ? null : $this->store_id;
+    }
+
     public function requestedBy(): BelongsTo
     {
         return $this->belongsToUser('requested_by')->withTrashed();
+    }
+
+    public function canBeProcessed(int $tenantId, ?int $storeId): bool
+    {
+        if ($this->tenant_id !== $tenantId || $this->store_id !== $storeId) {
+            return false;
+        }
+
+        $actor = $this->belongsToUser('requested_by')->first();
+
+        return $actor instanceof Authenticatable && Gate::forUser($actor)->allows('view', $this);
     }
 }

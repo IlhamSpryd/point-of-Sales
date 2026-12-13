@@ -30,7 +30,7 @@ Route::post('/midtrans/notification', [MidtransNotificationController::class, 'h
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->group(function () {
     // Kasir POS & Waiter Order Terminal
-    Route::middleware('role:Owner,Manager,Kasir,Waiter')->group(function () {
+    Route::middleware('ability:sales.pos.enter')->group(function () {
         Route::get('/transaction', CreateOrder::class)->name('transaction.create');
         Route::redirect('/kasir', '/transaction', 301);
         Route::post('/transaction', [TransactionController::class, 'store'])->name('transaction.store');
@@ -46,12 +46,12 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
     });
 
     // Dapur (KDS)
-    Route::middleware(['role:Owner,Manager,Kasir,Barista,Waiter,Cook', 'vertical:fnb'])->group(function () {
+    Route::middleware(['ability:sales.kds.enter', 'vertical:fnb'])->group(function () {
         Route::get('/kds', Board::class)->name('kds.index');
     });
 
     // Shift Kasir
-    Route::middleware('role:Owner,Manager,Kasir,Supervisor')->group(function () {
+    Route::middleware('ability:sales.shifts.enter')->group(function () {
         Route::get('/shifts', [ShiftController::class, 'index'])->name('shifts.index');
         Route::post('/shifts/open', [ShiftController::class, 'open'])->name('shifts.open');
         Route::post('/shifts/{shift}/close', [ShiftController::class, 'close'])->name('shifts.close');
@@ -66,18 +66,19 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
     // Riwayat Pesanan — Waiter (Order-Only mode, OQ-09) sees history but is
     // excluded from void/return: those are segregated duties handled by the
     // OrderPolicy and by the dedicated role groups below.
-    Route::middleware('role:Owner,Manager,Kasir,Waiter,Supervisor')->group(function () {
+    Route::middleware('ability:sales.history.enter')->group(function () {
         Route::get('/orders', [TransactionController::class, 'index'])->name('orders.index');
         Route::get('/orders/{orderNumber}', [TransactionController::class, 'show'])->name('orders.show');
+        Route::post('/orders/{orderNumber}/handover', [TransactionController::class, 'confirmHandover'])->name('orders.confirm-handover');
     });
 
-    Route::middleware('role:Owner,Manager,Kasir,Supervisor')->group(function () {
+    Route::middleware('ability:sales.order_corrections.enter')->group(function () {
         Route::post('/orders/{orderNumber}/void', [TransactionController::class, 'void'])->name('orders.void');
         Route::post('/orders/{orderNumber}/return', [TransactionController::class, 'returnAndRefund'])->name('orders.return');
     });
 
     // Meja Resto & QR Token (POS / Dine-In Tables)
-    Route::middleware(['role:Owner,Manager', 'vertical:fnb', 'enforce.entitlement:table_management'])->group(function () {
+    Route::middleware(['ability:sales.tables.enter', 'vertical:fnb', 'enforce.entitlement:table_management'])->group(function () {
         Route::post('tables/{table}/rotate-qr', [TableController::class, 'rotateQr'])->name('tables.rotate-qr');
         Route::post('tables/{table}/release', [TableController::class, 'release'])->name('tables.release');
         Route::post('tables/{table}/regenerate-token', [TableController::class, 'regenerateToken'])->name('tables.regenerate-token');
@@ -87,7 +88,7 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
     });
 
     // Channel Mapping Manager (Omnichannel)
-    Route::middleware(['role:Owner,Admin,Manager', 'enforce.entitlement:omnichannel'])->group(function () {
+    Route::middleware(['ability:integration.channels.enter', 'enforce.entitlement:omnichannel'])->group(function () {
         Route::get('/integrations/channel-mapping', ChannelMappingManager::class)->name('integrations.channel-mapping');
         Route::get('/integrations/ofd-channels', \App\Livewire\Integration\OfdChannelConfigManager::class)
             ->middleware('vertical:fnb')
@@ -95,7 +96,7 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
     });
 
     // B2B Sales, Quotations, Sales Orders & Accounts Receivable (AR)
-    Route::middleware('role:Owner,Manager,Sales,Admin,Finance')->group(function () {
+    Route::middleware('ability:sales.b2b.enter')->group(function () {
         Route::get('/sales/quotations', QuotationManager::class)->name('sales.quotations.index');
         Route::get('/sales/orders', SalesOrderManager::class)->name('sales.orders.index');
         Route::get('/sales/invoices', AccountsReceivableManager::class)->name('sales.invoices.index');

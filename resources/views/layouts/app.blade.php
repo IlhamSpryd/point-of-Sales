@@ -163,7 +163,7 @@
         <div class="flex-1 flex flex-col h-full overflow-hidden transition-all duration-300 bg-chrome-surface" id="main-wrapper">
 
             <!-- Sticky h-14 Top Navbar (Clean Executive Layout, 56px) -->
-            <header class="h-14 shrink-0 bg-chrome-surface text-foreground flex items-center justify-between px-5 z-30 sticky top-0 select-none">
+            <header class="h-14 shrink-0 bg-chrome-surface text-foreground flex items-center justify-between gap-2 px-2 sm:px-5 z-30 sticky top-0 select-none">
                 
                 <!-- Left: Mobile Drawer Trigger + Active Branch & Context Breadcrumbs -->
                 <div class="flex items-center gap-3 min-w-0">
@@ -173,63 +173,31 @@
                     </button>
 
                     {{-- Branch Switcher (Top Navbar, ghost control) --}}
-                    <x-branch-switcher :dark="true" align="left" />
+                    <div class="min-w-0">
+                        <span class="sr-only sm:not-sr-only sm:block text-[11px] leading-tight text-muted-foreground">Cabang kerja</span>
+                        <x-branch-switcher :dark="true" align="left" />
+                    </div>
+
+                    @if (request()->routeIs('dashboard'))
+                        <div x-data="{ scope: document.querySelector('[data-dashboard-report-scope]')?.dataset.dashboardReportScope || '' }"
+                             @dashboard-report-scope.window="scope = $event.detail.scope"
+                             x-cloak x-show="scope" class="hidden xl:block shrink-0 border-s border-border ps-3">
+                            <span class="block text-[11px] leading-tight text-muted-foreground">Cakupan laporan</span>
+                            <span class="block max-w-48 truncate text-xs font-medium" data-dashboard-nav-scope x-text="scope"></span>
+                        </div>
+                    @endif
 
                     {{-- Hairline divider --}}
                     <div class="hidden sm:block h-4 w-px bg-border shrink-0"></div>
 
                     {{-- Context-Aware Breadcrumbs (Tier 1 ERP Wayfinding) --}}
-                    <x-erp.context-breadcrumbs />
+                    <div class="hidden lg:block min-w-0"><x-erp.context-breadcrumbs /></div>
                 </div>
 
                 <!-- Right: Utilities, Search & Notifications -->
                 <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
                     {{-- Sleek Command Palette Search (Cmd+K) --}}
                     <x-ui.header-search />
-
-                    {{-- Authorized Role Perspective Selector (Gated by AbilityEvaluator) --}}
-                    @if(request()->routeIs('dashboard*'))
-                        @php
-                            /** @var \App\Platform\Authorization\AbilityEvaluator $abilityEvaluator */
-                            $abilityEvaluator = app(\App\Platform\Authorization\AbilityEvaluator::class);
-                            $currentUser = auth()->user();
-                            $perspectives = [];
-                            if ($currentUser) {
-                                $isOwnerOrAdmin = in_array($currentUser->role?->name, ['Owner', 'Superadmin', 'Administrator'], true)
-                                     || (bool) ($currentUser->role?->is_admin ?? false)
-                                     || $currentUser->canViewConsolidatedStores();
-                                if ($isOwnerOrAdmin || $abilityEvaluator->can($currentUser, 'dashboard.scope.all_stores') || $abilityEvaluator->can($currentUser, 'dashboard.view')) {
-                                    $perspectives['executive'] = 'Executive / Owner';
-                                }
-                                if ($isOwnerOrAdmin || $abilityEvaluator->can($currentUser, 'dashboard.perspective.branch_ops') || in_array($currentUser->role?->name, ['Manager'], true)) {
-                                    $perspectives['branch_ops'] = 'Branch Ops';
-                                }
-                                if ($isOwnerOrAdmin || $abilityEvaluator->can($currentUser, 'dashboard.perspective.cashier') || in_array($currentUser->role?->name, ['Cashier', 'Kasir'], true)) {
-                                    $perspectives['cashier_workspace'] = 'Cashier / Shift';
-                                }
-                                if ($isOwnerOrAdmin || $abilityEvaluator->can($currentUser, 'dashboard.perspective.inventory') || (bool) $currentUser->hasPermission('inventory.view')) {
-                                    $perspectives['inventory'] = 'Inventory Control';
-                                }
-                                if ($isOwnerOrAdmin || $abilityEvaluator->can($currentUser, 'dashboard.perspective.finance') || (bool) $currentUser->hasPermission('finance.view')) {
-                                    $perspectives['finance'] = 'Finance & GL';
-                                }
-                            }
-                            $currentView = request()->query('view', $activeArchetype ?? 'executive');
-                        @endphp
-                        @if(count($perspectives) > 1)
-                            <div class="relative hidden sm:block">
-                                <select aria-label="Switch dashboard role view"
-                                    onchange="if (window.Livewire && typeof window.Livewire.navigate === 'function') { window.Livewire.navigate(this.value); } else { window.location.href = this.value; }"
-                                    class="h-8 px-2.5 rounded-lg bg-secondary border border-border text-foreground text-xs font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-ring">
-                                    @foreach($perspectives as $key => $label)
-                                        <option value="{{ route('dashboard', array_merge(request()->query(), ['view' => $key])) }}" {{ $currentView === $key ? 'selected' : '' }}>
-                                            {{ $label }}
-                                        </option>
-                                    @endforeach
-                                </select>
-                            </div>
-                        @endif
-                    @endif
 
                     {{-- Hairline divider --}}
                     <div class="h-4 w-px bg-border shrink-0"></div>

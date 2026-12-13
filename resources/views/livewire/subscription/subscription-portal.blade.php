@@ -60,59 +60,32 @@
 
     <!-- Usage Quota Meters Grid -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <!-- Stores Meter -->
-        <div class="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-3">
-            <div class="flex justify-between items-center">
-                <span class="text-sm font-semibold text-foreground flex items-center gap-2">
-                    <span class="material-symbols-rounded text-primary text-[20px]">storefront</span>
-                    Physical Stores
-                </span>
-                <span class="text-xs font-bold text-foreground">{{ $storeUsage['used'] }} / {{ $storeUsage['limit'] >= 1000 ? 'Unlimited' : $storeUsage['limit'] }}</span>
+        @foreach ([
+            ['Physical Stores', 'storefront', $storeUsage, 'Outlets & physical operational branches.'],
+            ['POS Registers', 'point_of_sale', $deviceUsage, 'Highest register count in any outlet; limit applies per outlet.'],
+            ['Staff & Users', 'group', $userUsage, 'Existing user accounts against the staff invitation limit. Pending invitations are not user accounts.'],
+        ] as [$label, $icon, $usage, $description])
+            @php
+                $limit = $usage['limit'];
+                $used = $usage['used'];
+                $unlimited = $limit === PHP_INT_MAX;
+            @endphp
+            <div class="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-3">
+                <div class="flex flex-wrap justify-between items-center gap-2">
+                    <span class="text-sm font-semibold text-foreground flex items-center gap-2">
+                        <span class="material-symbols-rounded text-primary text-xl" aria-hidden="true">{{ $icon }}</span>
+                        {{ $label }}
+                    </span>
+                    <span class="text-xs font-bold text-foreground tabular-nums">{{ $used }} / {{ $unlimited ? 'Unlimited' : $limit }}</span>
+                </div>
+                @if (!$unlimited && $limit > 0)
+                    <meter aria-label="{{ $label }}" aria-valuetext="{{ $used }} used out of {{ $limit }}"
+                        min="0" max="{{ $limit }}" value="{{ min($used, $limit) }}" class="block h-2.5 w-full accent-primary">
+                    </meter>
+                @endif
+                <p class="text-xs text-muted-foreground">{{ $description }}</p>
             </div>
-            <div class="w-full bg-muted rounded-full h-2.5 overflow-hidden">
-                @php
-                    $pct = $storeUsage['limit'] > 0 && $storeUsage['limit'] < 1000 ? min(100, round(($storeUsage['used'] / $storeUsage['limit']) * 100)) : 15;
-                @endphp
-                <div class="bg-primary h-2.5 rounded-full" style="width: {{ $pct }}%"></div>
-            </div>
-            <p class="text-xs text-muted-foreground">Outlets & physical operational branches.</p>
-        </div>
-
-        <!-- POS Devices Meter -->
-        <div class="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-3">
-            <div class="flex justify-between items-center">
-                <span class="text-sm font-semibold text-foreground flex items-center gap-2">
-                    <span class="material-symbols-rounded text-primary text-[20px]">point_of_sale</span>
-                    POS Registers
-                </span>
-                <span class="text-xs font-bold text-foreground">{{ $deviceUsage['used'] }} / {{ $deviceUsage['limit'] >= 1000 ? 'Unlimited' : $deviceUsage['limit'] }}</span>
-            </div>
-            <div class="w-full bg-muted rounded-full h-2.5 overflow-hidden">
-                @php
-                    $pct = $deviceUsage['limit'] > 0 && $deviceUsage['limit'] < 1000 ? min(100, round(($deviceUsage['used'] / $deviceUsage['limit']) * 100)) : 20;
-                @endphp
-                <div class="bg-primary h-2.5 rounded-full" style="width: {{ $pct }}%"></div>
-            </div>
-            <p class="text-xs text-muted-foreground">Active cashier machines and frontline terminals.</p>
-        </div>
-
-        <!-- Users Meter -->
-        <div class="bg-card rounded-2xl border border-border p-5 shadow-sm space-y-3">
-            <div class="flex justify-between items-center">
-                <span class="text-sm font-semibold text-foreground flex items-center gap-2">
-                    <span class="material-symbols-rounded text-primary text-[20px]">group</span>
-                    Staff & Users
-                </span>
-                <span class="text-xs font-bold text-foreground">{{ $userUsage['used'] }} / {{ $userUsage['limit'] >= 1000 ? 'Unlimited' : $userUsage['limit'] }}</span>
-            </div>
-            <div class="w-full bg-muted rounded-full h-2.5 overflow-hidden">
-                @php
-                    $pct = $userUsage['limit'] > 0 && $userUsage['limit'] < 1000 ? min(100, round(($userUsage['used'] / $userUsage['limit']) * 100)) : 25;
-                @endphp
-                <div class="bg-primary h-2.5 rounded-full" style="width: {{ $pct }}%"></div>
-            </div>
-            <p class="text-xs text-muted-foreground">Employee logins and managerial accounts.</p>
-        </div>
+        @endforeach
     </div>
 
     <!-- Upgrade Modal -->
@@ -136,16 +109,17 @@
                 <div class="space-y-3">
                     <label class="block text-xs font-semibold text-foreground">Select Target Tier</label>
                     @foreach ($allPlans as $plan)
-                        <div wire:key="plan-{{ $plan->id ?? $loop->index }}" wire:click="$set('selectedPlanId', {{ $plan->id }})"
-                            class="p-4 rounded-xl border cursor-pointer transition-all {{ $selectedPlanId === $plan->id ? 'border-primary bg-primary/5 ring-2 ring-primary/20' : 'border-border bg-card hover:border-primary/50' }}">
-                            <div class="flex justify-between items-center">
-                                <div>
-                                    <h4 class="font-bold text-foreground text-sm">{{ $plan->name }}</h4>
-                                    <p class="text-xs text-muted-foreground">{{ $plan->description ?? 'Enterprise-grade features' }}</p>
-                                </div>
+                        <button type="button" wire:key="plan-{{ $plan->id ?? $loop->index }}" wire:click="$set('selectedPlanId', {{ $plan->id }})"
+                            aria-pressed="{{ $selectedPlanId === $plan->id ? 'true' : 'false' }}"
+                            class="w-full p-4 text-left rounded-xl border cursor-pointer transition-all focus-visible:ring-2 focus-visible:ring-ring {{ $selectedPlanId === $plan->id ? 'border-primary bg-primary/5 ring-2 ring-primary/20' : 'border-border bg-card hover:border-primary/50' }}">
+                            <span class="flex justify-between items-center">
+                                <span>
+                                    <span class="block font-bold text-foreground text-sm">{{ $plan->name }}</span>
+                                    <span class="block text-xs text-muted-foreground">{{ $plan->description ?? 'Enterprise-grade features' }}</span>
+                                </span>
                                 <span class="text-sm font-bold text-foreground">Rp {{ number_format((float) $plan->price, 0, ',', '.') }}/mo</span>
-                            </div>
-                        </div>
+                            </span>
+                        </button>
                     @endforeach
                 </div>
             </div>

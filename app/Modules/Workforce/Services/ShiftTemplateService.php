@@ -8,6 +8,7 @@ use App\Modules\Organization\Models\Store;
 use App\Modules\Workforce\Models\ShiftTemplate;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use InvalidArgumentException;
 
 class ShiftTemplateService
@@ -30,8 +31,26 @@ class ShiftTemplateService
      */
     public function createShiftTemplate(array $data): ShiftTemplate
     {
-        // Validasi store
-        Store::where('tenant_id', $data['tenant_id'])->findOrFail($data['store_id']);
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($data);
+
+        // Cross-tenant store references surface as a fail-closed ModelNotFound (contract preserved).
+        try {
+            $resolvedStoreId = app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data);
+        } catch (\DomainException $e) {
+            throw (new ModelNotFoundException)->setModel(Store::class);
+        }
+
+        if ($resolvedStoreId === null) {
+            throw new InvalidArgumentException('Store context wajib ditentukan untuk membuat template shift.');
+        }
+
+        // Validasi store terhadap tenant yang terotorisasi (fail-closed ModelNotFound contract)
+        $store = Store::where('tenant_id', $tenantId)->find($resolvedStoreId);
+        if ($store === null) {
+            throw (new ModelNotFoundException)->setModel(Store::class, [$resolvedStoreId]);
+        }
+
+        $storeId = (int) $store->id;
 
         $startTime = substr($data['start_time'], 0, 5);
         $endTime = substr($data['end_time'], 0, 5);
@@ -57,8 +76,8 @@ class ShiftTemplateService
         }
 
         // Cek keunikan shift_code per store
-        $exists = ShiftTemplate::where('tenant_id', $data['tenant_id'])
-            ->where('store_id', $data['store_id'])
+        $exists = ShiftTemplate::where('tenant_id', $tenantId)
+            ->where('store_id', $storeId)
             ->where('shift_code', $data['shift_code'])
             ->exists();
 
@@ -68,8 +87,8 @@ class ShiftTemplateService
 
         /** @var ShiftTemplate $template */
         $template = ShiftTemplate::create([
-            'tenant_id' => $data['tenant_id'],
-            'store_id' => $data['store_id'],
+            'tenant_id' => $tenantId,
+            'store_id' => $storeId,
             'shift_code' => strtoupper($data['shift_code']),
             'name' => $data['name'],
             'start_time' => $startTime,

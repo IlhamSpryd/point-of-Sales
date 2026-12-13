@@ -308,7 +308,7 @@ class Wave9WorkforcePayrollIntegrityTest extends TestCase
         // Ada item TAX_PPH21_REFUND
         $refundItem = collect($result->items)->firstWhere('componentCode', 'TAX_PPH21_REFUND');
         $this->assertNotNull($refundItem);
-        $this->assertEquals(abs($result->taxPph21Deducted), $refundItem->amount);
+        $this->assertSame(0, bccomp(bcsub('0', $result->taxPph21Deducted, 2), $refundItem->amount, 2));
     }
 
     /**

@@ -26,6 +26,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property int $tenant_id
  * @property int $store_id
  * @property int $customer_id
+ * @property CreditNoteStatusEnum $status
  * @property int|null $order_return_id
  * @property int|null $origin_customer_invoice_id
  * @property int|null $origin_order_id

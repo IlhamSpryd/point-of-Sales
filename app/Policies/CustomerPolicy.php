@@ -98,6 +98,12 @@ class CustomerPolicy
                 || (bool) $user->role?->is_admin);
     }
 
+    public function viewConsolidatedStatement(User $user, Customer $customer): bool
+    {
+        return $user->is_active && $user->canViewConsolidatedStores()
+            && $this->view($user, $customer) && $this->viewCredit($user, $customer);
+    }
+
     public function manageCreditLimit(User $user, Customer $customer): bool
     {
         if ($user->role?->name === 'Sales') {

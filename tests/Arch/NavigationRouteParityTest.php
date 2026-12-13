@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Arch;
 
+use App\Platform\Authorization\AbilityRegistry;
 use App\Platform\Navigation\NavigationNode;
 use App\Platform\Navigation\NavigationRegistry;
 use Illuminate\Routing\Route as IlluminateRoute;
@@ -47,6 +48,7 @@ class NavigationRouteParityTest extends TestCase
         'password.confirm',
         'verification.notice',
         'verification.verify',
+        'finance.return-evidence.index', // Linked from the Finance overview for authorized reviewers.
 
         // Guest auth & invitations
         'login',
@@ -304,14 +306,11 @@ class NavigationRouteParityTest extends TestCase
                         $verticals[] = $trimmed;
                     }
                 }
-            } elseif (str_starts_with($middleware, 'role:')) {
-                $parts = explode(',', substr($middleware, strlen('role:')));
-                foreach ($parts as $part) {
-                    $trimmed = trim($part);
-                    if ($trimmed !== '') {
-                        $roles[] = $trimmed;
-                    }
-                }
+            } elseif (str_starts_with($middleware, 'ability:')) {
+                $ability = substr($middleware, strlen('ability:'));
+                $grants = app(AbilityRegistry::class)->routeRoles($ability);
+                self::assertNotNull($grants, "Unregistered route ability [{$ability}].");
+                array_push($roles, ...$grants);
             }
         }
 

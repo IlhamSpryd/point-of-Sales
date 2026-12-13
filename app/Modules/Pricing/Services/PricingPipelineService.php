@@ -86,8 +86,11 @@ class PricingPipelineService
      */
     public function calculate(array $input): array
     {
-        $tenantId = (int) $input['tenant_id'];
-        $storeId = (int) $input['store_id'];
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($input);
+        $storeId = app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($input);
+        if ($storeId === null) {
+            throw new \DomainException('Store context is required to calculate pricing.');
+        }
         $productId = (int) $input['product_id'];
         $variantId = isset($input['variant_id']) ? (int) $input['variant_id'] : null;
         $quantity = (float) $input['quantity'];

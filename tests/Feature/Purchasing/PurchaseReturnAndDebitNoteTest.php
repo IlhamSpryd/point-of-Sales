@@ -288,7 +288,7 @@ class PurchaseReturnAndDebitNoteTest extends TestCase
             ->where('product_id', $this->product->id)
             ->first();
         $this->assertNotNull($balance);
-        $this->assertEquals('100.0000', (string) $balance->quantity);
+        $this->assertSame('100.000000', (string) $balance->quantity);
 
         // 2. Buat draf retur 40 unit
         $ret = $this->returnService->createPurchaseReturn(
@@ -318,7 +318,7 @@ class PurchaseReturnAndDebitNoteTest extends TestCase
 
         // Verifikasi saldo M4 berkurang secara akurat (100 - 40 = 60)
         $balance->refresh();
-        $this->assertEquals('60.0000', (string) $balance->quantity);
+        $this->assertSame('60.000000', (string) $balance->quantity);
 
         // Verifikasi histori GRN tidak terhapus dan tetap posted
         $grn->refresh();
@@ -387,7 +387,7 @@ class PurchaseReturnAndDebitNoteTest extends TestCase
         $this->assertEquals(PurchaseReturnStatusEnum::Draft, $ret->status);
 
         $balance->refresh();
-        $this->assertEquals('2.0000', (string) $balance->quantity);
+        $this->assertSame('2.000000', (string) $balance->quantity);
     }
 
     /**

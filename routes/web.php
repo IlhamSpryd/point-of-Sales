@@ -154,7 +154,7 @@ Route::get('/metrics', [\App\Http\Controllers\Observability\MetricsController::c
 
 // Enterprise Workflow & Governance Approvals (EXT-04, ADR-110, OQ-10)
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->group(function () {
-    Route::middleware('role:Owner,Manager,Supervisor')->group(function () {
+    Route::middleware('ability:dashboard.executive.enter')->group(function () {
         Route::get('/workflow/approvals', \App\Livewire\Workflow\UnifiedApprovalInbox::class)->name('erp.workflow.approvals');
     });
 });

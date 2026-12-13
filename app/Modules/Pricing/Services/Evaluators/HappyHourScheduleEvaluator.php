@@ -76,7 +76,7 @@ class HappyHourScheduleEvaluator extends BasePromotionEvaluator
                             ruleId: (int) $rule->id,
                             rewardId: (int) $reward->id,
                             type: $campaign->type,
-                            discountAmount: $discount,
+                            discountAmount: bcadd((string) $discount, '0', 2),
                             targetLineIndex: null,
                             description: "Happy Hour: {$campaign->name}",
                             meta: ['scope' => 'ORDER']
@@ -95,7 +95,7 @@ class HappyHourScheduleEvaluator extends BasePromotionEvaluator
                                 ruleId: (int) $rule->id,
                                 rewardId: (int) $reward->id,
                                 type: $campaign->type,
-                                discountAmount: $discount,
+                                discountAmount: bcadd((string) $discount, '0', 2),
                                 targetLineIndex: $lineIdx,
                                 description: "Happy Hour: {$campaign->name} pada Item",
                                 meta: ['scope' => 'ITEM', 'line_index' => $lineIdx]
@@ -109,17 +109,20 @@ class HappyHourScheduleEvaluator extends BasePromotionEvaluator
         return $applied;
     }
 
-    private function calculateDiscountAmount(PromotionReward $reward, float $baseAmount): float
+    private function calculateDiscountAmount(PromotionReward $reward, string|int|float $baseAmount): string
     {
-        $discount = 0.0;
+        $base = bcadd((string) $baseAmount, '0', 2);
+        $discount = '0.00';
 
         if ($reward->reward_type === PromotionReward::REWARD_PERCENTAGE_DISCOUNT && $reward->discount_percentage !== null) {
-            $discount = round($baseAmount * ((float) $reward->discount_percentage / 100), 2);
-            if ($reward->max_discount_amount !== null && (float) $reward->max_discount_amount > 0) {
-                $discount = min($discount, (float) $reward->max_discount_amount);
+            $discount = bcadd(bcdiv(bcmul($base, bcadd((string) $reward->discount_percentage, '0', 4), 6), '100', 6), '0', 2);
+            if ($reward->max_discount_amount !== null && bccomp((string) $reward->max_discount_amount, '0', 2) > 0
+                && bccomp($discount, (string) $reward->max_discount_amount, 2) > 0) {
+                $discount = bcadd((string) $reward->max_discount_amount, '0', 2);
             }
         } elseif ($reward->reward_type === PromotionReward::REWARD_FIXED_AMOUNT_DISCOUNT && $reward->discount_fixed_amount !== null) {
-            $discount = min($baseAmount, (float) $reward->discount_fixed_amount);
+            $fixed = bcadd((string) $reward->discount_fixed_amount, '0', 2);
+            $discount = bccomp($base, $fixed, 2) < 0 ? $base : $fixed;
         }
 
         return $discount;

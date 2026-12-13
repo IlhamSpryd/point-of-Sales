@@ -189,7 +189,7 @@ class DashboardServicesTest extends TestCase
         $this->assertSame('0.00', $kpis['cash_collected']);
         $this->assertSame('0.00', $kpis['cogs']);
         $this->assertSame('0.00', $kpis['gross_profit']);
-        $this->assertSame('0.00', $kpis['gross_margin_pct']);
+        $this->assertNull($kpis['gross_margin_pct']);
         $this->assertCount(7, $kpis['sparklines']['net_revenue']);
         $this->assertSame(0.0, $kpis['sparklines']['net_revenue'][0]);
     }
@@ -446,7 +446,7 @@ class DashboardServicesTest extends TestCase
         $this->assertArrayHasKey('branchRanking', $metrics);
         $this->assertArrayHasKey('chartOptions', $metrics);
         $this->assertTrue($metrics['is_consolidated']);
-        $this->assertTrue($metrics['has_profit_margin_permission']);
+        $this->assertFalse($metrics['has_profit_margin_permission']);
 
         // Manager tanpa izin konsolidasi dikunci ke tokonya sendiri
         $this->actingAs($this->manager);
@@ -464,6 +464,7 @@ class DashboardServicesTest extends TestCase
             'store_id' => $this->store1->id,
             'user_id' => $this->owner->id,
             'opening_balance' => 100000,
+            'opened_at' => now()->utc(),
             'status' => 'open',
             'created_at' => now(),
             'updated_at' => now(),
@@ -471,17 +472,17 @@ class DashboardServicesTest extends TestCase
 
         $glIndicatorPending = $this->executiveService->computeGlTrustIndicator($this->tenant->id, $this->store1->id);
         $this->assertSame('audit_pending', $glIndicatorPending['status_state']);
-        $this->assertSame('Audit Pending', $glIndicatorPending['status_badge']);
+        $this->assertSame('Belum lengkap', $glIndicatorPending['status_badge']);
         $this->assertGreaterThan(0, $glIndicatorPending['unclosed_shifts']);
         $this->assertFalse($glIndicatorPending['is_reconciled']);
 
-        // 2. Semua shift ditutup => reconciled
+        // 2. Shift ditutup tanpa jurnal penjualan tidak membuktikan rekonsiliasi.
         DB::table('shifts')->where('tenant_id', $this->tenant->id)->update(['closed_at' => now()]);
-        $glIndicatorReconciled = $this->executiveService->computeGlTrustIndicator($this->tenant->id, $this->store1->id);
-        $this->assertSame('reconciled', $glIndicatorReconciled['status_state']);
-        $this->assertSame('100% Reconciled', $glIndicatorReconciled['status_badge']);
-        $this->assertSame(0, $glIndicatorReconciled['unclosed_shifts']);
-        $this->assertTrue($glIndicatorReconciled['is_reconciled']);
+        $glIndicatorUnavailable = $this->executiveService->computeGlTrustIndicator($this->tenant->id, $this->store1->id);
+        $this->assertSame('unavailable', $glIndicatorUnavailable['status_state']);
+        $this->assertNull($glIndicatorUnavailable['reconciliation_variance']);
+        $this->assertSame(0, $glIndicatorUnavailable['unclosed_shifts']);
+        $this->assertFalse($glIndicatorUnavailable['is_reconciled']);
     }
 
     public function test_executive_dashboard_service_cache_and_invalidation(): void

@@ -30,10 +30,7 @@ class TaxLedgerService
      */
     public function recordTaxEntry(array $data, ?TenantActorInterface $actor = null): TaxLedgerEntry
     {
-        $tenantId = (int) ($data['tenant_id'] ?? ($actor ? $actor->getTenantId() : 0));
-        if ($tenantId <= 0) {
-            throw new DomainException('Tenant ID wajib ditentukan.');
-        }
+        $tenantId = app(\App\Platform\Tenancy\TenantContextResolver::class)->tenantId($data, $actor);
 
         return app(TenantContext::class)->runAs($tenantId, app(TenantContext::class)->getStoreId(), function () use ($data, $tenantId): TaxLedgerEntry {
             $taxCodeId = (int) ($data['tax_code_id'] ?? 0);

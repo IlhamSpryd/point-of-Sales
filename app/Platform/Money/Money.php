@@ -37,16 +37,55 @@ final readonly class Money implements JsonSerializable, Stringable
 
     /**
      * Create Money from a decimal string, integer, or float representation.
+     *
+     * Pure-string conversion — no IEEE-754 cast — so `0.1 + 0.2` style drift can never enter the
+     * ledger through the value object (ADR-106).
      */
     public static function fromDecimal(string|int|float $amount, string $currency = 'IDR', int $scale = 2): self
     {
         $currency = strtoupper(trim($currency));
-        $strAmount = is_float($amount) ? sprintf('%.'.$scale.'f', $amount) : trim((string) $amount);
+        $strAmount = is_float($amount)
+            ? self::floatToString($amount, $scale + 2)
+            : trim((string) $amount);
+
+        if ($strAmount === '' || ! is_numeric($strAmount)) {
+            throw new InvalidArgumentException("Invalid monetary amount: '{$strAmount}'.");
+        }
+
         $multiplier = (string) (10 ** $scale);
-        $minorScaled = bcmul($strAmount, $multiplier, 4);
-        $minor = (int) round((float) $minorScaled, 0, PHP_ROUND_HALF_UP);
+        $minorScaled = bcmul($strAmount, $multiplier, $scale);
+        $minor = (int) self::roundHalfUpToInteger($minorScaled);
 
         return new self($minor, $currency);
+    }
+
+    /**
+     * Convert a float to a fixed-point decimal string without relying on sprintf's locale/binary quirks.
+     */
+    private static function floatToString(float $amount, int $precision): string
+    {
+        return number_format($amount, $precision, '.', '');
+    }
+
+    /**
+     * Half-up round a decimal string to an integer amount using string arithmetic only.
+     */
+    private static function roundHalfUpToInteger(string $decimal): string
+    {
+        $decimal = trim($decimal);
+        $negative = str_starts_with($decimal, '-');
+        $abs = $negative ? substr($decimal, 1) : $decimal;
+
+        [$integer, $fraction] = array_pad(explode('.', $abs, 2), 2, '');
+
+        if ($fraction === '') {
+            return ($negative ? '-' : '').$integer;
+        }
+
+        $firstFractionDigit = (int) $fraction[0];
+        $rounded = $firstFractionDigit >= 5 ? bcadd($integer, '1', 0) : $integer;
+
+        return ($negative ? '-' : '').$rounded;
     }
 
     /**
@@ -75,7 +114,7 @@ final readonly class Money implements JsonSerializable, Stringable
     {
         $strFactor = trim((string) $factor);
         $product = bcmul((string) $this->minor, $strFactor, 4);
-        $rounded = (int) round((float) $product, 0, PHP_ROUND_HALF_UP);
+        $rounded = (int) self::roundHalfUpToInteger($product);
 
         return new self($rounded, $this->currency);
     }
@@ -143,13 +182,21 @@ final readonly class Money implements JsonSerializable, Stringable
 
     public function format(): string
     {
-        $major = $this->minor / 100;
+        $sign = $this->minor < 0 ? '-' : '';
+        $abs = (string) abs($this->minor);
+        $major = strlen($abs) > 2 ? substr($abs, 0, -2) : '0';
+        $trimmed = ltrim($major, '0');
+        $major = $trimmed === '' ? '0' : $trimmed;
+        $grouped = strrev(implode(',', str_split(strrev($major), 3)));
 
         if ($this->currency === 'IDR') {
-            return 'Rp '.number_format($major, 0, ',', '.');
+            // IDR is displayed without decimals, using Indonesian thousand separators.
+            return 'Rp '.$sign.str_replace(',', '.', $grouped);
         }
 
-        return $this->currency.' '.number_format($major, 2, '.', ',');
+        $fraction = str_pad(strlen($abs) > 2 ? substr($abs, -2) : '00', 2, '0', STR_PAD_LEFT);
+
+        return $this->currency.' '.$sign.$grouped.'.'.$fraction;
     }
 
     public function __toString(): string

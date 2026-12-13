@@ -117,7 +117,7 @@ class BundlePackageEvaluator extends BasePromotionEvaluator
                             ruleId: (int) $rule->id,
                             rewardId: (int) $reward->id,
                             type: $campaign->type,
-                            discountAmount: $lineDiscount,
+                            discountAmount: bcadd((string) $lineDiscount, '0', 2),
                             targetLineIndex: $lineIdx,
                             description: "Bundle: {$campaign->name}",
                             meta: [

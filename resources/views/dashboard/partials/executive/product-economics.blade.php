@@ -5,6 +5,7 @@
     $unitEco = $executiveData['product_unit_economics'] ?? [];
     $products = $unitEco['items'] ?? [];
     $totalProducts = $unitEco['total'] ?? count($products);
+    $canViewProductMargin = !empty($executiveData['has_profit_margin_permission']);
     $categories = array_values(array_unique(array_filter(array_column($products, 'category'))));
 @endphp
 
@@ -56,7 +57,7 @@
         <div>
             <h2 class="text-[13.5px] font-semibold text-foreground tracking-[-0.01em]">Product Performance &amp; Unit Economics</h2>
             <p class="text-[11px] text-muted-foreground mt-0.5">
-                Recipe-costed gross profit, margin %, and sales velocity. Klik baris untuk rincian BOM resep.
+                Penjualan per produk setelah diskon, sebelum retur. Laba memakai HPP historis yang tercatat.
             </p>
         </div>
 
@@ -100,6 +101,7 @@
                     <th scope="col" class="py-2 px-2.5 text-right cursor-pointer hover:text-foreground" @click="sortBy('revenue')">
                         Revenue <span x-show="sortField === 'revenue'" x-text="sortAsc ? '↑' : '↓'"></span>
                     </th>
+                    @if ($canViewProductMargin)
                     <th scope="col" class="py-2 px-2.5 text-right">Unit COGS</th>
                     <th scope="col" class="py-2 px-2.5 text-right cursor-pointer hover:text-foreground" @click="sortBy('gross_profit')">
                         Gross Profit <span x-show="sortField === 'gross_profit'" x-text="sortAsc ? '↑' : '↓'"></span>
@@ -107,6 +109,7 @@
                     <th scope="col" class="py-2 px-2.5 text-right cursor-pointer hover:text-foreground" @click="sortBy('margin_pct')">
                         Margin <span x-show="sortField === 'margin_pct'" x-text="sortAsc ? '↑' : '↓'"></span>
                     </th>
+                    @endif
                     <th scope="col" class="py-2 pl-2.5 text-right">Stock</th>
                 </tr>
             </thead>
@@ -119,17 +122,19 @@
                         <td class="py-2 px-2.5 text-muted-foreground" x-text="item.category || item.category_name"></td>
                         <td class="py-2 px-2.5 text-right tabular-nums font-medium text-foreground" x-text="new Intl.NumberFormat('id-ID').format(item.units_sold)"></td>
                         <td class="py-2 px-2.5 text-right tabular-nums font-semibold text-foreground" x-text="'Rp ' + new Intl.NumberFormat('id-ID').format(item.revenue)"></td>
-                        <td class="py-2 px-2.5 text-right tabular-nums text-muted-foreground" x-text="item.unit_cogs_formatted || ('Rp ' + new Intl.NumberFormat('id-ID').format(item.unit_cogs))"></td>
+                        @if ($canViewProductMargin)
+                        <td class="py-2 px-2.5 text-right tabular-nums text-muted-foreground" x-text="item.unit_cogs_formatted"></td>
                         <td class="py-2 px-2.5 text-right tabular-nums font-semibold text-foreground" x-text="item.gross_profit_formatted || ('Rp ' + new Intl.NumberFormat('id-ID').format(item.gross_profit))"></td>
-                        <td class="py-2 px-2.5 text-right tabular-nums font-semibold text-positive" x-text="(item.margin_pct || item.gross_margin_pct || 0).toFixed(1) + '%'"></td>
+                        <td class="py-2 px-2.5 text-right tabular-nums font-semibold" x-text="item.gross_margin_formatted"></td>
+                        @endif
                         <td class="py-2 pl-2.5 text-right tabular-nums font-medium"
-                            :class="item.stock_balance <= 0 ? 'text-destructive font-bold' : (item.stock_balance <= 10 ? 'text-warning font-semibold' : 'text-foreground')"
-                            x-text="item.stock_balance + ' pcs'"></td>
+                            :class="item.stock_balance == null ? 'text-muted-foreground' : (item.stock_balance === 0 ? 'text-destructive font-bold' : (item.stock_balance <= 10 ? 'text-warning font-semibold' : 'text-foreground'))"
+                            x-text="item.stock_balance == null ? 'Saldo belum tersedia' : item.stock_balance + ' pcs'"></td>
                     </tr>
                 </template>
                 <template x-if="filteredItems.length === 0">
                     <tr>
-                        <td colspan="9" class="py-6 text-center text-xs text-muted-foreground">
+                        <td colspan="{{ $canViewProductMargin ? 9 : 6 }}" class="py-6 text-center text-xs text-muted-foreground">
                             No product records matching your search or category filter.
                         </td>
                     </tr>

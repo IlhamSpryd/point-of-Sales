@@ -11,6 +11,7 @@ use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\RoleService;
+use App\Platform\Authorization\AbilityRegistry;
 use App\Platform\Navigation\NavigationNode;
 use App\Platform\Navigation\NavigationRegistry;
 use App\Platform\Navigation\NavigationVisibilityResolver;
@@ -97,8 +98,9 @@ class NavigationGovernanceTest extends TestCase
     /**
      * G-2 (Middleware Parity): Every node's roles declaration aligns with the actual Laravel route middleware.
      */
-    public function test_g2_middleware_parity_node_roles_match_route_role_middleware(): void
+    public function test_g2_middleware_parity_node_roles_match_route_ability(): void
     {
+        $abilities = app(AbilityRegistry::class);
         $mismatches = [];
 
         foreach ([...$this->registry->hubs(), ...$this->registry->pages()] as $node) {
@@ -107,14 +109,17 @@ class NavigationGovernanceTest extends TestCase
             }
 
             $route = Route::getRoutes()->getByName($node->route);
-            $roleMiddleware = collect($route->gatherMiddleware())
-                ->first(fn ($m) => str_starts_with($m, 'role:'));
+            $middleware = collect($route->gatherMiddleware())
+                ->first(fn ($m) => str_starts_with($m, 'ability:'));
 
-            if (! $roleMiddleware) {
+            if ($middleware === null) {
                 continue;
             }
 
-            $routeRoles = collect(explode(',', substr($roleMiddleware, strlen('role:'))))->sort()->values()->all();
+            $ability = substr($middleware, strlen('ability:'));
+            $allowedRoles = $abilities->routeRoles($ability);
+            $this->assertNotNull($allowedRoles, "Route [{$node->route}] declares an unknown ability [{$ability}].");
+            $routeRoles = collect($allowedRoles)->sort()->values()->all();
             $nodeRoles = collect($node->roles)->sort()->values()->all();
 
             if ($routeRoles !== $nodeRoles) {
@@ -131,22 +136,15 @@ class NavigationGovernanceTest extends TestCase
     }
 
     /**
-     * G-3 (Backend Authoritative): RoleMiddleware has zero imports/reads of config('navigation...').
+     * G-3 (Backend Authoritative): Route authorization does not read config('navigation...').
      */
     public function test_g3_backend_authoritative_role_middleware_has_zero_navigation_config_reads(): void
     {
-        $content = File::get(app_path('Http/Middleware/RoleMiddleware.php'));
-
-        $this->assertStringNotContainsString(
-            "config('navigation",
-            $content,
-            "Governance Law G-3 Violated: RoleMiddleware reads config('navigation...')."
-        );
-        $this->assertStringNotContainsString(
-            'config("navigation',
-            $content,
-            'Governance Law G-3 Violated: RoleMiddleware reads config("navigation...").'
-        );
+        foreach (['Http/Middleware/RouteAbilityMiddleware.php', 'Platform/Authorization/RouteAbilityEvaluator.php'] as $path) {
+            $content = File::get(app_path($path));
+            $this->assertStringNotContainsString("config('navigation", $content, "Governance Law G-3 violated in {$path}.");
+            $this->assertStringNotContainsString('config("navigation', $content, "Governance Law G-3 violated in {$path}.");
+        }
 
         // Prove legacy colliding taxonomies are eradicated from config/navigation.php (AC-MNT-01 / Task 5.1)
         $this->assertNull(config('navigation.sections'), 'Governance Law G-3: Legacy navigation.sections must be deleted.');
@@ -219,6 +217,7 @@ class NavigationGovernanceTest extends TestCase
             'analytics.restock-forecasts',
             'exports.status',
             'exports.download',
+            'finance.return-evidence.index', // Contextual link on the Finance overview for authorized reviewers.
             'dashboard.orders.receipt',
             'dashboard.products.recipe-bom',
             'dashboard.api.revenue-series',

@@ -7,8 +7,8 @@ namespace Tests\Feature;
 use App\Core\Context\TenantContext;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
-use App\Modules\Inventory\Models\Ingredient;
-use App\Modules\Inventory\Models\IngredientRestockForecast;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Inventory\Models\StockBalance;
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
@@ -103,24 +103,18 @@ class DashboardV2RedesignTest extends TestCase
             'payment_time' => now(),
         ]);
 
-        $ingredient = Ingredient::create([
+        $product = Product::factory()->create([
             'tenant_id' => $this->tenant->id,
-            'name' => 'Biji Kopi Arabika',
-            'unit' => 'kg',
-            'current_stock' => 2.5,
-            'reorder_level' => 5.0,
-            'cost_per_unit' => 150000,
+            'product_name' => 'Biji Kopi Arabika',
+            'is_active' => true,
         ]);
-
-        IngredientRestockForecast::create([
+        StockBalance::query()->where([
             'tenant_id' => $this->tenant->id,
-            'ingredient_id' => $ingredient->id,
-            'avg_daily_consumption' => 1.2,
-            'projected_days_remaining' => 2.0,
-            'projected_stockout_at' => now()->addDays(2),
-            'suggested_reorder_qty' => 15.0,
-            'trend' => 'increasing',
-            'computed_at' => now(),
+            'store_id' => $this->store1->id,
+            'product_id' => $product->id,
+        ])->update([
+            'quantity' => '2.500000',
+            'min_stock_level' => '5.0000',
         ]);
 
         $response = $this->actingAs($this->ownerUser)
@@ -132,7 +126,9 @@ class DashboardV2RedesignTest extends TestCase
         // Check key UI tokens and texts
         $response->assertSee('Gross Revenue');
         $response->assertSee('Budi');
-        $response->assertSee('Restock Forecast');
+        $response->assertSee('data-dashboard-view="executive"', false);
+        $response->assertSeeText('Saldo inventori saat ini');
+        $response->assertSeeText('Biji Kopi Arabika');
         $response->assertSee('50.000');
         $response->assertSee('Paid');
     }

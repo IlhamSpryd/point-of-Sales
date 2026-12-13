@@ -34,7 +34,12 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property int $tenant_id
  * @property int $store_id
  * @property int $customer_id
+ * @property CustomerInvoiceStatusEnum|null $status
+ * @property Carbon $invoice_date
+ * @property Carbon $due_date
+ * @property Carbon|null $posted_at
  * @property int|null $sales_order_id
+ * @property int|null $company_id
  * @property int|null $order_id
  * @property int|null $gl_journal_entry_id
  * @property int $payment_terms_days
@@ -273,5 +278,47 @@ class CustomerInvoice extends Model implements InvoiceReaderInterface
         $snapshot = $this->customer_snapshot_json;
 
         return is_array($snapshot) && isset($snapshot['address']) ? (string) $snapshot['address'] : null;
+    }
+
+    /**
+     * Flatten this invoice + its lines into the tax export payload contract (ADR-111).
+     *
+     * @param  list<array{product_id: ?int, description: ?string, unit_price: string, quantity: string, discount_amount: string, tax_amount: string}>|null  $lines
+     * @return array{id: int, tenant_id: int, invoice_number: string, invoice_date: mixed, tax_invoice_serial_number: ?string, subtotal: string, tax_amount: string, total_amount: string, status: ?string, customer_name: ?string, customer_tax_id: ?string, customer_address: ?string, lines: list<array{product_id: ?int, description: ?string, unit_price: string, quantity: string, discount_amount: string, tax_amount: string}>}
+     */
+    public function toExportArray(?array $lines = null): array
+    {
+        $this->loadMissing('customer');
+
+        return [
+            'id' => (int) $this->id,
+            'tenant_id' => (int) $this->tenant_id,
+            'invoice_number' => (string) $this->invoice_number,
+            'invoice_date' => $this->invoice_date,
+            'tax_invoice_serial_number' => $this->tax_invoice_serial_number,
+            'subtotal' => (string) $this->subtotal,
+            'tax_amount' => (string) $this->tax_amount,
+            'total_amount' => (string) $this->total_amount,
+            'status' => $this->status?->value,
+            'customer_name' => $this->getCustomerName(),
+            'customer_tax_id' => $this->getCustomerTaxId(),
+            'customer_address' => $this->getCustomerAddress(),
+            'lines' => $lines ?? $this->taxExportLines(),
+        ];
+    }
+
+    /** @return list<array{product_id: ?int, description: ?string, unit_price: string, quantity: string, discount_amount: string, tax_amount: string}> */
+    public function taxExportLines(): array
+    {
+        $this->loadMissing('lines');
+
+        return $this->lines->map(static fn (CustomerInvoiceLine $line): array => [
+            'product_id' => $line->product_id,
+            'description' => $line->description,
+            'unit_price' => (string) $line->unit_price,
+            'quantity' => (string) $line->quantity,
+            'discount_amount' => (string) ($line->discount_amount ?? '0.00'),
+            'tax_amount' => (string) ($line->tax_amount ?? '0.00'),
+        ])->values()->all();
     }
 }

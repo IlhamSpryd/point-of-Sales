@@ -560,7 +560,7 @@ class InventoryLedgerService
                 'order_id' => $orderId,
                 'order_item_id' => $orderItemId,
                 'type' => $type,
-                'quantity' => (int) round((float) $quantity),
+                'quantity' => $quantity,
                 'balance_before' => $balanceBefore,
                 'balance_after' => $balanceAfter,
                 'unit_cost' => $unitCost,

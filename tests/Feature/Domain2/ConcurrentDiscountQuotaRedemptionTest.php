@@ -382,7 +382,8 @@ class ConcurrentDiscountQuotaRedemptionTest extends TestCase
         // Verifikasi kepatuhan terhadap 03_order_totals.sql
         $this->assertEquals(
             (int) $order->order_amount,
-            (int) ($order->subtotal_amount - $order->discount_amount + $order->tax_amount + ($order->service_charge_amount ?? 0))
+            (int) ($order->subtotal_amount - $order->discount_amount + $order->tax_amount
+                + ($order->service_charge_amount ?? 0) + ($order->rounding_adjustment ?? 0))
         );
         $this->assertEquals((int) $order->subtotal_amount, (int) $items->sum('order_subtotal'));
     }

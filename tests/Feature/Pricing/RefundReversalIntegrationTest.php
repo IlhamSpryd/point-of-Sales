@@ -123,6 +123,9 @@ class RefundReversalIntegrationTest extends TestCase
             'is_active' => true,
         ]);
 
+        $this->cashier->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
+        $this->supervisor->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
+
         $this->device = Device::create([
             'tenant_id' => $this->tenant->id,
             'store_id' => $this->store->id,

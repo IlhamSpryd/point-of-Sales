@@ -228,6 +228,11 @@ class PosMidtransEndToEndTest extends TestCase
 
     public function test_cashier_pos_cash_checkout_records_exact_tendered_change_and_renders_dynamic_receipt(): void
     {
+        $company = \App\Modules\Organization\Models\Company::create([
+            'tenant_id' => $this->tenant->id, 'company_code' => 'POS-CHECKOUT', 'company_name' => 'Company at checkout',
+        ]);
+        $this->store->forceFill(['company_id' => $company->id])->save();
+
         // Subtotal: 2 * 40.000 = 80.000, Tax 10% = 8.000, Total = 88.000
         // Cash Tendered = 100.000 -> Change Due = 12.000
         $component = Livewire::actingAs($this->cashier)
@@ -250,6 +255,7 @@ class PosMidtransEndToEndTest extends TestCase
         $component->assertDispatched('transaction-success');
 
         $order = Order::where('idempotency_key', 'idemp-cash-e2e-001')->firstOrFail();
+        $this->assertSame($company->id, $order->company_id);
         $this->assertEquals(OrderStatus::Paid, $order->order_status);
         $this->assertEquals(88000, (int) $order->order_amount);
         $this->assertEquals(100000, (int) $order->cash_received);
@@ -259,6 +265,23 @@ class PosMidtransEndToEndTest extends TestCase
         $this->assertEquals(88000, (int) $payment->amount);
         $this->assertEquals(100000, (int) $payment->amount_tendered);
         $this->assertEquals(12000, (int) $payment->change_amount);
+        $this->assertNotNull($payment->captured_at);
+
+        $this->assertTrue($order->recognition_requires_handover);
+        $this->assertNull($order->control_transferred_at);
+        $this->actingAs($this->cashier)
+            ->get(route('orders.show', $order->order_code))
+            ->assertOk()
+            ->assertSee('Konfirmasi serah terima');
+        $this->actingAs($this->cashier)
+            ->post(route('orders.confirm-handover', $order->order_code))
+            ->assertRedirectToRoute('orders.show', $order->order_code);
+        $transferredAt = $order->fresh()->control_transferred_at;
+        $this->assertNotNull($transferredAt);
+        $this->actingAs($this->cashier)
+            ->post(route('orders.confirm-handover', $order->order_code))
+            ->assertRedirectToRoute('orders.show', $order->order_code);
+        $this->assertTrue($transferredAt->equalTo($order->fresh()->control_transferred_at));
 
         // Verify inventory decremented from 25 -> 23
         $this->assertEquals(23, (int) $this->productCoffee->fresh()->stock);
@@ -316,6 +339,42 @@ class PosMidtransEndToEndTest extends TestCase
         $payment = Payment::where('order_id', $order->id)->firstOrFail();
         $this->assertEquals('card', $payment->payment_method->value);
         $this->assertEquals('BCA-849201', $payment->reference_number);
+    }
+
+    public function test_checkout_includes_item_and_order_discounts_in_the_amount_and_reporting_snapshot(): void
+    {
+        Livewire::actingAs($this->cashier)->test(CreateOrder::class)
+            ->call('setOrderType', 'takeaway')
+            ->call('addToCart', $this->productCoffee->id)
+            ->call('addToCart', $this->productPastry->id)
+            ->call('setItemDiscount', 0, 1000)
+            ->set('manualDiscountAmountInput', 10000)
+            ->set('manualDiscountReason', 'Diskon pesanan fixture')
+            ->call('applyManualDiscount', '654321')
+            ->call('submitOrder', [[
+                'method' => 'cash', 'amount' => 64900, 'amount_tendered' => 100000, 'change_amount' => 35100,
+            ]], 'idemp-item-and-order-discounts')
+            ->assertHasNoErrors()->assertDispatched('transaction-success');
+
+        $order = Order::query()->where('idempotency_key', 'idemp-item-and-order-discounts')->sole();
+        self::assertSame($this->shift->id, $order->shift_id);
+        self::assertSame(70000, (int) $order->subtotal_amount);
+        self::assertSame(11000, (int) $order->discount_amount);
+        self::assertSame(5900, (int) $order->tax_amount);
+        self::assertSame(64900, (int) $order->order_amount);
+        self::assertEquals(1000, $order->orderItems()->sum('item_discount_amount'));
+        self::assertEquals(10000, $order->orderItems()->sum('allocated_order_discount_amount'));
+        self::assertEquals(59000, $order->orderItems()->sum('net_line_total'));
+
+        // A valid checkout retry uses the original order even if the local cart changed.
+        Livewire::actingAs($this->cashier)->test(CreateOrder::class)
+            ->call('setOrderType', 'takeaway')
+            ->call('addToCart', $this->productPastry->id)
+            ->call('submitOrder', [], 'idemp-item-and-order-discounts')
+            ->assertRedirect(route('transaction.receipt', $order->order_code));
+
+        self::assertSame(1, Order::query()->where('idempotency_key', 'idemp-item-and-order-discounts')->count());
+        self::assertEquals(10000, $order->orderItems()->sum('allocated_order_discount_amount'));
     }
 
     public function test_cashier_pos_midtrans_gateway_checkout_settles_via_webhook_and_routes_to_kds(): void

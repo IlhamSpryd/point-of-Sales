@@ -3,8 +3,10 @@
 {{-- ========================================================================= --}}
 @php
     $txData = $executiveData['recent_transactions'] ?? [];
-    $transactions = $txData['items'] ?? [];
-    $totalTx = (int) ($txData['total'] ?? count($transactions));
+    $transactions = array_map(static fn (array $row): array => array_intersect_key($row, array_flip([
+        'id', 'order_code', 'order_date', 'date_time', 'store_name', 'cashier_name', 'customer_name',
+        'payment_method', 'total_formatted', 'status',
+    ])), $txData['items'] ?? []);
 @endphp
 
 <section aria-label="Recent Transactions"
@@ -60,7 +62,7 @@
         <div>
             <h2 class="text-[13.5px] font-semibold text-foreground tracking-[-0.01em]">Recent Transactions</h2>
             <p class="text-[11px] text-muted-foreground mt-0.5">
-                Klik baris transaksi untuk melihat resi digital, detail item, pajak PB1, dan jurnal buku besar.
+                Maksimal 100 transaksi terakhir pada cakupan cabang ini. Filter tanggal tabel berdiri sendiri.
             </p>
         </div>
 
@@ -117,17 +119,16 @@
             </thead>
             <tbody class="divide-y divide-border/60">
                 <template x-for="tx in pagedTx" :key="tx.id">
-                    <tr @click="openReceiptDrawer(tx)"
-                        @keydown.enter="openReceiptDrawer(tx)"
-                        tabindex="0"
-                        role="button"
-                        class="hover:bg-secondary/40 transition-colors cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus:bg-secondary/50">
-                        <td class="py-2 pr-3 font-mono font-semibold text-foreground flex items-center gap-1.5">
-                            <span class="material-symbols-rounded text-sm text-foreground">receipt</span>
-                            <span x-text="tx.order_code"></span>
+                    <tr class="hover:bg-secondary/40">
+                        <td class="pr-3 text-foreground">
+                            <button type="button" @click="openReceiptDrawer(tx)" :aria-label="'Buka struk ' + tx.order_code"
+                                    class="inline-flex min-h-11 items-center gap-1.5 font-mono font-semibold underline focus-visible:ring-2 focus-visible:ring-ring">
+                                <span class="material-symbols-rounded text-sm" aria-hidden="true">receipt</span>
+                                <span x-text="tx.order_code"></span>
+                            </button>
                         </td>
                         <td class="py-2 px-2.5 text-muted-foreground tabular-nums whitespace-nowrap text-[11px]" x-text="tx.date_time || '-'"></td>
-                        <td class="py-2 px-2.5 text-foreground truncate max-w-[120px]" x-text="tx.customer_name || 'Pelanggan Umum'"></td>
+                        <td class="py-2 px-2.5 text-foreground truncate max-w-[120px]" x-text="tx.customer_name ?? '—'"></td>
                         <td class="py-2 px-2.5 text-muted-foreground truncate max-w-[110px]" x-text="tx.cashier_name || 'Kasir'"></td>
                         <td class="py-2 px-2.5 text-foreground truncate max-w-[110px]" x-text="tx.store_name || 'Branch'"></td>
                         <td class="py-2 px-2.5 text-foreground font-mono text-[11px]" x-text="tx.payment_method || 'CASH'"></td>

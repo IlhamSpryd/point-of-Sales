@@ -26,8 +26,8 @@ class MarginProtectionGuard
     /**
      * Validasi margin keuntungan terhadap harga jual akhir.
      *
-     * @param  float|string  $costPrice  Harga Pokok Penjualan (HPP / Standard Cost)
-     * @param  float|string  $finalPrice  Harga jual yang diusulkan setelah diskon
+     * @param  string|int|float  $costPrice  Harga Pokok Penjualan (HPP / Standard Cost)
+     * @param  string|int|float  $finalPrice  Harga jual yang diusulkan setelah diskon
      * @param  string|null  $supervisorPin  PIN otorisasi manajer/supervisor (opsional)
      * @param  float  $minMarginPercent  Ambang batas margin minimum dalam persen (default 5%)
      * @param  int|null  $tenantId  Tenant ID untuk verifikasi supervisor
@@ -36,10 +36,10 @@ class MarginProtectionGuard
      * @throws ValidationException Jika harga di bawah HPP + margin tanpa otorisasi supervisor valid.
      */
     public function validateMargin(
-        float|string $costPrice,
-        float|string $finalPrice,
+        string|int|float $costPrice,
+        string|int|float $finalPrice,
         ?string $supervisorPin = null,
-        float $minMarginPercent = self::DEFAULT_MIN_MARGIN_PERCENT,
+        string|int|float $minMarginPercent = self::DEFAULT_MIN_MARGIN_PERCENT,
         ?int $tenantId = null
     ): bool {
         $cost = (float) $costPrice;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Models;
 
+use App\Casts\KitchenStationCast;
 use App\Core\Context\TenantContext;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\ScopedToTenant;
@@ -308,7 +309,7 @@ class Product extends Model
             'track_inventory' => 'boolean',
             'standard_cost' => 'decimal:2',
             'is_open_price' => 'boolean',
-            'kitchen_station' => KitchenStation::class,
+            'kitchen_station' => KitchenStationCast::class,
         ];
     }
 

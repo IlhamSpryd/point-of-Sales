@@ -20,6 +20,7 @@ use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Payment;
 use App\Modules\Sales\Models\PaymentAttempt;
 use App\Modules\Sales\Models\Shift;
+use App\Platform\Money\Money;
 use DomainException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -469,17 +470,24 @@ class OnlinePaymentAndWebhookHandler
 
     public function buildSnapParams(
         Order $order,
-        float $subtotalAmount,
-        float $discountAmount,
+        string|int $subtotalAmount,
+        string|int $discountAmount,
         int $taxAmount,
         int $totalAmount,
         string $dominantPaymentMethod,
         ?int $customerId = null,
-        ?float $serviceChargeAmount = null
+        string|int|null $serviceChargeAmount = null
     ): array {
-        $resolvedServiceCharge = (int) round((float) ($serviceChargeAmount ?? ($order->service_charge_amount ?? 0)));
+        $resolvedServiceCharge = $serviceChargeAmount !== null
+            ? ((int) Money::fromDecimal((string) $serviceChargeAmount)->minor / 100)
+            : (int) ((int) Money::fromDecimal((string) ($order->service_charge_amount ?? '0.00'))->minor / 100);
+        $subtotalMinor = (int) Money::fromDecimal((string) $subtotalAmount)->minor;
+        $subtotalMajor = intdiv($subtotalMinor, 100);
+        $discountMinor = (int) Money::fromDecimal((string) $discountAmount)->minor;
+        $discountMajor = intdiv($discountMinor, 100);
+
         $itemDetails = [
-            ['id' => 'ORDER-'.$order->id, 'price' => (int) round($subtotalAmount), 'quantity' => 1, 'name' => 'POS Order'],
+            ['id' => 'ORDER-'.$order->id, 'price' => $subtotalMajor, 'quantity' => 1, 'name' => 'POS Order'],
         ];
         if ($resolvedServiceCharge > 0) {
             $itemDetails[] = ['id' => 'SERVICE-CHARGE', 'price' => $resolvedServiceCharge, 'quantity' => 1, 'name' => 'Service Charge'];
@@ -487,8 +495,8 @@ class OnlinePaymentAndWebhookHandler
         if ($taxAmount > 0) {
             $itemDetails[] = ['id' => 'TAX-PPN', 'price' => $taxAmount, 'quantity' => 1, 'name' => 'Tax'];
         }
-        if ((int) round($discountAmount) > 0) {
-            $itemDetails[] = ['id' => 'DISCOUNT', 'price' => -(int) round($discountAmount), 'quantity' => 1, 'name' => 'Discount'];
+        if ($discountMinor > 0) {
+            $itemDetails[] = ['id' => 'DISCOUNT', 'price' => -$discountMajor, 'quantity' => 1, 'name' => 'Discount'];
         }
         $itemsSum = array_sum(array_map(static fn (array $item): int => $item['price'] * $item['quantity'], $itemDetails));
         $snapRounding = $totalAmount - $itemsSum;
@@ -573,7 +581,7 @@ class OnlinePaymentAndWebhookHandler
         return $order->fresh() ?? $order;
     }
 
-    public function grantLoyaltyPoints(int $customerId, Order $order, float|int $dppAmount): void
+    public function grantLoyaltyPoints(int $customerId, Order $order, string|int|float $dppAmount): void
     {
         $customer = \App\Modules\Customers\Models\Customer::where('id', $customerId)->lockForUpdate()->first();
 
@@ -587,7 +595,7 @@ class OnlinePaymentAndWebhookHandler
         }
 
         $loyaltyService = app(\App\Modules\Pricing\Services\LoyaltyService::class);
-        $pointsEarned = $loyaltyService->calculateEarnablePoints($customer, (float) $dppAmount);
+        $pointsEarned = $loyaltyService->calculateEarnablePoints($customer, (string) $dppAmount);
 
         if ($pointsEarned > 0) {
             $loyaltyService->earnPoints(

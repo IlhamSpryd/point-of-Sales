@@ -1,7 +1,7 @@
 {{-- ========================================================================= --}}
 {{-- SLIDE-OVER INSPECTOR: HOURLY ORDERS DRILLDOWN DRAWER                     --}}
 {{-- ========================================================================= --}}
-<div x-cloak x-show="hourlyDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="hourly-drawer-title" role="dialog" aria-modal="true">
+<div x-cloak x-show="hourlyDrawerOpen" x-trap.inert.noscroll="hourlyDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="hourly-drawer-title" role="dialog" aria-modal="true">
     {{-- Backdrop --}}
     <div x-show="hourlyDrawerOpen"
          x-transition:enter="transition-opacity ease-out duration-200"
@@ -46,6 +46,7 @@
 
             {{-- Body --}}
             <div class="p-4 sm:p-5 flex-1 overflow-y-auto space-y-4">
+                @include('dashboard.partials.executive.drawer-error')
                 <template x-if="isLoadingHourly">
                     <div class="py-16 text-center space-y-2">
                         <div class="inline-block w-6 h-6 border-2 border-foreground border-t-transparent rounded-full animate-spin"></div>
@@ -130,4 +131,3 @@
         </div>
     </div>
 </div>
-

@@ -157,6 +157,33 @@ class Wave7SalesAnalyticsTest extends TestCase
         $this->assertEquals(1, $momB['current_orders']);
     }
 
+    public function test_bi_month_comparison_uses_equal_elapsed_dates_and_no_invented_growth(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        app(TenantContext::class)->setStoreId($this->storeA->id);
+        foreach (['2024-02-12' => 100, '2024-02-29' => 880, '2024-03-05' => 180, '2024-03-20' => 900, '2024-06-01' => 350] as $date => $gross) {
+            Order::forceCreate([
+                'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA->id,
+                'user_id' => $this->userAOwner->id, 'order_code' => 'BI-MOM-'.$date,
+                'order_status' => OrderStatus::Paid, 'order_date' => $date, 'subtotal_amount' => $gross, 'order_amount' => $gross,
+                'idempotency_key' => (string) Str::uuid(),
+            ]);
+        }
+
+        $march = $this->analyticsService->getMomComparison(Carbon::parse('2024-03-12'), $this->storeA->id, comparableThroughDate: true);
+        self::assertSame('180.00', $march['current_revenue']);
+        self::assertSame('100.00', $march['previous_revenue']);
+        self::assertSame('2024-03-12', $march['current_through']);
+        self::assertSame('2024-02-12', $march['previous_through']);
+        self::assertSame('80.00', $march['revenue_growth_pct']);
+
+        $june = $this->analyticsService->getMomComparison(Carbon::parse('2024-06-12'), $this->storeA->id, comparableThroughDate: true);
+        self::assertSame('350.00', $june['current_revenue']);
+        self::assertNull($june['revenue_growth_pct']);
+        self::assertNull($june['orders_growth_pct']);
+        self::assertNull($june['aov_growth_pct']);
+    }
+
     /**
      * T-RBI-02: Basket analysis menghasilkan pasangan produk co-occurrence dengan frekuensi dan confidence ratio yang benar tanpa cross-tenant data leak.
      */
@@ -434,7 +461,7 @@ class Wave7SalesAnalyticsTest extends TestCase
             'status' => 'active',
         ]);
 
-        // 2. Retur Penjualan Selesai: Subtotal Retur Rp 30.000, PPN Retur Rp 3.300 -> Total Refund Rp 33.300
+        // 2. Subtotal retur Rp 30.000 dikurangi diskon balik Rp 5.000, ditambah PPN Rp 3.300.
         OrderReturn::forceCreate([
             'tenant_id' => $this->tenantA->id,
             'store_id' => $this->storeA->id,
@@ -445,9 +472,10 @@ class Wave7SalesAnalyticsTest extends TestCase
             'return_type' => OrderReturn::TYPE_PARTIAL,
             'reason' => 'defective',
             'subtotal_returned' => 30000.00,
+            'discount_reversed' => 5000.00,
             'tax_returned' => 3300.00,
             'service_charge_returned' => 0.00,
-            'total_refundable_amount' => 33300.00,
+            'total_refundable_amount' => 28300.00,
             'status' => OrderReturn::STATUS_COMPLETED,
             'requested_by_user_id' => $this->userAOwner->id,
             'approved_by_user_id' => $this->userAOwner->id,
@@ -483,9 +511,9 @@ class Wave7SalesAnalyticsTest extends TestCase
             postingDate: '2026-10-11',
             idempotencyKey: 'GL-REC-RET-01',
             lines: [
-                new JournalLineDto(accountId: $retAcc->id, debitAmount: '30000.00', creditAmount: '0.00', description: 'Retur Penjualan'),
+                new JournalLineDto(accountId: $retAcc->id, debitAmount: '25000.00', creditAmount: '0.00', description: 'Retur Penjualan net'),
                 new JournalLineDto(accountId: $taxAcc->id, debitAmount: '3300.00', creditAmount: '0.00', description: 'Pembatalan PPN'),
-                new JournalLineDto(accountId: $cashAcc->id, debitAmount: '0.00', creditAmount: '33300.00', description: 'Refund Kas'),
+                new JournalLineDto(accountId: $cashAcc->id, debitAmount: '0.00', creditAmount: '28300.00', description: 'Refund Kas'),
             ],
             sourceModule: 'SALES',
             sourceType: 'ORDER_RETURN',
@@ -542,31 +570,130 @@ class Wave7SalesAnalyticsTest extends TestCase
         ]);
 
         // 7. Rekonsiliasi Penuh:
-        // Gross Sales = 500.000, Diskon = 50.000, Retur = 30.000 -> Net Sales = 420.000,00 (PPN 49.500 tidak masuk Net Sales)
+        // Gross Sales = 500.000, Diskon = 50.000, Retur net = 25.000 -> Net Sales = 425.000,00.
         $reconciliation = $this->analyticsService->reconcileNetSalesWithGl($start, $end, $this->storeA->id);
 
-        $this->assertTrue($reconciliation['is_reconciled'], 'Laporan Penjualan Bersih wajib terekonsiliasi dengan GL.');
+        $this->assertFalse($reconciliation['is_reconciled'], 'Nilai sama dan tanpa bukti kelengkapan belum boleh dinyatakan cocok.');
         $this->assertSame('0.00', $reconciliation['variance']);
         $this->assertSame('500000.00', $reconciliation['operational_gross_sales']);
         $this->assertSame('50000.00', $reconciliation['operational_discounts']);
-        $this->assertSame('30000.00', $reconciliation['operational_returns']);
-        $this->assertSame('420000.00', $reconciliation['operational_net_sales']);
+        $this->assertSame('25000.00', $reconciliation['operational_returns']);
+        $this->assertSame('425000.00', $reconciliation['operational_net_sales']);
         $this->assertSame('500000.00', $reconciliation['gl_gross_revenue']);
         $this->assertSame('50000.00', $reconciliation['gl_discounts']);
-        $this->assertSame('30000.00', $reconciliation['gl_returns']);
-        $this->assertSame('420000.00', $reconciliation['gl_net_sales']);
+        $this->assertSame('25000.00', $reconciliation['gl_returns']);
+        $this->assertSame('425000.00', $reconciliation['gl_net_sales']);
 
         // Verifikasi akun spesifik 4-10000 (Gross Sales Credit 500.000 + Reversed 200.000 - Reversal 200.000 = 500.000)
         $this->assertSame('500000.00', $this->analyticsService->getGlNetSales($start, $end, $this->storeA->id, '4-10000'));
 
-        // Verifikasi getSalesTrend bulanan menghasilkan Net Sales yang sama persis dengan GL (420.000,00)
+        // Tren bulanan memakai nilai GL yang sama.
         $monthlyTrend = $this->analyticsService->getSalesTrend($start, $end, 'month', $this->storeA->id);
         $this->assertCount(1, $monthlyTrend);
         $this->assertSame('2026-10', $monthlyTrend[0]['period_key']);
         $this->assertSame('500000.00', $monthlyTrend[0]['gross_sales']);
         $this->assertSame('50000.00', $monthlyTrend[0]['discount_amount']);
-        $this->assertSame('30000.00', $monthlyTrend[0]['return_amount']);
-        $this->assertSame('420000.00', $monthlyTrend[0]['net_sales']);
-        $this->assertSame('420000.00', $monthlyTrend[0]['gl_net_sales']);
+        $this->assertSame('25000.00', $monthlyTrend[0]['return_amount']);
+        $this->assertSame('425000.00', $monthlyTrend[0]['net_sales']);
+        $this->assertSame('425000.00', $monthlyTrend[0]['gl_net_sales']);
+
+        $shift->update(['closed_at' => '2026-10-12 12:00:00']);
+        $throughReversal = Carbon::parse('2026-10-12', 'Asia/Jakarta')->endOfDay();
+        $dashboard = app(\App\Modules\Reporting\Services\ExecutiveDashboardService::class);
+        $matched = $dashboard->computeGlTrustIndicator($this->tenantA->id, $this->storeA->id, $start, $throughReversal);
+        $this->assertSame('incomplete', $matched['status_state']);
+        $this->assertSame('Belum lengkap', $matched['status_badge']);
+        $this->assertSame('0.00', $matched['reconciliation_variance']);
+        $this->assertFalse($matched['is_reconciled']);
+
+        $different = $dashboard->computeGlTrustIndicator($this->tenantA->id, $this->storeA->id, $start, $throughReversal, '426000.00');
+        $this->assertSame('variance_detected', $different['status_state']);
+        $this->assertSame('1000.00', $different['reconciliation_variance']);
+
+        $company = \App\Modules\Organization\Models\Company::create([
+            'tenant_id' => $this->tenantA->id, 'company_code' => 'GL-PROOF', 'company_name' => 'GL fixture',
+        ]);
+        $completeDay = Carbon::parse('2026-10-13', 'Asia/Jakarta');
+        $coveredOrder = Order::forceCreate([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA->id, 'company_id' => $company->id,
+            'user_id' => $this->userAOwner->id, 'order_code' => 'ORD-GL-COVERED', 'order_status' => OrderStatus::Paid,
+            'order_date' => $completeDay->toDateString(), 'subtotal_amount' => 10000, 'order_amount' => 10000,
+            'idempotency_key' => (string) Str::uuid(),
+        ]);
+        $eventKey = 'pos:order:paid:'.$coveredOrder->id;
+        $journal = $journalService->createAndPostJournal(
+            tenantId: $this->tenantA->id, storeId: $this->storeA->id, postingDate: $completeDay,
+            idempotencyKey: $eventKey, lines: [
+                new JournalLineDto(accountId: $cashAcc->id, debitAmount: '10000.00', creditAmount: '0.00'),
+                new JournalLineDto(accountId: $revAcc->id, debitAmount: '0.00', creditAmount: '10000.00'),
+            ],
+            sourceModule: 'POS', sourceType: 'ORDER', sourceId: $coveredOrder->id, companyId: $company->id,
+        );
+        $outbox = \App\Modules\Finance\Models\FinancialEventOutbox::create([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA->id,
+            'event_id' => 'GL-COVERED', 'event_type' => 'pos.order.paid', 'source_module' => 'POS',
+            'source_type' => 'ORDER', 'source_id' => $coveredOrder->id, 'idempotency_key' => $eventKey,
+            'payload' => [], 'status' => \App\Modules\Finance\Enums\OutboxStatusEnum::PROCESSED,
+            'journal_entry_id' => $journal->id, 'occurred_at' => $completeDay->copy()->addHours(10)->utc(),
+        ]);
+        $proof = $dashboard->computeGlTrustIndicator(
+            $this->tenantA->id, $this->storeA->id, $completeDay, $completeDay->copy()->endOfDay(), companyId: $company->id,
+        );
+        $this->assertSame('incomplete', $proof['status_state']);
+        $this->assertSame('0.00', $proof['reconciliation_variance']);
+        $this->assertFalse($proof['is_reconciled']);
+
+        // Synthetic verification counterpart: amounts and links stay the same, only date proof differs.
+        $coveredOrder->forceFill(['business_date' => $completeDay->toDateString()])->save();
+        $verified = $dashboard->computeGlTrustIndicator(
+            $this->tenantA->id, $this->storeA->id, $completeDay, $completeDay->copy()->endOfDay(), companyId: $company->id,
+        );
+        $this->assertSame('matched', $verified['status_state']);
+        $this->assertTrue($verified['is_reconciled']);
+
+        $misclassifiedOrder = Order::forceCreate([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA->id, 'company_id' => $company->id,
+            'user_id' => $this->userAOwner->id, 'order_code' => 'ORD-GL-CANCELLED-SIDES', 'order_status' => OrderStatus::Paid,
+            'order_date' => $completeDay->toDateString(), 'subtotal_amount' => 10000, 'order_amount' => 10000,
+            'business_date' => $completeDay->toDateString(),
+            'idempotency_key' => (string) Str::uuid(),
+        ]);
+        $misclassifiedKey = 'pos:order:paid:'.$misclassifiedOrder->id;
+        $misclassifiedJournal = $journalService->createAndPostJournal(
+            tenantId: $this->tenantA->id, storeId: $this->storeA->id, postingDate: $completeDay,
+            idempotencyKey: $misclassifiedKey, lines: [
+                new JournalLineDto(accountId: $cashAcc->id, debitAmount: '10000.00', creditAmount: '0.00'),
+                new JournalLineDto(accountId: $revAcc->id, debitAmount: '2000.00', creditAmount: '0.00'),
+                new JournalLineDto(accountId: $revAcc->id, debitAmount: '0.00', creditAmount: '12000.00'),
+            ],
+            sourceModule: 'POS', sourceType: 'ORDER', sourceId: $misclassifiedOrder->id, companyId: $company->id,
+        );
+        \App\Modules\Finance\Models\FinancialEventOutbox::create([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA->id,
+            'event_id' => 'GL-CANCELLED-SIDES', 'event_type' => 'pos.order.paid', 'source_module' => 'POS',
+            'source_type' => 'ORDER', 'source_id' => $misclassifiedOrder->id, 'idempotency_key' => $misclassifiedKey,
+            'payload' => [], 'status' => \App\Modules\Finance\Enums\OutboxStatusEnum::PROCESSED,
+            'journal_entry_id' => $misclassifiedJournal->id, 'occurred_at' => $completeDay->copy()->addHours(11)->utc(),
+        ]);
+        $oppositeSides = $dashboard->computeGlTrustIndicator(
+            $this->tenantA->id, $this->storeA->id, $completeDay, $completeDay->copy()->endOfDay(), companyId: $company->id,
+        );
+        $this->assertSame('0.00', $oppositeSides['reconciliation_variance']);
+        $this->assertSame('incomplete', $oppositeSides['status_state']);
+
+        $revAcc->update(['account_subtype' => AccountSubtypeEnum::OTHER, 'system_account_key' => null]);
+        $unclassified = $dashboard->computeGlTrustIndicator(
+            $this->tenantA->id, $this->storeA->id, $completeDay, $completeDay->copy()->endOfDay(), companyId: $company->id,
+        );
+        $this->assertSame('0.00', $unclassified['reconciliation_variance']);
+        $this->assertSame('incomplete', $unclassified['status_state']);
+        $this->assertFalse($unclassified['is_reconciled']);
+
+        $outbox->update(['status' => \App\Modules\Finance\Enums\OutboxStatusEnum::FAILED]);
+        $failed = $dashboard->computeGlTrustIndicator(
+            $this->tenantA->id, $this->storeA->id, $completeDay, $completeDay->copy()->endOfDay(), companyId: $company->id,
+        );
+        $this->assertSame('audit_pending', $failed['status_state']);
+        $this->assertFalse($failed['is_reconciled']);
     }
 }

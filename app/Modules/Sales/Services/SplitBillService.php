@@ -9,6 +9,7 @@ use App\Enums\OrderStatus;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\OrderItem;
 use App\Platform\Audit\AuditLoggerInterface;
+use App\Platform\Money\Money;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -44,6 +45,7 @@ class SplitBillService
                 throw new DomainException('Order not found.');
             }
 
+            $this->assertUnrecognizedOrder($lockedOrder);
             if (in_array($lockedOrder->order_status, [OrderStatus::Paid, OrderStatus::Completed, OrderStatus::Void, OrderStatus::Cancelled], true)) {
                 $statusVal = $lockedOrder->order_status->value;
                 throw new DomainException("Order #{$lockedOrder->order_code} cannot be split because it is {$statusVal}.");
@@ -82,16 +84,26 @@ class SplitBillService
                 }
             }
 
-            $parentTotal = (int) $lockedOrder->order_amount;
-            $parentSubtotal = (int) $lockedOrder->subtotal_amount;
+            if (! Money::fromDecimal((string) ($lockedOrder->tax_amount ?? 0))->isZero()
+                || ! Money::fromDecimal((string) ($lockedOrder->service_charge_amount ?? 0))->isZero()
+                || ! Money::fromDecimal((string) ($lockedOrder->rounding_adjustment ?? 0))->isZero()) {
+                throw new DomainException('Alokasi pajak, biaya layanan, atau pembulatan belum tersedia untuk pecah pesanan. Gunakan beberapa pembayaran pada pesanan yang sama.');
+            }
+
+            $parentTotal = Money::fromDecimal((string) $lockedOrder->order_amount);
+            $parentSubtotal = Money::fromDecimal((string) $lockedOrder->subtotal_amount);
+            $parentDiscount = Money::fromDecimal((string) ($lockedOrder->discount_amount ?? 0));
             $createdSubOrders = [];
-            $accumulatedTotalAllocated = 0;
+            $allocatedQuantities = [];
+            $allocatedSubtotal = Money::zero();
+            $allocatedDiscount = Money::zero();
+            $allocatedTotal = Money::zero();
 
             foreach ($splits as $idx => $split) {
-                $isLast = ($idx === count($splits) - 1);
                 $splitLabel = $split['sub_order_label'] ?? 'Sub-Order #'.($idx + 1);
 
-                $splitSubtotal = 0;
+                $splitSubtotal = Money::zero();
+                $splitDiscount = Money::zero();
                 $splitItemsData = [];
 
                 foreach ($split['items'] as $it) {
@@ -100,34 +112,52 @@ class SplitBillService
                         throw new DomainException("Order item #{$it['order_item_id']} not found.");
                     }
                     $qty = (int) $it['quantity'];
-                    $unitPrice = (int) $originalItem->order_price;
-                    $lineSubtotal = $unitPrice * $qty;
-
-                    $splitSubtotal += $lineSubtotal;
+                    $previousQuantity = $allocatedQuantities[$originalItem->id] ?? 0;
+                    $newQuantity = $previousQuantity + $qty;
+                    $allocatedQuantities[$originalItem->id] = $newQuantity;
+                    $totalQuantity = (string) $originalItem->qty;
+                    $from = bcdiv((string) $previousQuantity, $totalQuantity, 12);
+                    $to = bcdiv((string) $newQuantity, $totalQuantity, 12);
+                    $lineSubtotal = $this->allocateLineAmount((string) $originalItem->order_subtotal, $from, $to);
+                    $itemDiscount = $this->allocateLineAmount((string) ($originalItem->item_discount_amount ?? 0), $from, $to);
+                    $orderDiscount = $this->allocateLineAmount((string) ($originalItem->allocated_order_discount_amount ?? 0), $from, $to);
+                    $lineDiscount = $itemDiscount->add($orderDiscount);
+                    $lineNet = $lineSubtotal->subtract($lineDiscount);
+                    if ($lineNet->isNegative()) {
+                        throw new DomainException('Pembagian diskon tidak sesuai dengan nilai item pesanan asal.');
+                    }
+                    $splitSubtotal = $splitSubtotal->add($lineSubtotal);
+                    $splitDiscount = $splitDiscount->add($lineDiscount);
                     $splitItemsData[] = [
                         'original_item' => $originalItem,
                         'qty' => $qty,
-                        'unit_price' => $unitPrice,
-                        'line_subtotal' => $lineSubtotal,
+                        'line_subtotal' => $lineSubtotal->toDecimal(),
+                        'item_discount' => $itemDiscount->toDecimal(),
+                        'order_discount' => $orderDiscount->toDecimal(),
+                        'line_net' => $lineNet->toDecimal(),
                     ];
                 }
 
-                // Alokasi proporsional total tagihan
-                $splitOrderAmount = 0;
-                if ($isLast) {
-                    // Penjaga paritas mutlak (T-FNB-02): Sub-order terakhir menyerap selisih pembulatan
-                    $splitOrderAmount = $parentTotal - $accumulatedTotalAllocated;
-                } else {
-                    $ratio = $parentSubtotal > 0 ? ($splitSubtotal / $parentSubtotal) : (1 / count($splits));
-                    $splitOrderAmount = (int) round($parentTotal * $ratio);
-                    $accumulatedTotalAllocated += $splitOrderAmount;
+                if ($splitItemsData === []) {
+                    throw new InvalidArgumentException('Setiap pesanan hasil pemisahan harus memiliki item.');
                 }
+                $splitOrderAmount = $splitSubtotal->subtract($splitDiscount);
+                $allocatedSubtotal = $allocatedSubtotal->add($splitSubtotal);
+                $allocatedDiscount = $allocatedDiscount->add($splitDiscount);
+                $allocatedTotal = $allocatedTotal->add($splitOrderAmount);
 
                 $subOrderCode = $lockedOrder->order_code.'-S'.($idx + 1);
 
-                $subOrder = Order::create([
+                $subOrder = Order::forceCreate([
                     'tenant_id' => $lockedOrder->tenant_id,
                     'store_id' => $lockedOrder->store_id,
+                    'company_id' => $lockedOrder->company_id,
+                    'currency_code' => $lockedOrder->currency_code,
+                    'recognition_requires_handover' => (bool) $lockedOrder->recognition_requires_handover,
+                    'business_date' => $lockedOrder->business_date,
+                    'control_transferred_at' => $lockedOrder->control_transferred_at,
+                    'business_timezone' => $lockedOrder->business_timezone,
+                    'business_cutoff' => $lockedOrder->business_cutoff,
                     'user_id' => $userId,
                     'customer_id' => $lockedOrder->customer_id,
                     'table_id' => $lockedOrder->table_id,
@@ -138,13 +168,14 @@ class SplitBillService
                     'order_code' => $subOrderCode,
                     'idempotency_key' => (string) Str::uuid(),
                     'order_date' => $lockedOrder->order_date ?? now()->toDateString(),
-                    'subtotal_amount' => $splitSubtotal,
-                    'order_amount' => $splitOrderAmount,
+                    'subtotal_amount' => $splitSubtotal->toDecimal(),
+                    'discount_amount' => $splitDiscount->toDecimal(),
+                    'order_amount' => $splitOrderAmount->toDecimal(),
                     'order_status' => 'pending',
                 ]);
 
                 foreach ($splitItemsData as $itData) {
-                    OrderItem::create([
+                    OrderItem::forceCreate([
                         'tenant_id' => $lockedOrder->tenant_id,
                         'store_id' => $lockedOrder->store_id,
                         'order_id' => $subOrder->id,
@@ -153,13 +184,23 @@ class SplitBillService
                         'product_name_snapshot' => $itData['original_item']->product_name_snapshot,
                         'sku_snapshot' => $itData['original_item']->sku_snapshot,
                         'qty' => $itData['qty'],
-                        'order_price' => $itData['unit_price'],
+                        'order_price' => $itData['original_item']->order_price,
                         'order_subtotal' => $itData['line_subtotal'],
+                        'item_discount_amount' => $itData['item_discount'],
+                        'allocated_order_discount_amount' => $itData['order_discount'],
+                        'net_line_total' => $itData['line_net'],
+                        'hpp_snapshot' => $itData['original_item']->hpp_snapshot,
+                        'hpp_snapshot_confirmed' => (bool) $itData['original_item']->hpp_snapshot_confirmed,
                         'preparation_status' => 'pending',
                     ]);
                 }
 
                 $createdSubOrders[] = $subOrder;
+            }
+
+            if (! $allocatedSubtotal->equals($parentSubtotal) || ! $allocatedDiscount->equals($parentDiscount)
+                || ! $allocatedTotal->equals($parentTotal)) {
+                throw new DomainException('Subtotal, diskon, dan total pesanan asal tidak dapat direkonsiliasi dengan itemnya.');
             }
 
             // Tandai pesanan induk sebagai cancelled karena telah dipecah
@@ -209,9 +250,19 @@ class SplitBillService
                 throw new DomainException('Order not found.');
             }
 
+            $this->assertUnrecognizedOrder($lockedOrder);
             if (in_array($lockedOrder->order_status, [OrderStatus::Paid, OrderStatus::Completed, OrderStatus::Void, OrderStatus::Cancelled], true)) {
                 $statusVal = $lockedOrder->order_status->value;
                 throw new DomainException("Order #{$lockedOrder->order_code} cannot be split because it is {$statusVal}.");
+            }
+
+            $subtotal = Money::fromDecimal((string) $lockedOrder->subtotal_amount);
+            if ($lockedOrder->orderItems()->exists()
+                || ! $subtotal->equals(Money::fromDecimal((string) $lockedOrder->order_amount))
+                || ! Money::fromDecimal((string) ($lockedOrder->discount_amount ?? 0))->isZero()
+                || ! Money::fromDecimal((string) ($lockedOrder->tax_amount ?? 0))->isZero()
+                || ! Money::fromDecimal((string) ($lockedOrder->service_charge_amount ?? 0))->isZero()) {
+                throw new DomainException('Pemisahan berdasarkan nominal tidak membawa rincian penjualan asal. Gunakan beberapa pembayaran pada pesanan yang sama.');
             }
 
             $parentTotal = (int) $lockedOrder->order_amount;
@@ -239,9 +290,16 @@ class SplitBillService
             foreach ($intAmounts as $idx => $amt) {
                 $subOrderCode = $lockedOrder->order_code.'-A'.($idx + 1);
 
-                $subOrder = Order::create([
+                $subOrder = Order::forceCreate([
                     'tenant_id' => $lockedOrder->tenant_id,
                     'store_id' => $lockedOrder->store_id,
+                    'company_id' => $lockedOrder->company_id,
+                    'currency_code' => $lockedOrder->currency_code,
+                    'recognition_requires_handover' => (bool) $lockedOrder->recognition_requires_handover,
+                    'business_date' => $lockedOrder->business_date,
+                    'control_transferred_at' => $lockedOrder->control_transferred_at,
+                    'business_timezone' => $lockedOrder->business_timezone,
+                    'business_cutoff' => $lockedOrder->business_cutoff,
                     'user_id' => $userId,
                     'customer_id' => $lockedOrder->customer_id,
                     'table_id' => $lockedOrder->table_id,
@@ -281,5 +339,23 @@ class SplitBillService
 
             return $createdSubOrders;
         }));
+    }
+
+    private function assertUnrecognizedOrder(Order $order): void
+    {
+        if ($order->control_transferred_at !== null || $order->business_date !== null) {
+            throw new DomainException('Pesanan sudah serah terima. Gunakan beberapa pembayaran pada pesanan yang sama.');
+        }
+
+        if ($order->payments()->whereIn('status', ['pending', 'authorized', 'captured', 'settled', 'success'])->exists()) {
+            throw new DomainException('Pesanan sudah memiliki pembayaran yang aktif. Lanjutkan pembayaran pada pesanan yang sama.');
+        }
+    }
+
+    private function allocateLineAmount(string $amount, string $from, string $to): Money
+    {
+        $lineAmount = Money::fromDecimal($amount);
+
+        return $lineAmount->multiply($to)->subtract($lineAmount->multiply($from));
     }
 }

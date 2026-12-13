@@ -11,6 +11,7 @@ use App\Modules\Organization\Models\Setting;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
+use App\Platform\Authorization\AbilityRegistry;
 use App\Policies\ActivityLogPolicy;
 use App\Policies\RolePolicy;
 use App\Policies\SettingPolicy;
@@ -68,10 +69,11 @@ class SidebarIntegrityTest extends TestCase
         );
     }
 
-    public function test_role_list_in_sidebar_matches_role_middleware_on_target_route(): void
+    public function test_role_list_in_sidebar_matches_ability_on_target_route(): void
     {
         /** @var \App\Platform\Navigation\NavigationRegistry $registry */
         $registry = app(\App\Platform\Navigation\NavigationRegistry::class);
+        $abilities = app(AbilityRegistry::class);
 
         foreach ([...$registry->hubs(), ...$registry->pages()] as $node) {
             if ($node->route === null || ! Route::has($node->route)) {
@@ -79,14 +81,17 @@ class SidebarIntegrityTest extends TestCase
             }
 
             $route = Route::getRoutes()->getByName($node->route);
-            $roleMiddleware = collect($route->gatherMiddleware())
-                ->first(fn ($m) => str_starts_with($m, 'role:'));
+            $middleware = collect($route->gatherMiddleware())
+                ->first(fn ($m) => str_starts_with($m, 'ability:'));
 
-            if (! $roleMiddleware) {
+            if ($middleware === null) {
                 continue;
             }
 
-            $routeRoles = collect(explode(',', substr($roleMiddleware, strlen('role:'))))->sort()->values()->all();
+            $ability = substr($middleware, strlen('ability:'));
+            $allowedRoles = $abilities->routeRoles($ability);
+            $this->assertNotNull($allowedRoles, "Route [{$node->route}] declares an unknown ability [{$ability}].");
+            $routeRoles = collect($allowedRoles)->sort()->values()->all();
             $menuRoles = collect($node->roles)->sort()->values()->all();
 
             $this->assertEquals(
@@ -444,7 +449,8 @@ class SidebarIntegrityTest extends TestCase
         $response = $this->actingAs($owner)->get(route('dashboard'));
         $response->assertOk();
         $response->assertSee('Select active branch');
-        $response->assertSee('Select Branch Scope');
+        $response->assertSee('Cakupan laporan');
+        $response->assertSee('data-dashboard-report-scope=', false);
         $response->assertSee('Branch Central');
         $response->assertSee('Branch Mall');
     }

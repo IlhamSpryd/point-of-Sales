@@ -1,7 +1,7 @@
 {{-- ========================================================================= --}}
 {{-- SLIDE-OVER INSPECTOR: PRODUCT RECIPE BOM & UNIT ECONOMICS DRAWER          --}}
 {{-- ========================================================================= --}}
-<div x-cloak x-show="productDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="product-drawer-title" role="dialog" aria-modal="true">
+<div x-cloak x-show="productDrawerOpen" x-trap.inert.noscroll="productDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="product-drawer-title" role="dialog" aria-modal="true">
     {{-- Backdrop --}}
     <div x-show="productDrawerOpen"
          x-transition:enter="ease-in-out duration-300"
@@ -49,6 +49,7 @@
             {{-- Body --}}
             <div class="p-5 sm:p-6 flex-1 overflow-y-auto space-y-6">
                 {{-- Loading Skeleton --}}
+                @include('dashboard.partials.executive.drawer-error')
                 <template x-if="isLoadingBom">
                     <div class="space-y-4 animate-pulse">
                         <div class="h-24 bg-muted rounded-xl"></div>
@@ -58,13 +59,13 @@
                 </template>
 
                 {{-- Loaded Content --}}
-                <template x-if="!isLoadingBom && selectedProduct">
+                <template x-if="!isLoadingBom && productBomData">
                     <div class="space-y-6">
                         {{-- Economics Overview Card --}}
                         <div class="p-4 rounded-xl bg-secondary border border-border space-y-3">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-bold uppercase tracking-wider text-muted-foreground">Unit Economics</span>
-                                <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                                <span x-show="productBomData?.product?.margin_pct != null" class="px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums"
                                       :class="(productBomData?.product?.margin_pct ?? selectedProduct.margin_pct) >= 40 ? 'bg-success-muted text-success border border-success-border' : 'bg-warning-muted text-warning border border-warning-border'"
                                       x-text="(productBomData?.product?.margin_pct ?? selectedProduct.margin_pct) + '% Margin'">
                                 </span>
@@ -73,12 +74,12 @@
                                 <div>
                                     <span class="text-[11px] text-muted-foreground">Selling Price</span>
                                     <div class="text-base font-bold text-foreground tabular-nums"
-                                         x-text="'Rp ' + new Intl.NumberFormat('id-ID').format(productBomData?.product?.selling_price ?? selectedProduct.price)"></div>
+                                         x-text="productBomData?.product?.selling_price_formatted ?? '—'"></div>
                                 </div>
-                                <div>
+                                <div x-show="productBomData?.product?.cogs != null">
                                     <span class="text-[11px] text-muted-foreground">COGS (HPP Resep)</span>
                                     <div class="text-base font-bold text-foreground tabular-nums"
-                                         x-text="'Rp ' + new Intl.NumberFormat('id-ID').format(productBomData?.product?.cogs ?? selectedProduct.cogs)"></div>
+                                         x-text="productBomData?.product?.cogs_formatted ?? '—'"></div>
                                 </div>
                             </div>
                         </div>
@@ -97,8 +98,8 @@
                                         <tr>
                                             <th scope="col" class="py-2.5 px-3">Ingredient</th>
                                             <th scope="col" class="py-2.5 px-2.5 text-right">Qty</th>
-                                            <th scope="col" class="py-2.5 px-2.5 text-right">Cost</th>
-                                            <th scope="col" class="py-2.5 px-3 text-right">Share</th>
+                                            <th x-show="productBomData?.product?.cogs != null" scope="col" class="py-2.5 px-2.5 text-right">Cost</th>
+                                            <th x-show="productBomData?.product?.cogs != null" scope="col" class="py-2.5 px-3 text-right">Share</th>
                                         </tr>
                                     </thead>
                                     <tbody class="divide-y divide-border/60">
@@ -110,15 +111,15 @@
                                                 </td>
                                                 <td class="py-2.5 px-2.5 text-right tabular-nums text-foreground"
                                                     x-text="ing.quantity + ' ' + ing.uom"></td>
-                                                <td class="py-2.5 px-2.5 text-right tabular-nums font-medium text-foreground"
+                                                <td x-show="ing.total_cost != null" class="py-2.5 px-2.5 text-right tabular-nums font-medium text-foreground"
                                                     x-text="'Rp ' + new Intl.NumberFormat('id-ID').format(ing.total_cost)"></td>
-                                                <td class="py-2.5 px-3 text-right tabular-nums font-semibold text-primary"
+                                                <td x-show="ing.cost_share_pct != null" class="py-2.5 px-3 text-right tabular-nums font-semibold text-primary"
                                                     x-text="ing.cost_share_pct + '%'"></td>
                                             </tr>
                                         </template>
                                         <template x-if="!productBomData?.ingredients || productBomData.ingredients.length === 0">
                                             <tr>
-                                                <td colspan="4" class="py-4 text-center text-xs text-muted-foreground">
+                                                <td :colspan="productBomData?.product?.cogs != null ? 4 : 2" class="py-4 text-center text-xs text-muted-foreground">
                                                     Standard retail item (No dynamic recipe BOM attached).
                                                 </td>
                                             </tr>
@@ -163,4 +164,3 @@
         </div>
     </div>
 </div>
-

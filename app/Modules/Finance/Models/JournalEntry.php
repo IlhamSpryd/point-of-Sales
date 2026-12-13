@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $id
  * @property int $tenant_id
  * @property int|null $store_id
+ * @property int|null $company_id
  * @property string $journal_number
  * @property int $accounting_period_id
  * @property CarbonInterface $posting_date

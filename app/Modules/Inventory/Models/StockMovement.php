@@ -27,7 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $order_id
  * @property int|null $order_item_id
  * @property StockMovementType|string $type
- * @property int $quantity
+ * @property numeric-string $quantity
  * @property numeric-string $unit_cost
  * @property string|null $reason
  * @property string $idempotency_key
@@ -66,7 +66,7 @@ class StockMovement extends Model
         return [
             'warehouse_id' => 'integer',
             'type' => StockMovementType::class,
-            'quantity' => 'integer',
+            'quantity' => 'decimal:6',
             'unit_cost' => 'decimal:4',
         ];
     }

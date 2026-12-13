@@ -61,7 +61,8 @@ class ReorderSuggestionService
                 ->first();
 
             if ($balance) {
-                $onHand = (string) $balance->quantity;
+                // Reorder inputs and persisted suggestions use four decimal places.
+                $onHand = bcadd((string) $balance->quantity, '0', 4);
             }
         } elseif ($purchasableType === 'ingredient') {
             $ingBalance = DB::table('ingredient_stock_balances')

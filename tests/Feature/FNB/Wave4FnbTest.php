@@ -271,7 +271,7 @@ class Wave4FnbTest extends TestCase
             'is_active' => true,
         ]);
 
-        $parentTotal = 275000; // 2x Pasta (150.000) + 1x Pizza (125.000)
+        $parentTotal = 265000; // Subtotal Rp275.000 dikurangi diskon Rp10.000.
 
         $parentOrder = Order::create([
             'tenant_id' => $this->tenant->id,
@@ -283,7 +283,8 @@ class Wave4FnbTest extends TestCase
             'order_code' => 'ORD-PARENT-'.uniqid(),
             'idempotency_key' => (string) Str::uuid(),
             'order_date' => now()->toDateString(),
-            'subtotal_amount' => $parentTotal,
+            'subtotal_amount' => 275000,
+            'discount_amount' => 10000,
             'order_amount' => $parentTotal,
             'order_status' => 'pending',
         ]);
@@ -297,6 +298,9 @@ class Wave4FnbTest extends TestCase
             'qty' => 2,
             'order_price' => 75000,
             'order_subtotal' => 150000,
+            'item_discount_amount' => 1500,
+            'allocated_order_discount_amount' => 2500,
+            'hpp_snapshot' => 22500,
             'preparation_status' => 'pending',
         ]);
 
@@ -309,6 +313,7 @@ class Wave4FnbTest extends TestCase
             'qty' => 1,
             'order_price' => 125000,
             'order_subtotal' => 125000,
+            'allocated_order_discount_amount' => 6000,
             'preparation_status' => 'pending',
         ]);
 
@@ -336,6 +341,9 @@ class Wave4FnbTest extends TestCase
         );
 
         $this->assertCount(2, $subOrders);
+        self::assertSame([2000.0, 8000.0], array_map(fn (Order $order): float => (float) $order->discount_amount, $subOrders));
+        self::assertEquals(22500, $subOrders[0]->orderItems()->sole()->hpp_snapshot);
+        self::assertEquals(73000, $subOrders[0]->orderItems()->sole()->net_line_total);
 
         // PARITAS TOTAL (T-FNB-02): Sum sub-orders wajib sama persis dengan total pesanan asal
         $sumSubOrders = array_sum(array_map(fn ($o) => (int) $o->order_amount, $subOrders));
@@ -371,6 +379,43 @@ class Wave4FnbTest extends TestCase
         $this->assertCount(2, $subOrdersAmount);
         $sumAmountSplit = array_sum(array_map(fn ($o) => (int) $o->order_amount, $subOrdersAmount));
         $this->assertEquals($order2Total, $sumAmountSplit);
+    }
+
+    public function test_split_after_handover_preserves_the_original_sale(): void
+    {
+        $order = Order::forceCreate([
+            'tenant_id' => $this->tenant->id, 'store_id' => $this->store->id, 'user_id' => $this->waiter->id,
+            'order_code' => 'FNB-HANDOVER', 'idempotency_key' => (string) Str::uuid(),
+            'order_status' => OrderStatus::Pending, 'subtotal_amount' => '100.00', 'order_amount' => '100.00',
+            'order_date' => '2026-12-09', 'business_date' => '2026-12-09',
+            'recognition_requires_handover' => true, 'control_transferred_at' => '2026-12-09 12:00:00',
+            'business_timezone' => 'Asia/Jakarta', 'business_cutoff' => '00:00',
+        ]);
+        $product = Product::create([
+            'tenant_id' => $this->tenant->id, 'category_id' => $this->kitchenCategory->id,
+            'product_name' => 'Menu serah terima', 'product_price' => 50, 'is_active' => true,
+        ]);
+        $line = OrderItem::create([
+            'tenant_id' => $this->tenant->id, 'store_id' => $this->store->id, 'order_id' => $order->id,
+            'product_id' => $product->id, 'qty' => 2, 'order_price' => 50, 'order_subtotal' => 100,
+        ]);
+        $part = ['items' => [['order_item_id' => $line->id, 'quantity' => 1]]];
+
+        foreach ([
+            fn () => $this->splitBillService->splitByAmount($order, [50, 50], $this->waiter->id),
+            fn () => $this->splitBillService->splitByItem($order, [$part, $part], $this->waiter->id),
+        ] as $split) {
+            try {
+                $split();
+                self::fail('Pesanan yang sudah serah terima tidak boleh dipecah menjadi penjualan baru.');
+            } catch (DomainException $exception) {
+                self::assertStringContainsString('serah terima', $exception->getMessage());
+            }
+        }
+
+        self::assertSame(OrderStatus::Pending, $order->refresh()->order_status);
+        self::assertSame(1, $order->orderItems()->count());
+        self::assertFalse(Order::query()->where('source_reference', $order->order_code)->exists());
     }
 
     /**

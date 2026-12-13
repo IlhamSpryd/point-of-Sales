@@ -17,7 +17,7 @@ class NoGodClassTest extends TestCase
 
     public const MAX_LIVEWIRE_LINES = 500;
 
-    public const MAX_HANDLER_LINES = 650;
+    public const MAX_HANDLER_LINES = 400;
 
     public const MAX_CONCERN_LINES = 500;
 
@@ -35,8 +35,19 @@ class NoGodClassTest extends TestCase
         'app/Modules/Inventory/Services/StockOpnameService.php' => 835,
         'app/Modules/Sales/Services/SalesOrderService.php' => 825,
         'app/Modules/Sales/Services/ShiftService.php' => 855,
-        'app/Modules/Sales/Services/ReturnRefundService.php' => 1485,
         'app/Modules/Sales/Services/AccountsReceivableService.php' => 1065,
+    ];
+
+    /**
+     * Ratchet ceilings for Application handlers not yet decomposed (current lines + 15 buffer).
+     * These are opaque delegators/orchestrators scheduled for the ADR-108 Wave 4 breakdown.
+     *
+     * @var array<string, int>
+     */
+    private const OVERSIZED_HANDLERS_RATCHET = [
+        'app/Modules/Sales/Application/Handlers/CheckoutOrderHandler.php' => 640,
+        'app/Modules/Sales/Application/Handlers/OnlinePaymentAndWebhookHandler.php' => 660,
+        'app/Modules/Sales/Application/Handlers/VoidAndRestoreOrderHandler.php' => 520,
     ];
 
     /**
@@ -153,6 +164,16 @@ class NoGodClassTest extends TestCase
             }
 
             $lines = count(file($filePath, FILE_IGNORE_NEW_LINES) ?: []);
+
+            if (isset(self::OVERSIZED_HANDLERS_RATCHET[$relPath])) {
+                $ceiling = self::OVERSIZED_HANDLERS_RATCHET[$relPath];
+                if ($lines > $ceiling) {
+                    $violations[] = "{$relPath} has {$lines} lines, exceeding ratchet ceiling of {$ceiling}";
+                }
+
+                continue;
+            }
+
             if ($lines > self::MAX_HANDLER_LINES) {
                 $violations[] = "{$relPath} has {$lines} lines, exceeding max application handler limit of ".self::MAX_HANDLER_LINES;
             }

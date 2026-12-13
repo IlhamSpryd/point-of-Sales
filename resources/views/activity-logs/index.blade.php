@@ -11,6 +11,15 @@
             </x-slot:breadcrumbs>
         </x-erp.page-header>
 
+        <form method="get" action="{{ route('activity-logs.index') }}" role="search" class="flex flex-wrap items-end gap-2">
+            <div>
+                <label for="return-reference" class="mb-1 block text-sm font-medium text-foreground">Nomor transaksi retur</label>
+                <input id="return-reference" name="return_reference" type="search" value="{{ $returnReference }}"
+                    maxlength="255" class="rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            </div>
+            <button type="submit" class="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground">Cari penahanan retur</button>
+        </form>
+
         <x-erp.data-table
             :is-empty="$logs->isEmpty()"
             empty-title="No activity logs recorded yet."

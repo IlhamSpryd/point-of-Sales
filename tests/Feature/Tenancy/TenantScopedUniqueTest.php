@@ -66,7 +66,13 @@ class TenantScopedUniqueTest extends TestCase
             ]);
         }
 
-        $this->assertSame(2, DB::table('customers')->where('phone', '081234567890')->count());
+        $matchingTenants = DB::table('customers')
+            ->whereIn('tenant_id', [$this->tenantA->id, $this->tenantB->id])
+            ->where('phone', '081234567890')
+            ->orderBy('tenant_id')
+            ->pluck('tenant_id')->all();
+
+        $this->assertSame([$this->tenantA->id, $this->tenantB->id], $matchingTenants);
     }
 
     public function test_same_table_name_allowed_in_two_tenants(): void

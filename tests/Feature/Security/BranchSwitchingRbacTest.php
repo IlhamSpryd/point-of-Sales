@@ -264,16 +264,16 @@ class BranchSwitchingRbacTest extends TestCase
 
         // Cashier must see static badge
         $this->assertStringContainsString('Apeiron Senopati', $rendered);
-        $this->assertStringContainsString('Workstation registered to', $rendered);
+        $this->assertStringContainsString('Hanya satu cabang yang diizinkan', $rendered);
 
         // Must NOT render interactive dropdown
-        $this->assertStringNotContainsString('Select Branch Scope', $rendered);
+        $this->assertStringNotContainsString('Pilih cabang kerja', $rendered);
         $this->assertStringNotContainsString('x-data="{ open: false', $rendered);
     }
 
     public function test_branch_switcher_blade_renders_locked_pill_when_shift_is_active(): void
     {
-        $shift = Shift::create([
+        Shift::create([
             'tenant_id' => $this->tenant->id,
             'store_id' => $this->store1->id,
             'user_id' => $this->supervisor->id,
@@ -287,10 +287,9 @@ class BranchSwitchingRbacTest extends TestCase
 
         $rendered = Blade::render('<x-branch-switcher />');
 
-        // Must render locked mode with shift number
-        $this->assertStringContainsString('Branch locked: Active sales shift', $rendered);
-        $this->assertStringContainsString('#'.$shift->id, $rendered);
-        $this->assertStringNotContainsString('Select Branch Scope', $rendered);
+        $this->assertStringContainsString('Cabang kerja mengikuti shift yang masih terbuka.', $rendered);
+        $this->assertStringContainsString('Apeiron Senopati', $rendered);
+        $this->assertStringNotContainsString('Pilih cabang kerja', $rendered);
     }
 
     public function test_branch_switcher_blade_renders_interactive_dropdown_for_owner(): void
@@ -301,7 +300,7 @@ class BranchSwitchingRbacTest extends TestCase
         $rendered = Blade::render('<x-branch-switcher />');
 
         // Owner must see full interactive dropdown
-        $this->assertStringContainsString('Select Branch Scope', $rendered);
+        $this->assertStringContainsString('Pilih cabang kerja', $rendered);
         $this->assertStringContainsString('All Branches (Consolidated)', $rendered);
         $this->assertStringContainsString('Apeiron Senopati', $rendered);
         $this->assertStringContainsString('Apeiron Kemang', $rendered);

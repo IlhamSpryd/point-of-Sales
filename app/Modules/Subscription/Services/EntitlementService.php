@@ -73,25 +73,10 @@ class EntitlementService implements EntitlementGateInterface
             return (bool) request()->attributes->get($attrKey);
         }
 
-        $cacheKey = "tenant:{$tenantId}:entitlement:{$featureCode}";
+        $cacheKey = "tenant:{$tenantId}:entitlement:v2:{$featureCode}";
 
-        $result = (bool) Cache::remember($cacheKey, 3600, function () use ($tenantId, $featureCode) {
-            // 1. Cek override spesifik tenant
-            // @tenant-bypass: platform_entitlement
-            $override = TenantEntitlementOverride::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('feature_code', $featureCode)
-                ->first();
-
-            if ($override) {
-                if ($override->expires_at && $override->expires_at->isPast()) {
-                    // Override kedaluwarsa, abaikan
-                } else {
-                    return in_array(strtolower((string) $override->value), ['true', '1', 'yes'], true);
-                }
-            }
-
-            // 2. Ambil Plan aktif
+        $enabled = static fn (string $value): bool => in_array(strtolower($value), ['true', '1', 'yes'], true);
+        $result = $this->cachedValue($cacheKey, $tenantId, $featureCode, $enabled, function () use ($tenantId, $featureCode, $enabled): bool {
             $plan = $this->resolveActivePlanForTenant($tenantId);
             if (! $plan) {
                 if ($featureCode === self::FEATURE_TABLE_MANAGEMENT) {
@@ -120,7 +105,7 @@ class EntitlementService implements EntitlementGateInterface
                 return false;
             }
 
-            return in_array(strtolower((string) $entitlement->value), ['true', '1', 'yes'], true);
+            return $enabled((string) $entitlement->value);
         });
 
         if ($this->canUseRequestCache()) {
@@ -140,23 +125,9 @@ class EntitlementService implements EntitlementGateInterface
             return (int) request()->attributes->get($attrKey);
         }
 
-        $cacheKey = "tenant:{$tenantId}:quota:{$quotaCode}";
+        $cacheKey = "tenant:{$tenantId}:quota:v2:{$quotaCode}";
 
-        $quota = (int) Cache::remember($cacheKey, 3600, function () use ($tenantId, $quotaCode) {
-            // 1. Cek override spesifik tenant
-            // @tenant-bypass: platform_entitlement
-            $override = TenantEntitlementOverride::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('feature_code', $quotaCode)
-                ->first();
-
-            if ($override) {
-                if (! $override->expires_at || $override->expires_at->isFuture()) {
-                    return $this->parseQuotaValue((string) $override->value);
-                }
-            }
-
-            // 2. Ambil Plan aktif
+        $quota = $this->cachedValue($cacheKey, $tenantId, $quotaCode, $this->parseQuotaValue(...), function () use ($tenantId, $quotaCode): int {
             $plan = $this->resolveActivePlanForTenant($tenantId);
             if (! $plan) {
                 return 1;
@@ -179,6 +150,36 @@ class EntitlementService implements EntitlementGateInterface
         }
 
         return $quota;
+    }
+
+    /**
+     * @template TValue of bool|int
+     *
+     * @param  callable(string): TValue  $parseOverride
+     * @param  callable(): TValue  $resolvePlanValue
+     * @return TValue
+     */
+    private function cachedValue(string $key, int $tenantId, string $code, callable $parseOverride, callable $resolvePlanValue): bool|int
+    {
+        /** @var TValue|null $cached */
+        $cached = Cache::get($key);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        // @tenant-bypass: platform_entitlement
+        $override = TenantEntitlementOverride::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)->where('feature_code', $code)
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->first();
+        $value = $override === null ? $resolvePlanValue() : $parseOverride((string) $override->value);
+        $expiresAt = now()->addHour();
+        if ($override?->expires_at !== null) {
+            $expiresAt = $expiresAt->min($override->expires_at);
+        }
+        Cache::put($key, $value, $expiresAt);
+
+        return $value;
     }
 
     /**
@@ -309,11 +310,11 @@ class EntitlementService implements EntitlementGateInterface
         ];
 
         foreach ($features as $f) {
-            Cache::forget("tenant:{$tenantId}:entitlement:{$f}");
+            Cache::forget("tenant:{$tenantId}:entitlement:v2:{$f}");
         }
 
         foreach ($quotas as $q) {
-            Cache::forget("tenant:{$tenantId}:quota:{$q}");
+            Cache::forget("tenant:{$tenantId}:quota:v2:{$q}");
         }
 
         NavigationVisibilityResolver::invalidateTenantNavigationCache($tenantId);
@@ -515,8 +516,8 @@ class EntitlementService implements EntitlementGateInterface
 
     private function canUseRequestCache(): bool
     {
-        return app()->bound('request')
-            && (! app()->runningUnitTests() || request()->route() !== null);
+        // Queue workers also bind a request, but reuse it between jobs.
+        return app()->bound('request') && request()->route() !== null;
     }
 
     private function storeRequestAttr(string $key, bool $value): bool

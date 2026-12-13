@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->group(function () {
-    Route::middleware('role:Owner,Manager,Inventory')->group(function () {
+    Route::middleware('ability:inventory.workspace.enter')->group(function () {
         Route::prefix('inventory')->name('inventory.')->group(function () {
             Route::get('/ingredients', IngredientManager::class)->name('ingredients');
             Route::get('/ledger', IngredientLedger::class)->name('ledger');
@@ -36,7 +36,7 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
     });
 
     // BI restock forecast (JSON read-only, dikonsumsi widget Node 2)
-    Route::middleware(['role:Owner,Manager,Inventory', 'enforce.entitlement:restock_forecast'])->group(function () {
+    Route::middleware(['ability:inventory.forecast.enter', 'enforce.entitlement:restock_forecast'])->group(function () {
         Route::get('/api/analytics/restock-forecasts', [RestockForecastController::class, 'index'])
             ->name('analytics.restock-forecasts');
     });

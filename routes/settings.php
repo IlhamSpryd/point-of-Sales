@@ -25,7 +25,7 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification'])->gro
     Route::post('/switch-store', StoreSwitchController::class)->name('store.switch');
 
     // Wizard Onboarding (Step 1 & Step 2) — Hanya Owner
-    Route::middleware('role:Owner')->group(function () {
+    Route::middleware('ability:organization.onboarding.enter')->group(function () {
         Route::get('/onboarding/business-profile', [OnboardingWizardController::class, 'businessProfile'])
             ->name('onboarding.business-profile');
         Route::post('/onboarding/business-profile', [OnboardingWizardController::class, 'storeBusinessProfile'])
@@ -38,7 +38,7 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification'])->gro
 
     Route::middleware('ensure.onboarding.completed')->group(function () {
         // Toko, Pengguna, Peran, Pengaturan — Owner & Admin (ADR-NAV-009)
-        Route::middleware('role:Owner,Admin')->group(function () {
+        Route::middleware('ability:organization.admin.enter')->group(function () {
             Route::resource('stores', StoreController::class)->except(['show']);
             Route::resource('users', UserController::class)->except(['show']);
             Route::post('roles/{role}/duplicate', [RoleController::class, 'duplicate'])->name('roles.duplicate');
@@ -56,12 +56,12 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification'])->gro
         });
 
         // Subscription Portal — Khusus Owner (SoD: Admin & Manager blocked)
-        Route::middleware('role:Owner')->group(function () {
+        Route::middleware('ability:subscription.portal.enter')->group(function () {
             Route::get('/subscription', SubscriptionPortal::class)->name('subscription.portal');
         });
 
         // Meja & Perangkat Kasir (Devices) & Audit Logs — Owner, Admin, Manager
-        Route::middleware('role:Owner,Admin,Manager')->group(function () {
+        Route::middleware('ability:organization.devices.enter')->group(function () {
             Route::post('devices/{device}/revoke', [DeviceController::class, 'revoke'])->name('devices.revoke');
             Route::post('devices/{device}/regenerate-token', [DeviceController::class, 'regenerateToken'])->name('devices.regenerate-token');
             Route::resource('devices', DeviceController::class);

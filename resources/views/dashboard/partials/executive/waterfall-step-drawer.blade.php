@@ -1,7 +1,7 @@
 {{-- ========================================================================= --}}
 {{-- SLIDE-OVER INSPECTOR: WATERFALL STEP DRILLDOWN DRAWER                     --}}
 {{-- ========================================================================= --}}
-<div x-cloak x-show="waterfallDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="waterfall-drawer-title" role="dialog" aria-modal="true">
+<div x-cloak x-show="waterfallDrawerOpen" x-trap.inert.noscroll="waterfallDrawerOpen" class="fixed inset-0 z-50 overflow-hidden" aria-labelledby="waterfall-drawer-title" role="dialog" aria-modal="true">
     {{-- Backdrop --}}
     <div x-show="waterfallDrawerOpen"
          x-transition:enter="transition-opacity ease-out duration-200"
@@ -46,6 +46,7 @@
 
             {{-- Body --}}
             <div class="p-4 sm:p-5 flex-1 overflow-y-auto space-y-4">
+                @include('dashboard.partials.executive.drawer-error')
                 <template x-if="isLoadingWaterfall">
                     <div class="py-16 text-center space-y-2">
                         <div class="inline-block w-6 h-6 border-2 border-foreground border-t-transparent rounded-full animate-spin"></div>
@@ -67,7 +68,7 @@
                         <div class="p-3 rounded-[8px] bg-secondary/50 border border-border text-xs space-y-1.5">
                             <div class="font-semibold text-foreground flex items-center gap-1.5">
                                 <span class="material-symbols-rounded text-sm text-foreground">verified</span>
-                                <span>Standar PSAK / Accrual Accounting</span>
+                                <span>Basis operasional POS</span>
                             </div>
                             <p class="text-[11px] text-muted-foreground leading-relaxed">
                                 Setiap pergerakan pendapatan kotor menuju laba kotor diakui secara akrual saat pesanan kasir berstatus <strong class="text-foreground">paid/completed</strong>. Nilai HPP didasarkan pada pergerakan stok keluar bahan resep (BOM) terdaftar.
@@ -79,7 +80,7 @@
 
             {{-- Footer --}}
             <div class="p-3 sm:p-4 border-t border-border flex items-center justify-between bg-secondary/20">
-                <span class="text-[10.5px] text-muted-foreground">PSAK Revenue Recognition Model</span>
+                <span class="text-xs text-muted-foreground">Penjualan menurut tanggal bisnis</span>
                 <button type="button"
                         @click="closeWaterfallDrawer()"
                         class="h-7 px-3 rounded-md bg-foreground text-background text-xs font-medium cursor-pointer hover:opacity-90 transition-opacity">
@@ -89,4 +90,3 @@
         </div>
     </div>
 </div>
-

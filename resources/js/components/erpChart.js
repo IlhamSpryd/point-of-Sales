@@ -35,6 +35,9 @@ export async function loadEcharts() {
             ]);
             echartsCore = core;
             return echartsCore;
+        }).catch(error => {
+            echartsLoadPromise = null;
+            throw error;
         });
     }
     return echartsLoadPromise;
@@ -71,10 +74,12 @@ export default function erpChart({ chartId, options = {} } = {}) {
     let unsubscribeLivewire = null;
     let handleThemeChange = null;
     let isDisposed = false;
+    let setupInProgress = false;
 
     return {
         chartOptions: options,
         loading: true,
+        chartError: false,
 
         init() {
             this.$nextTick(() => {
@@ -84,13 +89,15 @@ export default function erpChart({ chartId, options = {} } = {}) {
 
         async setupChart() {
             const container = this.$refs.container;
-            if (!container) {
+            if (!container?.isConnected || isDisposed || chartInstance || setupInProgress) {
                 return;
             }
 
+            setupInProgress = true;
+            this.loading = true;
             try {
                 const echarts = await loadEcharts();
-                if (isDisposed || !this.$refs.container) {
+                if (isDisposed || !container.isConnected) {
                     return;
                 }
 
@@ -109,7 +116,6 @@ export default function erpChart({ chartId, options = {} } = {}) {
 
                 const themedOptions = this.applyDesignTokens(this.chartOptions);
                 chartInstance.setOption(themedOptions);
-                this.loading = false;
 
                 // Observasi perubahan ukuran kontainer (termasuk saat toggle sidebar navigasi)
                 if (typeof window !== 'undefined' && window.ResizeObserver) {
@@ -165,10 +171,21 @@ export default function erpChart({ chartId, options = {} } = {}) {
                         }
                     }
                 }
-            } catch (err) {
+            } catch {
+                chartInstance?.dispose();
+                chartInstance = null;
+                if (!isDisposed) {
+                    this.chartError = true;
+                }
+            } finally {
+                setupInProgress = false;
                 this.loading = false;
-                console.error('[erpChart] Failed to initialize dynamic chart:', err);
             }
+        },
+
+        retryChart() {
+            this.chartError = false;
+            this.$nextTick(() => this.setupChart());
         },
 
         destroy() {
@@ -214,6 +231,9 @@ export default function erpChart({ chartId, options = {} } = {}) {
             let accent = getVal('--chart-accent', isDark ? '#5EEAD4' : '#0F766E');
 
             const merged = { ...baseOptions };
+            if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+                merged.animation = false;
+            }
 
             merged.aria = {
                 enabled: true,

@@ -59,6 +59,13 @@ class ProcessCustomerStatementExportJob extends TenantAwareJob implements Should
             return;
         }
 
+        if ($this->exportTask->type !== 'customer_statement'
+            || ! $this->exportTask->canBeProcessed($this->tenantId, $this->branchId)) {
+            $this->exportTask->update(['status' => ExportTaskStatus::Failed, 'error_message' => 'Akses ekspor rekening koran tidak lagi tersedia.']);
+
+            return;
+        }
+
         if ($this->exportTask->status !== ExportTaskStatus::Processing) {
             $this->exportTask->update(['status' => ExportTaskStatus::Processing]);
         }

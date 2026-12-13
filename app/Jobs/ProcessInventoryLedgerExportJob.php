@@ -58,6 +58,13 @@ class ProcessInventoryLedgerExportJob extends TenantAwareJob implements ShouldBe
             return;
         }
 
+        if ($this->exportTask->type !== 'inventory_ledger'
+            || ! $this->exportTask->canBeProcessed($this->tenantId, $this->branchId)) {
+            $this->exportTask->update(['status' => ExportTaskStatus::Failed, 'error_message' => 'Akses ekspor biaya inventori tidak lagi tersedia.']);
+
+            return;
+        }
+
         if ($this->exportTask->status !== ExportTaskStatus::Processing) {
             $this->exportTask->update(['status' => ExportTaskStatus::Processing]);
         }

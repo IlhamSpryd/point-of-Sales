@@ -4,13 +4,16 @@
 {{-- ========================================================================= --}}
 @if($activeArchetype === 'executive' || empty($activeArchetype))
     @php
-        $resolvedStoreId = request()->filled('store_id')
-            ? request()->query('store_id')
-            : ($activeStoreId ?? ($executiveData['store_id'] ?? null));
+        $scopeFilters = array_filter([
+            'store_id' => $executiveData['store_id'] ?? null,
+            'company_id' => $executiveData['company_id'] ?? null,
+            'scope' => ($executiveData['is_consolidated'] ?? false) ? 'all' : null,
+        ], static fn ($value) => $value !== null);
     @endphp
     <div class="space-y-4 sm:space-y-5 w-full"
          aria-label="Executive BI Workspace"
          x-data="{
+             scopeFilters: @js($scopeFilters),
              kpiDrawerOpen: false,
              selectedKpi: 'grossRevenue',
 
@@ -43,8 +46,52 @@
              selectedWaterfall: null,
              waterfallDetailData: null,
              isLoadingWaterfall: false,
+             drawerRequest: null,
+             drawerError: '',
+             retryDrawer: null,
+             async loadDrawer(url, dataKey, loadingKey) {
+                 this.cancelDrawerRequest();
+                 const request = new AbortController();
+                 this.drawerRequest = request;
+                 this.retryDrawer = () => this.loadDrawer(url, dataKey, loadingKey);
+                 this[loadingKey] = true;
+                 const endpoint = new URL(url, window.location.origin);
+                 Object.entries(this.scopeFilters).forEach(([key, value]) => endpoint.searchParams.set(key, value));
+                 try {
+                     const response = await fetch(endpoint, { headers: { Accept: 'application/json' }, signal: request.signal });
+                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                     const result = await response.json();
+                     if (this.drawerRequest === request) this[dataKey] = result;
+                 } catch {
+                     if (this.drawerRequest === request) this.drawerError = 'Rincian tidak dapat dimuat.';
+                 } finally {
+                     if (this.drawerRequest === request) {
+                         this[loadingKey] = false;
+                         this.drawerRequest = null;
+                     }
+                 }
+             },
+             cancelDrawerRequest() {
+                 this.drawerRequest?.abort();
+                 this.drawerRequest = null;
+                 this.drawerError = '';
+                 this.retryDrawer = null;
+             },
+             destroy() {
+                 this.cancelDrawerRequest();
+             },
+             closeDrawers() {
+                 this.closeKpiDrawer();
+                 this.closeProductDrawer();
+                 this.closeReceiptDrawer();
+                 this.closeDateDrawer();
+                 this.closeHourlyDrawer();
+                 this.closePaymentDrawer();
+                 this.closeWaterfallDrawer();
+             },
 
              openKpiDrawer(kpiKey) {
+                 this.closeDrawers();
                  this.selectedKpi = kpiKey;
                  this.kpiDrawerOpen = true;
              },
@@ -65,28 +112,27 @@
                  switch(kpi) {
                      case 'grossRevenue':
                          return {
-                             title: 'Gross Revenue Breakdown',
-                             subtitle: 'Total sales before discounts, including PB1 tax and service charge',
-                             label: 'Gross Sales',
+                             title: 'Rincian penjualan bruto',
+                              subtitle: 'Subtotal barang sebelum diskon dan retur',
+                             label: 'Penjualan bruto',
                              valueFormatted: formatIDR(gross),
-                             delta: k.net_sales_delta || '+0.0%',
-                             isPositive: !String(k.net_sales_delta || '').startsWith('-'),
-                             description: 'Konsolidasi seluruh transaksi kasir sebelum potongan diskon dan voucher.'
+                              delta: null,
+                             description: 'Jumlah subtotal barang untuk cabang dan periode yang ditampilkan.'
                          };
                      case 'netRevenue':
                          return {
-                             title: 'Net Revenue (PSAK Accrual)',
-                             subtitle: 'Accrual net sales recognized according to financial accounting standards',
+                             title: 'Rincian penjualan net POS',
+                             subtitle: 'Subtotal barang dikurangi diskon dan retur net',
                              label: 'Net Sales',
                              valueFormatted: formatIDR(net),
                              delta: k.net_sales_delta || '+0.0%',
                              isPositive: !String(k.net_sales_delta || '').startsWith('-'),
-                             description: 'Pendapatan bersih riil yang menjadi dasar pencatatan buku besar GL.'
+                             description: 'Penjualan operasional menurut tanggal bisnis POS. Buku besar memakai tanggal posting tersendiri.'
                          };
                      case 'transactions':
                          return {
                              title: 'Total Transactions Volume',
-                             subtitle: 'Completed POS order count across all active outlets',
+                             subtitle: 'Pesanan yang diakui pada cakupan laporan',
                              label: 'Transactions',
                              valueFormatted: tx.toLocaleString('id-ID') + ' tx',
                              delta: k.orders_delta || '+0.0%',
@@ -99,218 +145,158 @@
                              subtitle: 'Average spending per customer transaction basket',
                              label: 'Basket Size (ATV)',
                              valueFormatted: formatIDR(atv),
-                             delta: '+1.8%',
-                             isPositive: true,
-                             description: 'Rata-rata nilai belanja per transaksi di seluruh gerai cabang.'
+                              delta: null,
+                             description: 'Penjualan net dibagi jumlah pesanan pada cakupan ini.'
                          };
                      case 'grossProfit':
                          return {
                              title: 'Gross Profit & Margin %',
                              subtitle: 'Net sales minus Cost of Goods Sold (BOM / HPP)',
                              label: 'Gross Profit',
-                             valueFormatted: formatIDR(profit),
-                             delta: margin + '% Margin',
+                              valueFormatted: k.gross_profit == null ? (@js((bool) ($executiveData['has_profit_margin_permission'] ?? false)) ? 'Belum tersedia' : 'Protected') : formatIDR(profit),
+                              delta: k.gross_margin_pct == null || net <= 0 ? null : margin + '% Margin',
                              isPositive: margin >= 40,
                              description: 'Keuntungan kotor operasional setelah dikurangi biaya bahan baku.'
                          };
                      default:
                          return {
-                             title: 'Active Orders & Live Shifts',
-                             subtitle: 'Current orders in progress in kitchen and dining area',
+                              title: 'Active Orders',
+                              subtitle: 'Snapshot pesanan pada saat data dimuat',
                              label: 'Live Orders',
-                             valueFormatted: '7 Active',
-                             delta: 'Optimal',
-                             isPositive: true,
-                             description: 'Pesanan yang sedang disiapkan dan shift kasir aktif saat ini.'
+                              valueFormatted: k.active_orders == null ? '—' : Number(k.active_orders).toLocaleString('id-ID'),
+                              delta: null,
+                              description: 'Riwayat jumlah pesanan aktif tidak tersedia.'
                          };
                  }
              },
 
-             async openProductDrawer(item) {
+             openProductDrawer(item) {
+                 this.closeDrawers();
                  this.selectedProduct = item;
                  this.productBomData = null;
-                 this.isLoadingBom = true;
                  this.productDrawerOpen = true;
-                 try {
-                     const res = await fetch('{{ url('/dashboard/products') }}/' + item.id + '/recipe-bom', {
-                         headers: { 'Accept': 'application/json' }
-                     });
-                     if (res.ok) {
-                         this.productBomData = await res.json();
-                     }
-                 } catch (e) {
-                     console.error('Failed to load recipe BOM:', e);
-                 } finally {
-                     this.isLoadingBom = false;
-                 }
+                 return this.loadDrawer('{{ url('/dashboard/products') }}/' + item.product_id + '/recipe-bom', 'productBomData', 'isLoadingBom');
              },
              closeProductDrawer() {
+                 if (this.productDrawerOpen) this.cancelDrawerRequest();
                  this.productDrawerOpen = false;
                  this.selectedProduct = null;
                  this.productBomData = null;
              },
 
-             async openReceiptDrawer(tx) {
+             openReceiptDrawer(tx) {
+                 this.closeDrawers();
                  this.selectedReceipt = tx;
                  this.receiptDetailData = null;
-                 this.isLoadingReceipt = true;
                  this.receiptDrawerOpen = true;
-                 try {
-                     const res = await fetch('{{ url('/dashboard/orders') }}/' + tx.id + '/receipt', {
-                         headers: { 'Accept': 'application/json' }
-                     });
-                     if (res.ok) {
-                         this.receiptDetailData = await res.json();
-                     }
-                 } catch (e) {
-                     console.error('Failed to load receipt:', e);
-                 } finally {
-                     this.isLoadingReceipt = false;
-                 }
+                 return this.loadDrawer('{{ url('/dashboard/orders') }}/' + tx.id + '/receipt', 'receiptDetailData', 'isLoadingReceipt');
              },
              closeReceiptDrawer() {
+                 if (this.receiptDrawerOpen) this.cancelDrawerRequest();
                  this.receiptDrawerOpen = false;
                  this.selectedReceipt = null;
                  this.receiptDetailData = null;
              },
 
              closeDateDrawer() {
+                 if (this.dateDrawerOpen) this.cancelDrawerRequest();
                  this.dateDrawerOpen = false;
                  this.selectedDate = null;
                  this.dateDetailData = null;
              },
              closeHourlyDrawer() {
+                 if (this.hourlyDrawerOpen) this.cancelDrawerRequest();
                  this.hourlyDrawerOpen = false;
                  this.selectedHourly = null;
                  this.hourlyDetailData = null;
              },
              closePaymentDrawer() {
+                 if (this.paymentDrawerOpen) this.cancelDrawerRequest();
                  this.paymentDrawerOpen = false;
                  this.selectedPayment = null;
                  this.paymentDetailData = null;
              },
              closeWaterfallDrawer() {
+                 if (this.waterfallDrawerOpen) this.cancelDrawerRequest();
                  this.waterfallDrawerOpen = false;
                  this.selectedWaterfall = null;
                  this.waterfallDetailData = null;
              },
 
-             async handleDrilldown(detail) {
+             handleDrilldown(detail) {
                  if (!detail) return;
-                 const type = detail.drilldownType;
-
-                 if (type === 'date') {
-                     const dStr = detail.date || detail.name;
-                     if (!dStr) return;
-                     this.selectedDate = dStr;
-                     this.dateDetailData = null;
-                     this.isLoadingDate = true;
-                     this.dateDrawerOpen = true;
-                     try {
-                         const url = new URL('{{ route('dashboard.api.drilldown.date') }}', window.location.origin);
-                         url.searchParams.set('date', dStr);
-                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
-                         const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
-                         if (res.ok) this.dateDetailData = await res.json();
-                     } catch (e) {
-                         console.error('Failed to load date drilldown:', e);
-                     } finally {
-                         this.isLoadingDate = false;
-                     }
-                 } else if (type === 'hourly') {
-                     this.selectedHourly = detail;
-                     this.hourlyDetailData = null;
-                     this.isLoadingHourly = true;
-                     this.hourlyDrawerOpen = true;
-                     try {
-                         const url = new URL('{{ route('dashboard.api.drilldown.hourly') }}', window.location.origin);
-                         url.searchParams.set('day_of_week', detail.day_of_week);
-                         url.searchParams.set('hour', detail.hour);
-                         url.searchParams.set('period', '{{ $executiveData['period'] ?? '30d' }}');
-                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
-                         const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
-                         if (res.ok) this.hourlyDetailData = await res.json();
-                     } catch (e) {
-                         console.error('Failed to load hourly drilldown:', e);
-                     } finally {
-                         this.isLoadingHourly = false;
-                     }
-                 } else if (type === 'payment-method') {
-                     const method = detail.name || detail.method;
-                     if (!method) return;
-                     this.selectedPayment = method;
-                     this.paymentDetailData = null;
-                     this.isLoadingPayment = true;
-                     this.paymentDrawerOpen = true;
-                     try {
-                         const url = new URL('{{ route('dashboard.api.drilldown.payment-method') }}', window.location.origin);
-                         url.searchParams.set('method', method);
-                         url.searchParams.set('period', '{{ $executiveData['period'] ?? '30d' }}');
-                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
-                         const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
-                         if (res.ok) this.paymentDetailData = await res.json();
-                     } catch (e) {
-                         console.error('Failed to load payment drilldown:', e);
-                     } finally {
-                         this.isLoadingPayment = false;
-                     }
-                 } else if (type === 'waterfall-step') {
-                     const step = detail.step || detail.name;
-                     if (!step) return;
-                     this.selectedWaterfall = step;
-                     this.waterfallDetailData = null;
-                     this.isLoadingWaterfall = true;
-                     this.waterfallDrawerOpen = true;
-                     try {
-                         const url = new URL('{{ route('dashboard.api.drilldown.waterfall-step') }}', window.location.origin);
-                         url.searchParams.set('step', step);
-                         url.searchParams.set('period', '{{ $executiveData['period'] ?? '30d' }}');
-                         @if($resolvedStoreId !== null) url.searchParams.set('store_id', '{{ $resolvedStoreId }}'); @endif
-                         const res = await fetch(url.toString(), { headers: { 'Accept': 'application/json' } });
-                         if (res.ok) this.waterfallDetailData = await res.json();
-                     } catch (e) {
-                         console.error('Failed to load waterfall drilldown:', e);
-                     } finally {
-                         this.isLoadingWaterfall = false;
-                     }
+                 this.closeDrawers();
+                 const period = detail.period || '{{ $executiveData['period'] ?? '30d' }}';
+                 switch (detail.drilldownType) {
+                     case 'date':
+                         if (!detail.date) return;
+                         this.selectedDate = detail.date;
+                         this.dateDetailData = null;
+                         this.dateDrawerOpen = true;
+                         return this.loadDrawer(
+                             '{{ route('dashboard.api.drilldown.date') }}?' + new URLSearchParams({ date: detail.date, end_date: detail.end_date || detail.date }),
+                             'dateDetailData', 'isLoadingDate',
+                         );
+                     case 'hourly':
+                         this.selectedHourly = detail;
+                         this.hourlyDetailData = null;
+                         this.hourlyDrawerOpen = true;
+                         return this.loadDrawer(
+                             '{{ route('dashboard.api.drilldown.hourly') }}?' + new URLSearchParams({ day_of_week: detail.day_of_week, hour: detail.hour, period }),
+                             'hourlyDetailData', 'isLoadingHourly',
+                         );
+                     case 'payment-method':
+                         if (!detail.method) return;
+                         this.selectedPayment = detail.method;
+                         this.paymentDetailData = null;
+                         this.paymentDrawerOpen = true;
+                         return this.loadDrawer(
+                             '{{ route('dashboard.api.drilldown.payment-method') }}?' + new URLSearchParams({ method: detail.method, date: detail.date || '', metric: detail.metric || 'revenue', period }),
+                             'paymentDetailData', 'isLoadingPayment',
+                         );
+                     case 'waterfall-step':
+                         if (!detail.step) return;
+                         this.selectedWaterfall = detail.step;
+                         this.waterfallDetailData = null;
+                         this.waterfallDrawerOpen = true;
+                         return this.loadDrawer(
+                             '{{ route('dashboard.api.drilldown.waterfall-step') }}?' + new URLSearchParams({ step: detail.step, period }),
+                             'waterfallDetailData', 'isLoadingWaterfall',
+                         );
                  }
              }
          }"
          @open-dashboard-drilldown.window="handleDrilldown($event.detail)"
-         @keydown.escape.window="closeKpiDrawer(); closeProductDrawer(); closeReceiptDrawer(); closeDateDrawer(); closeHourlyDrawer(); closePaymentDrawer(); closeWaterfallDrawer()">
-
-        {{-- 1. HEADER BAR --}}
-        @include('dashboard.partials.executive.header-bar')
-
-        {{-- 2. 3-STATE GL RECONCILIATION & PLAN VS ACTUAL BANNER (KPI-PLN-01) --}}
-        @include('dashboard.partials.executive.gl-status-notice')
+         @keydown.escape.window="closeDrawers()">
 
         {{-- 3. SECTION A: 12-COL ASYMMETRIC KPI GRID --}}
         @include('dashboard.partials.executive.kpi-grid')
+        @include('dashboard.partials.executive.gl-status-notice')
 
         {{-- 4. SECTION B: REVENUE ANALYTICS (REACTIVE ECHARTS MULTI-SERIES CHART) --}}
-        @include('dashboard.partials.executive.revenue-analytics')
+        <div id="executive-tren">@include('dashboard.partials.executive.revenue-analytics')</div>
+        @include('dashboard.partials.executive.operational-alerts')
 
         {{-- 5. SECTION C1: VOLUME & PROFITABILITY (DUAL-AXIS COMBO & PAYMENT MIX) --}}
         @include('dashboard.partials.executive.volume-profitability')
 
         {{-- 6. SECTION C2: PROFITABILITY WATERFALL BRIDGE & DAY×HOUR DEMAND HEATMAP --}}
-        @include('dashboard.partials.executive.bridge-and-demand')
+        <details class="rounded-lg border border-border bg-card p-3">
+            <summary class="min-h-11 cursor-pointer text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring">Rincian profitabilitas dan jam ramai</summary>
+            @include('dashboard.partials.executive.bridge-and-demand')
+        </details>
 
         {{-- 7. SECTION C3: OUTLET COMPARISON & SALES MIX --}}
-        @include('dashboard.partials.executive.outlet-comparison')
+        <div id="executive-outlet">@include('dashboard.partials.executive.outlet-comparison')</div>
 
         {{-- 8. SECTION D: PRODUCT PERFORMANCE & UNIT ECONOMICS --}}
-        @include('dashboard.partials.executive.product-economics')
+        <div id="executive-produk">@include('dashboard.partials.executive.product-economics')</div>
 
         {{-- 9. SECTION E: INVENTORY INTELLIGENCE --}}
-        @include('dashboard.partials.executive.inventory-intelligence')
+        <div id="executive-inventori">@include('dashboard.partials.executive.inventory-intelligence')</div>
 
         {{-- 10. SECTION F: RECENT TRANSACTIONS TABLE --}}
-        @include('dashboard.partials.executive.recent-transactions')
-
-        {{-- 11. SECTION G: OPERATIONAL ALERTS & BUSINESS INSIGHTS --}}
-        @include('dashboard.partials.executive.operational-alerts')
+        <div id="executive-transaksi">@include('dashboard.partials.executive.recent-transactions')</div>
 
         {{-- 12. SLIDE-OVER INSPECTOR DRAWERS --}}
         @include('dashboard.partials.executive.kpi-drilldown-drawer')

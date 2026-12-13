@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Reporting\Services;
 
 use App\Core\Context\TenantContext;
-use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\User;
-use App\Modules\Sales\Models\Shift;
+use App\Modules\Organization\Services\StoreBusinessCalendar;
+use App\Modules\Reporting\Services\Providers\SalesAndPosMetricProvider;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 /**
  * ManagerDashboardService
@@ -29,6 +30,9 @@ class ManagerDashboardService
     public function __construct(
         protected TenantContext $tenantContext,
         protected MetricRegistry $metricRegistry,
+        protected StoreBusinessCalendar $businessCalendar,
+        protected DashboardOverviewQueryService $overviewQuery,
+        protected ReportingAccess $access,
     ) {}
 
     /**
@@ -40,80 +44,30 @@ class ManagerDashboardService
     {
         $tenantId = $this->tenantContext->requireTenantId();
 
-        // Resolusi cabang: Manajer terkunci pada cabangnya sendiri kecuali memiliki izin multi-cabang
-        $canSwitch = $user->canSwitchStores() || $user->canViewConsolidatedStores();
-        $storeId = $requestedStoreId ?? $this->tenantContext->getStoreId();
-
-        if (! $canSwitch) {
-            $assignedStoreId = DB::table('user_stores')
-                ->where('tenant_id', $tenantId)
-                ->where('user_id', $user->id)
-                ->orderBy('store_id')
-                ->value('store_id');
-
-            if ($storeId === null || ($assignedStoreId !== null && ! $user->canAccessStore((int) $storeId))) {
-                $storeId = $assignedStoreId;
-            }
-        }
-
-        if ($storeId === null) {
-            $allowed = $this->tenantContext->getAllowedStoreIds();
-            $storeId = ! empty($allowed)
-                ? (int) $allowed[0]
-                : DB::table('user_stores')
-                    ->where('tenant_id', $tenantId)
-                    ->where('user_id', $user->id)
-                    ->orderBy('store_id')
-                    ->value('store_id')
-                ?? DB::table('stores')
-                    ->where('tenant_id', $tenantId)
-                    ->where('is_active', true)
-                    ->orderBy('id')
-                    ->value('id');
-        }
-
-        if ($storeId === null) {
-            throw new \DomainException('No active branch configured for this tenant.');
-        }
-        $storeId = (int) $storeId;
+        $storeId = $this->access->storeId(
+            $user, $tenantId, null, $requestedStoreId ?? $this->tenantContext->getStoreId(), consolidated: false,
+        );
 
         $now = Carbon::now('Asia/Jakarta');
-        $todayDate = $now->toDateString();
         $todayStart = $now->copy()->startOfDay();
         $todayEnd = $now->copy()->endOfDay();
 
-        // 1. Kinerja Penjualan Hari Ini
-        $todaySalesData = DB::table('orders')
-            ->where('tenant_id', $tenantId)
-            ->where('store_id', $storeId)
-            ->where('order_date', $todayDate)
-            ->whereIn('order_status', ['paid', 'completed'])
-            ->selectRaw('
-                COUNT(id) as total_orders,
-                COALESCE(SUM(subtotal_amount), 0) as gross_sales,
-                COALESCE(SUM(discount_amount), 0) as discounts
-            ')
-            ->first();
-
-        // Retur hari ini
-        $driver = DB::connection()->getDriverName();
-        $returnDateExpr = $driver === 'mysql'
-            ? "DATE(CONVERT_TZ(COALESCE(completed_at, created_at), '+00:00', '+07:00'))"
-            : 'DATE(COALESCE(completed_at, created_at))';
-
-        $todayReturns = (float) DB::table('order_returns')
-            ->where('tenant_id', $tenantId)
-            ->where('store_id', $storeId)
-            ->where('status', 'completed')
-            ->whereRaw("{$returnDateExpr} = ?", [$todayDate])
-            ->sum('subtotal_returned');
-
-        $gross = $this->metricRegistry->toNumericString($todaySalesData->gross_sales ?? '0', 2);
-        $discounts = $this->metricRegistry->toNumericString($todaySalesData->discounts ?? '0', 2);
-        $returns = $this->metricRegistry->toNumericString($todayReturns, 2);
-        $netSales = $this->metricRegistry->calculateNetSales($gross, $discounts, $returns);
-        $orderCount = (int) ($todaySalesData->total_orders ?? 0);
-        $aov = $this->metricRegistry->calculateAverageOrderValue($netSales, $orderCount);
+        try {
+            $calendar = $this->businessCalendar->snapshot($tenantId, $storeId, $now);
+        } catch (ValidationException) {
+            $calendar = null;
+        }
+        $businessDate = $calendar['date'] ?? null;
+        $todaySales = [];
+        if ($calendar !== null) {
+            $businessDay = Carbon::parse($calendar['date'], $calendar['timezone']);
+            $todaySales = $this->metricRegistry->computeAccrualDailySales(
+                $businessDay, $businessDay, $storeId, $tenantId, timezone: $calendar['timezone'],
+            )[$calendar['date']] ?? [];
+        }
+        $netSales = $businessDate === null ? null : ($todaySales['net_sales'] ?? '0.00');
+        $orderCount = $businessDate === null ? null : ($todaySales['order_count'] ?? 0);
+        $aov = $netSales === null ? null : $this->metricRegistry->calculateAverageOrderValue($netSales, $orderCount);
 
         // 2. Monitoring Shift & Laci Kasir Aktif
         $activeShifts = DB::table('shifts')
@@ -144,29 +98,13 @@ class ManagerDashboardService
         $hourlyData = $this->computeHourlyTraffic($tenantId, $storeId, $todayStart, $todayEnd);
 
         // 4. Cashier Performance Scorecard
-        $cashierScorecard = $this->computeCashierScorecard($tenantId, $storeId, $todayDate);
+        $cashierScorecard = $businessDate === null ? [] : $this->computeCashierScorecard($tenantId, $storeId, $businessDate);
 
         // 5. Operational Approval Queue (Antrean yang membutuhkan otorisasi)
         $approvalQueue = $this->computeApprovalQueue($tenantId, $storeId);
 
         // 6. Bahan Baku Kritis & Alert Stok Rendah
         $lowStockIngredients = $this->computeLowStockAlerts($tenantId, $storeId);
-
-        // 7. Plan vs Actual Harian Cabang
-        $targetPeriod = $now->format('Y-m');
-        $storeTarget = DB::table('store_targets')
-            ->where('tenant_id', $tenantId)
-            ->where('store_id', $storeId)
-            ->where('target_period', $targetPeriod)
-            ->first();
-
-        $dailyTarget = '0.00';
-        $attainmentPct = '0.00';
-        if ($storeTarget && bccomp((string) $storeTarget->target_net_sales, '0.00', 2) > 0) {
-            $monthlyTarget = (string) $storeTarget->target_net_sales;
-            $dailyTarget = bcdiv($monthlyTarget, (string) $now->daysInMonth, 2);
-            $attainmentPct = $this->metricRegistry->calculateTargetAttainment($netSales, $dailyTarget);
-        }
 
         $storeObj = DB::table('stores')->where('tenant_id', $tenantId)->where('id', $storeId)->first();
 
@@ -177,26 +115,27 @@ class ManagerDashboardService
                 'id' => $storeId,
                 'name' => $storeObj->name ?? 'Cabang',
             ],
-            'todayStoreSales' => (float) $netSales,
+            'todayStoreSales' => $netSales === null ? null : (float) $netSales,
             'todayTransactionCount' => $orderCount,
             'activeDrawerCash' => (float) $activeDrawerCash,
-            'today_date_formatted' => $now->translatedFormat('l, d F Y'),
+            'business_date' => $businessDate,
+            'business_timezone' => $calendar['timezone'] ?? null,
             'today_kpi' => [
                 'net_sales' => $netSales,
-                'net_sales_formatted' => 'Rp '.number_format((float) $netSales, 0, ',', '.'),
-                'gross_sales' => $gross,
-                'discounts' => $discounts,
-                'returns' => $returns,
+                'net_sales_formatted' => $netSales === null ? '—' : 'Rp '.number_format((float) $netSales, 0, ',', '.'),
+                'gross_sales' => $businessDate === null ? null : ($todaySales['gross_sales'] ?? '0.00'),
+                'discounts' => $businessDate === null ? null : ($todaySales['discounts'] ?? '0.00'),
+                'returns' => $businessDate === null ? null : ($todaySales['returns'] ?? '0.00'),
                 'total_orders' => $orderCount,
                 'aov' => $aov,
-                'aov_formatted' => 'Rp '.number_format((float) $aov, 0, ',', '.'),
+                'aov_formatted' => $aov === null ? '—' : 'Rp '.number_format((float) $aov, 0, ',', '.'),
                 'active_shifts_count' => count($activeShifts),
                 'active_drawer_cash' => $activeDrawerCash,
                 'active_drawer_cash_formatted' => 'Rp '.number_format((float) $activeDrawerCash, 0, ',', '.'),
-                'daily_target' => $dailyTarget,
-                'daily_target_formatted' => 'Rp '.number_format((float) $dailyTarget, 0, ',', '.'),
-                'target_attainment_pct' => $attainmentPct,
-                'target_attainment_formatted' => $attainmentPct.'%',
+                'daily_target' => null,
+                'daily_target_formatted' => '—',
+                'target_attainment_pct' => null,
+                'target_attainment_formatted' => '—',
             ],
             'shifts' => $shiftsSummary,
             'hourly_traffic' => $hourlyData,
@@ -216,13 +155,14 @@ class ManagerDashboardService
      */
     protected function computeHourlyTraffic(int $tenantId, int $storeId, Carbon $todayStart, Carbon $todayEnd): array
     {
-        $raw = DB::table('orders')
+        [, $hour] = $this->overviewQuery->orderWeekdayAndHourSql();
+        $raw = DB::table('orders as o')
             ->where('tenant_id', $tenantId)
             ->where('store_id', $storeId)
-            ->whereBetween('created_at', [$todayStart->toDateTimeString(), $todayEnd->toDateTimeString()])
+            ->whereBetween('created_at', [$todayStart->copy()->utc(), $todayEnd->copy()->utc()])
             ->whereIn('order_status', ['paid', 'completed'])
-            ->selectRaw('HOUR(CONVERT_TZ(created_at, "+00:00", "+07:00")) as hr, COUNT(id) as total_tx, COALESCE(SUM(order_amount), 0) as total_sales')
-            ->groupByRaw('HOUR(CONVERT_TZ(created_at, "+00:00", "+07:00"))')
+            ->selectRaw("{$hour} as hr, COUNT(id) as total_tx, COALESCE(SUM(order_amount), 0) as total_sales")
+            ->groupByRaw($hour)
             ->get();
 
         $rawSales = [];
@@ -256,11 +196,10 @@ class ManagerDashboardService
     protected function computeCashierScorecard(int $tenantId, int $storeId, string $todayDate): array
     {
         $cashiers = DB::table('orders as o')
-            ->join('users as u', 'o.user_id', '=', 'u.id')
+            ->join('users as u', fn ($join) => $join->on('o.user_id', '=', 'u.id')->on('o.tenant_id', '=', 'u.tenant_id'))
             ->where('o.tenant_id', $tenantId)
             ->where('o.store_id', $storeId)
-            ->where('o.order_date', $todayDate)
-            ->whereIn('o.order_status', ['paid', 'completed'])
+            ->whereRaw(SalesAndPosMetricProvider::saleBusinessDateSql('o.').' = ?', [$todayDate])
             ->selectRaw('
                 u.id as cashier_id,
                 u.name as cashier_name,

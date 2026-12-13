@@ -334,6 +334,7 @@ class DashboardQueryServicesTest extends BaseE2eReportTestCase
         $this->assertArrayHasKey('is_trusted', $indicator);
         $this->assertArrayHasKey('status_badge', $indicator);
         $this->assertArrayHasKey('reconciliation_variance', $indicator);
-        $this->assertContains($indicator['status_state'], ['reconciled', 'audit_pending', 'variance_detected']);
+        $this->assertSame('unavailable', $indicator['status_state']);
+        $this->assertNull($indicator['reconciliation_variance']);
     }
 }

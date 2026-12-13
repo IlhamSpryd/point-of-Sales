@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Reporting\Services;
 
 use App\Core\Context\TenantContext;
+use App\Modules\Finance\Enums\JournalStatusEnum;
+use App\Modules\Finance\Enums\OutboxStatusEnum;
+use App\Modules\Finance\Models\FinancialEventOutbox;
 use App\Modules\Finance\Models\JournalEntry;
 use App\Modules\Organization\Models\User;
+use App\Platform\Authorization\AbilityEvaluator;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Redis;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * ExecutiveDashboardService
@@ -19,26 +22,22 @@ use Illuminate\Support\Facades\Schema;
  * Koordinator / Fasade Dasbor Eksekutif (< 500 lines).
  * Mengorkestrasi:
  * 1. Otorisasi multi-tenant fail-closed & branch scoping.
- * 2. Partisi cache 5-Tier Redis: pos:dash:{tenant}:comp_{c}:store_{s}:role_{r}:perm_{p}:{period}.
+ * 2. Partisi cache per tenant, company, cabang, scope histori dan inventori, izin, dan periode.
  * 3. Plan vs Actual Attainment Engine (KPI-PLN-01 via store_targets).
- * 4. General Ledger Accounting Trust Indicator (3-state: reconciled, audit_pending, variance_detected).
+ * 4. Perbandingan nominal penjualan POS dan GL pada periode yang sama.
  * 5. Delegasi kueri ke DashboardOverviewQueryService & DashboardOperationsQueryService.
  */
 class ExecutiveDashboardService
 {
-    protected DashboardOverviewQueryService $overviewService;
-
-    protected DashboardOperationsQueryService $operationsService;
-
     public function __construct(
         protected TenantContext $tenantContext,
         protected MetricRegistry $metricRegistry,
-        ?DashboardOverviewQueryService $overviewService = null,
-        ?DashboardOperationsQueryService $operationsService = null,
-    ) {
-        $this->overviewService = $overviewService ?? new DashboardOverviewQueryService($this->tenantContext, $this->metricRegistry);
-        $this->operationsService = $operationsService ?? new DashboardOperationsQueryService($this->tenantContext, $this->metricRegistry);
-    }
+        protected ReportingAccess $reportingAccess,
+        protected AbilityEvaluator $abilityEvaluator,
+        protected DashboardOverviewQueryService $overviewService,
+        protected DashboardOperationsQueryService $operationsService,
+        protected PosGlPostingCoverage $postingCoverage,
+    ) {}
 
     public function overview(): DashboardOverviewQueryService
     {
@@ -64,53 +63,48 @@ class ExecutiveDashboardService
     ): array {
         $tenantId = $this->tenantContext->requireTenantId();
 
-        $canViewAll = $user->canViewConsolidatedStores();
-        if ($storeId === null && ! $canViewAll) {
-            $storeId = $this->tenantContext->getStoreId();
-            if ($storeId === null) {
-                $allowed = $this->tenantContext->getAllowedStoreIds();
-                $storeId = ! empty($allowed)
-                    ? (int) $allowed[0]
-                    : DB::table('user_stores')
-                        ->where('tenant_id', $tenantId)
-                        ->where('user_id', $user->id)
-                        ->orderBy('store_id')
-                        ->value('store_id')
-                    ?? DB::table('stores')
-                        ->where('tenant_id', $tenantId)
-                        ->where('is_active', true)
-                        ->orderBy('id')
-                        ->value('id');
-
-                if ($storeId === null) {
-                    throw new \DomainException('No active branch configured for this tenant.');
-                }
-                $storeId = (int) $storeId;
-            }
+        $rankingStoreIds = $this->reportingAccess->storeIds($user, $tenantId);
+        abort_if($rankingStoreIds === [], 403);
+        abort_if($storeId !== null && ! in_array($storeId, $rankingStoreIds, true), 403);
+        if ($storeId === null && ! $user->canViewConsolidatedStores()) {
+            $activeStoreId = $this->tenantContext->getStoreId();
+            $storeId = in_array($activeStoreId, $rankingStoreIds, true) ? $activeStoreId : $rankingStoreIds[0];
         }
+        if ($companyId !== null) {
+            $rankingStoreIds = $this->reportingAccess->companyStoreIds($tenantId, $companyId, $rankingStoreIds);
+            abort_if($storeId !== null && ! in_array($storeId, $rankingStoreIds, true), 403);
+        }
+        $storeScopeId = $storeId ?? ($companyId !== null ? $rankingStoreIds : null);
+        $inventoryStoreIds = $storeId === null ? $rankingStoreIds : [$storeId];
+        if ($companyId !== null) {
+            $inventoryStoreIds = $this->reportingAccess->companyStoreIds($tenantId, $companyId, $inventoryStoreIds, includeHistory: false);
+        }
+        $inventoryStoreIds = array_values(array_unique($inventoryStoreIds));
+        sort($inventoryStoreIds, SORT_NUMERIC);
 
-        $hasMarginPermission = $user->hasPermission('*')
-            || (bool) ($user->role->is_admin ?? false)
-            || $user->hasPermission('dashboard.metric.profit_margin');
+        $hasMarginPermission = $this->abilityEvaluator->can($user, 'dashboard.metric.profit_margin', ['tenant_id' => $tenantId]);
+        $canViewLedger = $this->abilityEvaluator->can($user, 'dashboard.metric.finance_gl', ['tenant_id' => $tenantId]);
+        $canViewCustomer = $this->abilityEvaluator->can($user, 'customers.view', ['tenant_id' => $tenantId]);
 
-        $roleId = (int) ($user->role_id ?? 0);
-        $storeScope = $storeId !== null ? "store_{$storeId}" : 'store_all';
-        $companyScope = $companyId !== null ? (string) $companyId : 'all';
-        $permHash = substr(md5((string) json_encode([
+        $cacheScope = hash('sha256', json_encode([
+            'version' => Cache::get("pos:dash_ver:{$tenantId}", 'initial'),
+            'company' => $companyId,
+            'store' => $storeId,
+            'ranking_stores' => $rankingStoreIds,
+            'inventory_stores' => $inventoryStoreIds,
+            'role' => (int) ($user->role_id ?? 0),
             'margin' => $hasMarginPermission,
-            'rev' => $user->hasPermission('dashboard.metric.revenue'),
-            'gl' => $user->hasPermission('dashboard.metric.finance_gl'),
-        ])), 0, 8);
-        $periodHash = md5($period);
-        $dashVer = (int) Cache::get("pos:dash_ver:{$tenantId}", 1);
+            'revenue' => $user->hasPermission('dashboard.metric.revenue'),
+            'gl' => $canViewLedger,
+            'customers' => $canViewCustomer,
+            'period' => $period,
+            'day' => Carbon::today('Asia/Jakarta')->toDateString(),
+        ], JSON_THROW_ON_ERROR));
+        $cacheKey = "pos:dash:{$tenantId}:metrics6:{$cacheScope}";
 
-        $cacheKey = "pos:dash:{$tenantId}:v{$dashVer}:comp_{$companyScope}:store_{$storeScope}:role_{$roleId}:perm_{$permHash}:{$periodHash}";
-
-        if (! $bypassCache && Cache::has($cacheKey)) {
-            /** @var array<string, mixed> $cached */
-            $cached = Cache::get($cacheKey);
-
-            return $cached;
+        $cached = $bypassCache ? null : Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return $this->withCurrentInventory($cached, $tenantId, $inventoryStoreIds);
         }
 
         $range = $this->overviewService->resolveDateRange($period);
@@ -119,20 +113,16 @@ class ExecutiveDashboardService
         $prevRange = $this->overviewService->resolvePreviousDateRange($start, $end);
 
         // Compute core daily accrual series & daily COGS once per request to avoid duplicate full scans
-        $dailySales = $this->metricRegistry->computeAccrualDailySales($start, $end, $storeId, $tenantId, $companyId);
-        $prevDailySales = $this->metricRegistry->computeAccrualDailySales($prevRange['start'], $prevRange['end'], $storeId, $tenantId, $companyId);
+        $dailySales = $this->metricRegistry->computeAccrualDailySales($start, $end, $storeScopeId, $tenantId, $companyId);
+        $prevDailySales = $this->metricRegistry->computeAccrualDailySales($prevRange['start'], $prevRange['end'], $storeScopeId, $tenantId, $companyId);
 
         $dailyCogsMap = $hasMarginPermission
-            ? $this->overviewService->computeDailyCogsMap($tenantId, $start, $end, $storeId)
+            ? $this->overviewService->computeDailyCogsMap($tenantId, $start, $end, $storeScopeId, $companyId)
             : [];
-        $totalCogsStr = $hasMarginPermission
-            ? $this->metricRegistry->toNumericString(array_sum($dailyCogsMap), 2)
-            : '0.00';
-
         // 1. Delegasi ke DashboardOverviewQueryService untuk KPI Akrual (menggunakan data precomputed)
         $kpis = $this->overviewService->getKpis(
-            $tenantId, $storeId, $period, $hasMarginPermission, $companyId,
-            $dailySales, $prevDailySales, $totalCogsStr
+            $tenantId, $storeScopeId, $period, $hasMarginPermission, $companyId,
+            $dailySales, $prevDailySales, includeSparklines: false, precomputedDailyCogs: $dailyCogsMap,
         );
 
         $accrualSales = [
@@ -150,6 +140,7 @@ class ExecutiveDashboardService
             'aov_formatted' => $kpis['aov_formatted'],
             'cash_collected' => $kpis['cash_collected'],
             'cash_collected_formatted' => $kpis['cash_collected_formatted'],
+            'active_orders' => $kpis['active_orders'],
         ];
 
         if ($hasMarginPermission) {
@@ -160,28 +151,36 @@ class ExecutiveDashboardService
         }
 
         // 2. Plan vs Actual Target Attainment & Run-Rate
-        $targetData = $this->computePlanVsActual($tenantId, $storeId, $companyId, (string) $kpis['net_sales']);
+        $today = Carbon::today('Asia/Jakarta');
+        $monthStart = $today->copy()->startOfMonth();
+        $monthSales = $start->lte($monthStart) && $end->gte($today)
+            ? array_filter($dailySales, fn (array $day): bool => $day['date'] >= $monthStart->toDateString() && $day['date'] <= $today->toDateString())
+            : $this->metricRegistry->computeAccrualDailySales($monthStart, $today->copy()->endOfDay(), $storeScopeId, $tenantId, $companyId);
+        $monthNetSales = array_reduce($monthSales, static fn (string $sum, array $day): string => bcadd($sum, $day['net_sales'], 2), '0.00');
+        $targetData = $this->computePlanVsActual($tenantId, $storeScopeId, $companyId, $monthNetSales);
 
         // 3. General Ledger Accounting Trust Indicator
-        $glTrustIndicator = $this->computeGlTrustIndicator($tenantId, $storeId);
+        $glTrustIndicator = $canViewLedger
+            ? $this->computeGlTrustIndicator($tenantId, $storeScopeId, $start, $end, $kpis['net_sales'], $companyId)
+            : null;
 
         // 4. Delegasi ke DashboardOperationsQueryService untuk ranking cabang
-        $branchRanking = $this->operationsService->getOutletComparison($tenantId, $period, $hasMarginPermission);
+        $branchRanking = $this->operationsService->getOutletComparison($tenantId, $period, $hasMarginPermission, $rankingStoreIds, $companyId);
 
         // 5. Compute single-pass payloads & ECharts options (hindari re-query duplikat)
         $revenueSeries = $this->overviewService->getRevenueSeries(
-            $tenantId, $storeId, $period, 'daily', $hasMarginPermission, $companyId,
+            $tenantId, $storeScopeId, $period, 'daily', $hasMarginPermission, $companyId,
             $dailySales, $prevDailySales, $dailyCogsMap
         );
-        $paymentMethods = $this->overviewService->getPaymentMethodBreakdown($tenantId, $storeId, $period);
+        $paymentMethods = $this->overviewService->getPaymentMethodBreakdown($tenantId, $storeScopeId, $period, companyId: $companyId);
         $profitabilityCombo = $this->overviewService->getProfitabilityCombo(
-            $tenantId, $storeId, $period, $hasMarginPermission, $companyId,
+            $tenantId, $storeScopeId, $period, $hasMarginPermission, $companyId,
             $dailySales, $dailyCogsMap
         );
         $waterfallBridge = $this->overviewService->getRevenueWaterfallBridge(
-            $tenantId, $storeId, $period, $hasMarginPermission, $companyId, $kpis
+            $tenantId, $storeScopeId, $period, $hasMarginPermission, $companyId, $kpis
         );
-        $salesMix = $this->overviewService->getSalesMix($tenantId, $storeId, $period, 5, $paymentMethods);
+        $salesMix = $this->overviewService->getSalesMix($tenantId, $storeScopeId, $period, 5, $paymentMethods, $companyId);
 
         $salesTrendChartOptions = $this->buildSalesTrendChartOptions(
             $tenantId, $storeId, $period, $hasMarginPermission, $companyId, $revenueSeries
@@ -195,6 +194,7 @@ class ExecutiveDashboardService
         $data = [
             'period' => $period,
             'date_range_label' => $start->translatedFormat('d M Y').' - '.$end->translatedFormat('d M Y'),
+            'generated_at' => Carbon::now('Asia/Jakarta')->toIso8601String(),
             'tenant_id' => $tenantId,
             'company_id' => $companyId,
             'store_id' => $storeId,
@@ -209,6 +209,7 @@ class ExecutiveDashboardService
             'glTrustIndicator' => $glTrustIndicator,
             'branch_ranking' => $branchRanking,
             'branchRanking' => $branchRanking,
+            'kpi_branch_contributions' => $this->branchContributions($branchRanking, $storeId, $accrualSales),
             'sales_chart_options' => $chartOptionsStructure,
             'chartOptions' => $chartOptionsStructure,
             'revenue_series' => $revenueSeries,
@@ -216,15 +217,87 @@ class ExecutiveDashboardService
             'profitability_combo' => $profitabilityCombo,
             'waterfall_bridge' => $waterfallBridge,
             'sales_mix' => $salesMix,
-            'demand_heatmap' => $this->operationsService->getDemandHeatmap($tenantId, $storeId, $period),
+            'demand_heatmap' => $this->operationsService->getDemandHeatmap($tenantId, $storeScopeId, $period, companyId: $companyId),
             'outlet_comparison' => $branchRanking,
-            'product_unit_economics' => $this->operationsService->getProductUnitEconomics($tenantId, $storeId, $period),
-            'inventory_intelligence' => $this->operationsService->getInventoryIntelligence($tenantId, $storeId),
-            'recent_transactions' => $this->operationsService->getRecentTransactions($tenantId, $storeId, [], 100, 1),
-            'operational_alerts' => $this->operationsService->getOperationalAlerts($tenantId, $storeId),
+            'product_unit_economics' => $this->operationsService->getProductUnitEconomics($tenantId, $storeScopeId, $period, hasMarginPermission: $hasMarginPermission, companyId: $companyId, includeStock: false),
+            'recent_transactions' => $this->operationsService->getRecentTransactions(
+                $tenantId, $storeScopeId, limit: 100, companyId: $companyId, includeTotal: false, includeCustomer: $canViewCustomer,
+            ),
+            'operational_alerts' => $this->operationsService->getOperationalAlerts($tenantId, $companyId === null ? $storeScopeId : $inventoryStoreIds, stockoutCount: 0),
         ];
 
         Cache::put($cacheKey, $data, 180);
+
+        return $this->withCurrentInventory($data, $tenantId, $inventoryStoreIds);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $ranking
+     * @param  array<string, mixed>  $sales
+     * @return list<array<string, mixed>>
+     */
+    private function branchContributions(array $ranking, ?int $storeId, array $sales): array
+    {
+        $remainingGross = (string) $sales['gross_sales'];
+        $remainingNet = (string) $sales['net_sales'];
+        $remainingOrders = (int) $sales['total_orders'];
+        $rows = [];
+        foreach ($ranking as $branch) {
+            if ($storeId !== null && (int) $branch['store_id'] !== $storeId) {
+                continue;
+            }
+            $rows[] = [
+                'store_id' => (int) $branch['store_id'], 'name' => $branch['name'],
+                'gross_sales' => $branch['gross_sales'], 'net_sales' => $branch['net_sales_decimal'],
+                'orders_count' => $branch['orders_count'],
+            ];
+            $remainingGross = bcsub($remainingGross, $branch['gross_sales'], 2);
+            $remainingNet = bcsub($remainingNet, $branch['net_sales_decimal'], 2);
+            $remainingOrders -= $branch['orders_count'];
+        }
+        if ($remainingGross !== '0.00' || $remainingNet !== '0.00' || $remainingOrders !== 0) {
+            $rows[] = [
+                'store_id' => null, 'name' => 'Penjualan di luar daftar cabang',
+                'gross_sales' => $remainingGross, 'net_sales' => $remainingNet, 'orders_count' => $remainingOrders,
+            ];
+        }
+        foreach ($rows as &$row) {
+            $row['gross_share'] = bccomp($sales['gross_sales'], '0', 2) > 0
+                ? $this->metricRegistry->calculateContributionPct($row['gross_sales'], $sales['gross_sales']) : null;
+            $row['net_share'] = bccomp($sales['net_sales'], '0', 2) > 0
+                ? $this->metricRegistry->calculateContributionPct($row['net_sales'], $sales['net_sales']) : null;
+        }
+        unset($row);
+
+        return $rows;
+    }
+
+    /**
+     * Read current stock on every response: balance and threshold writers do not share a dashboard cache invalidator.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  list<int>  $storeIds
+     * @return array<string, mixed>
+     */
+    private function withCurrentInventory(array $data, int $tenantId, array $storeIds): array
+    {
+        $inventory = $this->operationsService->getInventoryIntelligence($tenantId, $storeIds);
+        $data['inventory_intelligence'] = $inventory;
+
+        $productEconomics = $data['product_unit_economics'];
+        $stockByProduct = $this->operationsService->getProductStockBalances(
+            $tenantId, $storeIds, array_column($productEconomics['items'], 'product_id'),
+        );
+        foreach ($productEconomics['items'] as &$item) {
+            $item['stock_balance'] = $stockByProduct[$item['product_id']] ?? null;
+        }
+        unset($item);
+        $data['product_unit_economics'] = $productEconomics;
+
+        $stockoutAlert = $this->operationsService->getStockoutAlert($inventory['summary']['out_of_stock_count'] ?? 0);
+        if ($stockoutAlert !== null) {
+            array_unshift($data['operational_alerts'], $stockoutAlert);
+        }
 
         return $data;
     }
@@ -234,7 +307,7 @@ class ExecutiveDashboardService
      *
      * @return array<string, mixed>
      */
-    public function computePlanVsActual(int $tenantId, ?int $storeId, ?int $companyId, string $actualNetSales): array
+    public function computePlanVsActual(int $tenantId, int|array|null $storeId, ?int $companyId, string $actualNetSales): array
     {
         $now = Carbon::now('Asia/Jakarta');
         $periodKey = $now->format('Y-m');
@@ -246,7 +319,7 @@ class ExecutiveDashboardService
             ->where('target_period', $periodKey);
 
         if ($storeId !== null) {
-            $targetQuery->where('store_id', $storeId);
+            $targetQuery->whereIn('store_id', (array) $storeId);
         }
         if ($companyId !== null) {
             $targetQuery->where('company_id', $companyId);
@@ -254,8 +327,6 @@ class ExecutiveDashboardService
 
         $targetNetSales = (string) $targetQuery->sum('target_net_sales');
         $attainmentPct = '0.00';
-        $runRate = $this->metricRegistry->calculateRunRateProjection($actualNetSales, $elapsedDays, $totalDaysInMonth);
-
         if (bccomp($targetNetSales, '0.00', 2) > 0) {
             $attainmentPct = $this->metricRegistry->calculateTargetAttainment($actualNetSales, $targetNetSales);
         }
@@ -263,18 +334,15 @@ class ExecutiveDashboardService
         $targetFloat = (float) $targetNetSales;
         $attainmentFloat = (float) $attainmentPct;
         $actualFloat = (float) $actualNetSales;
-        $runRateFloat = (float) $runRate;
-
-        $status = 'lagging';
+        $status = 'in_progress';
         if ($targetFloat <= 0) {
             $status = 'no_target';
         } elseif ($attainmentFloat >= 100.0) {
             $status = 'exceeded';
-        } elseif ($attainmentFloat >= ($totalDaysInMonth > 0 ? ($elapsedDays / $totalDaysInMonth) * 100.0 : 0)) {
-            $status = 'on_track';
         }
 
         return [
+            'target_period' => $periodKey,
             'target_net_sales' => $targetNetSales,
             'target_revenue' => $targetFloat,
             'target_formatted' => 'Rp '.number_format($targetFloat, 0, ',', '.'),
@@ -283,9 +351,9 @@ class ExecutiveDashboardService
             'actual_formatted' => 'Rp '.number_format($actualFloat, 0, ',', '.'),
             'attainment_pct' => $attainmentPct,
             'attainment_formatted' => $attainmentPct.'%',
-            'run_rate_projection' => $runRate,
-            'projected_revenue' => $runRateFloat,
-            'run_rate_formatted' => 'Rp '.number_format($runRateFloat, 0, ',', '.'),
+            'run_rate_projection' => null,
+            'projected_revenue' => null,
+            'run_rate_formatted' => '—',
             'elapsed_days' => $elapsedDays,
             'total_days' => $totalDaysInMonth,
             'status' => $status,
@@ -293,66 +361,64 @@ class ExecutiveDashboardService
     }
 
     /**
-     * GL Accounting Trust Indicator (3-state dari commit 763fc9e).
+     * Compare recorded POS revenue with posted GL and report the evidence available.
      *
      * @return array<string, mixed>
      */
-    public function computeGlTrustIndicator(int $tenantId, ?int $storeId): array
+    public function computeGlTrustIndicator(int $tenantId, int|array|null $storeId, ?Carbon $start = null, ?Carbon $end = null, ?string $netPosSales = null, ?int $companyId = null): array
     {
-        $shiftQuery = DB::table('shifts')->where('tenant_id', $tenantId)->whereNull('closed_at');
-        if ($storeId !== null) {
-            $shiftQuery->where('store_id', $storeId);
-        }
-        $unclosedShifts = (int) $shiftQuery->count();
-
-        $draftJournals = app(TenantContext::class)->runAs($tenantId, $storeId, function () use ($tenantId, $storeId): int {
-            $journalQuery = JournalEntry::where('tenant_id', $tenantId)
-                ->where('status', 'draft');
-            if ($storeId !== null && Schema::hasColumn('journal_entries', 'store_id')) {
-                $journalQuery->where('store_id', $storeId);
+        $today = Carbon::now('Asia/Jakarta');
+        $start ??= $today->copy()->startOfDay();
+        $end ??= $today->copy()->endOfDay();
+        if ($netPosSales === null) {
+            $netPosSales = '0.00';
+            foreach ($this->metricRegistry->computeAccrualDailySales($start, $end, $storeId, $tenantId, $companyId) as $day) {
+                $netPosSales = bcadd($netPosSales, $day['net_sales'], 2);
             }
-
-            return (int) $journalQuery->count();
-        });
-
-        $isReconciled = ($unclosedShifts === 0 && $draftJournals === 0);
-
-        if ($isReconciled) {
-            return [
-                'state' => 'reconciled',
-                'status_state' => 'reconciled',
-                'is_trusted' => true,
-                'is_reconciled' => true,
-                'status_badge' => '100% Reconciled',
-                'status_text' => 'Seluruh mutasi penjualan dan kas telah terposting sempurna ke Buku Besar.',
-                'unclosed_shifts' => 0,
-                'draft_journals' => 0,
-                'reconciliation_variance' => 0,
-                'net_pos_sales' => 0,
-                'sales_journal_balance' => 0,
-            ];
         }
-
-        $parts = [];
-        if ($unclosedShifts > 0) {
-            $parts[] = "{$unclosedShifts} Shift Kasir Belum Ditutup";
-        }
-        if ($draftJournals > 0) {
-            $parts[] = "{$draftJournals} Jurnal Draft Menunggu Posting";
-        }
+        $unclosedShifts = DB::table('shifts')->where('tenant_id', $tenantId)
+            ->whereNull('closed_at')->where('opened_at', '<=', $end->copy()->utc()->toDateTimeString())
+            ->when($storeId !== null, fn ($query) => $query->whereIn('store_id', (array) $storeId))
+            ->count();
+        $draftJournals = JournalEntry::query()->where('tenant_id', $tenantId)
+            ->when($companyId !== null, fn ($query) => $query->where('company_id', $companyId))
+            ->whereBetween('posting_date', [$start->toDateString(), $end->toDateString()])
+            ->whereIn('status', [JournalStatusEnum::DRAFT->value, JournalStatusEnum::PENDING_APPROVAL->value])
+            ->when($storeId !== null, fn ($query) => $query->whereIn('store_id', (array) $storeId))
+            ->count();
+        $outstandingPosting = FinancialEventOutbox::query()->where('tenant_id', $tenantId)
+            ->whereIn('event_type', ['pos.order.paid', 'pos.order.voided', 'sales.return.refunded'])
+            ->whereBetween('occurred_at', [$start->copy()->utc(), $end->copy()->utc()])
+            ->where('status', '!=', OutboxStatusEnum::PROCESSED->value)
+            ->when($storeId !== null, fn ($query) => $query->whereIn('store_id', (array) $storeId))
+            ->count();
+        $ledger = $this->metricRegistry->computeGlRevenueBreakdown($start, $end, $storeId, $tenantId, companyId: $companyId);
+        $glNet = $ledger['journal_count'] > 0 ? $ledger['net_sales'] : null;
+        $variance = $glNet !== null ? bcsub($netPosSales, $glNet, 2) : null;
+        $complete = $variance !== null && $companyId !== null && is_int($storeId)
+            && $unclosedShifts === 0 && $draftJournals === 0 && $outstandingPosting === 0
+            && $this->postingCoverage->isComplete($tenantId, $companyId, $storeId, $start, $end);
+        [$state, $label] = match (true) {
+            $unclosedShifts > 0 || $draftJournals > 0 || $outstandingPosting > 0 => ['audit_pending', 'Belum lengkap'],
+            $variance === null => ['unavailable', 'Belum tersedia'],
+            bccomp($variance, '0.00', 2) !== 0 => ['variance_detected', $complete ? 'Selisih' : 'Selisih sementara'],
+            $complete => ['matched', 'Cocok'],
+            default => ['incomplete', 'Belum lengkap'],
+        };
 
         return [
-            'state' => 'audit_pending',
-            'status_state' => 'audit_pending',
-            'is_trusted' => true,
-            'is_reconciled' => false,
-            'status_badge' => 'Audit Pending',
-            'status_text' => implode(' • ', $parts),
+            'state' => $state,
+            'status_state' => $state,
+            'is_trusted' => $complete,
+            'is_reconciled' => $state === 'matched',
+            'posting_complete' => $complete,
+            'status_badge' => $label,
+            'status_text' => "{$unclosedShifts} shift belum ditutup · {$draftJournals} jurnal belum diposting · {$outstandingPosting} event belum diproses",
             'unclosed_shifts' => $unclosedShifts,
             'draft_journals' => $draftJournals,
-            'reconciliation_variance' => 0,
-            'net_pos_sales' => 0,
-            'sales_journal_balance' => 0,
+            'reconciliation_variance' => $variance,
+            'net_pos_sales' => $netPosSales,
+            'sales_journal_balance' => $glNet,
         ];
     }
 
@@ -429,22 +495,6 @@ class ExecutiveDashboardService
             Cache::forget("pos:dashboard:{$tenantId}:{$storeId}:metrics_v3");
         }
         $verKey = "pos:dash_ver:{$tenantId}";
-        Cache::put($verKey, ((int) Cache::get($verKey, 1)) + 1, now()->addDays(30));
-
-        try {
-            if (config('cache.default') === 'redis') {
-                $redis = Redis::connection();
-                $keys = $redis->keys("pos:dashboard:{$tenantId}:*");
-                if (! empty($keys)) {
-                    $redis->del($keys);
-                }
-                $dashKeys = $redis->keys("pos:dash:{$tenantId}:*");
-                if (! empty($dashKeys)) {
-                    $redis->del($dashKeys);
-                }
-            }
-        } catch (\Throwable) {
-            // Abaikan kegagalan flush redis saat testing / offline mode
-        }
+        Cache::put($verKey, (string) Str::uuid(), now()->addDays(30));
     }
 }

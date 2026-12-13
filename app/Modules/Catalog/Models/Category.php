@@ -2,6 +2,7 @@
 
 namespace App\Modules\Catalog\Models;
 
+use App\Casts\KitchenStationCast;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\ScopedToTenant;
 use App\Enums\KitchenStation;
@@ -80,7 +81,7 @@ class Category extends Model
         return [
             'is_active' => 'boolean',
             'sort_order' => 'integer',
-            'kitchen_station' => KitchenStation::class,
+            'kitchen_station' => KitchenStationCast::class,
         ];
     }
 

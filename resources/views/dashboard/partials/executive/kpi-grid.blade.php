@@ -8,8 +8,8 @@
     $discounts = (float) ($k['total_discounts'] ?? 0);
     $ordersCount = (int) ($k['total_orders'] ?? 0);
     $aov = (float) ($k['aov'] ?? 0);
-    $grossProfit = (float) ($k['gross_profit'] ?? 0);
-    $grossMarginPct = (float) ($k['gross_margin_pct'] ?? 0);
+    $grossProfit = $k['gross_profit'] ?? null;
+    $grossMarginPct = $k['gross_margin_pct'] ?? null;
     $hasMargin = !empty($executiveData['has_profit_margin_permission']);
 
     // Sparkline data series from revenue_series or fallback
@@ -18,9 +18,8 @@
     $netSpark = !empty($revSeries) ? array_column($revSeries, 'net') : [0,0,0,0,0];
     $txSpark = !empty($revSeries) ? array_column($revSeries, 'tx') : [0,0,0,0,0];
     $atvSpark = !empty($revSeries) ? array_map(fn($r) => ($r['tx'] ?? 0) > 0 ? (float) ($r['net'] / $r['tx']) : 0, $revSeries) : [0,0,0,0,0];
-    $profitSpark = !empty($revSeries) ? array_map(fn($r) => (float) (($r['net'] ?? 0) * ($grossMarginPct / 100)), $revSeries) : [0,0,0,0,0];
-    $openCount = (int) ($openOrdersCount ?? ($k['open_orders'] ?? 0));
-    $activeOrdersSpark = $openCount > 0 ? [max(1, $openCount - 2), $openCount, max(1, $openCount - 1), $openCount + 1, $openCount] : [0, 0, 0, 0, 0, 0, 0];
+    $profitSpark = array_column($revSeries, 'profit');
+    $openCount = $k['active_orders'] ?? null;
 
     $netDelta = $k['net_sales_delta'] ?? '+0.0%';
     $netDeltaPositive = !str_starts_with((string)$netDelta, '-');
@@ -34,17 +33,14 @@
             @click="openKpiDrawer('grossRevenue')"
             class="text-left rounded-[8px] border border-border bg-card p-3.5 sm:p-4 hover:border-border-strong transition-colors col-span-12 md:col-span-6 cursor-pointer group">
         <div class="flex items-center justify-between">
-            <span class="text-[11.5px] text-muted-foreground font-medium">Gross Revenue</span>
-            <span class="text-[11px] font-medium tabular-nums {{ $netDeltaPositive ? 'text-positive' : 'text-destructive' }}">
-                {{ $netDeltaPositive ? '↗' : '↘' }} {{ $netDelta }}
-            </span>
+            <span class="text-xs text-muted-foreground font-medium">Penjualan bruto</span>
         </div>
         <div class="flex items-baseline gap-2 mt-1">
             <span class="font-semibold tabular-nums tracking-[-0.02em] text-foreground text-[19px] sm:text-[20px]">
-                Rp {{ number_format($grossSales, 0, ',', '.') }}
+                <span class="whitespace-nowrap">Rp&nbsp;{{ number_format($grossSales, 0, ',', '.') }}</span>
             </span>
         </div>
-        <div class="text-[10.5px] text-muted-foreground mt-0.5 truncate">Incl. PB1 tax &amp; service charge · Click to inspect per-outlet breakdown</div>
+        <div class="text-[10.5px] text-muted-foreground mt-0.5">Subtotal barang sebelum diskon dan retur</div>
         <div class="mt-2 h-10 w-full"
              x-data="dashboardChart({ type: 'sparkline', data: @js($grossSpark), options: { strokeColor: 'var(--foreground)' } })">
         </div>
@@ -65,9 +61,9 @@
                 Rp {{ number_format($netSales, 0, ',', '.') }}
             </span>
         </div>
-        <div class="text-[10.5px] text-muted-foreground mt-0.5 truncate">After Rp {{ number_format($discounts, 0, ',', '.') }} discounts · PSAK Accrual</div>
+        <div class="text-xs text-muted-foreground mt-0.5">Diskon Rp&nbsp;{{ number_format($discounts, 0, ',', '.') }} · Retur net termasuk</div>
         <div class="mt-2 h-10 w-full"
-             x-data="dashboardChart({ type: 'sparkline', data: @js($netSpark), options: { strokeColor: 'var(--accent)' } })">
+             x-data="dashboardChart({ type: 'sparkline', data: @js($netSpark), options: { strokeColor: 'var(--chart-accent)' } })">
         </div>
     </button>
 
@@ -116,16 +112,16 @@
             class="text-left rounded-[8px] border border-border bg-card p-3.5 hover:border-border-strong transition-colors col-span-12 sm:col-span-6 xl:col-span-3 cursor-pointer group">
         <div class="flex items-center justify-between">
             <span class="text-[11.5px] text-muted-foreground font-medium">Gross Profit</span>
-            @if($hasMargin)
+            @if($hasMargin && $grossMarginPct !== null)
                 <span class="text-[11px] font-medium tabular-nums text-positive">
-                    {{ number_format($grossMarginPct, 1, ',', '.') }}%
+                    {{ number_format((float) $grossMarginPct, 1, ',', '.') }}%
                 </span>
             @endif
         </div>
         <div class="flex items-baseline gap-2 mt-1">
             @if($hasMargin)
                 <span class="font-semibold tabular-nums tracking-[-0.02em] text-foreground text-[18px]">
-                    Rp {{ number_format($grossProfit, 0, ',', '.') }}
+                    {{ $grossProfit === null ? 'Belum tersedia' : 'Rp '.number_format((float) $grossProfit, 0, ',', '.') }}
                 </span>
             @else
                 <span class="font-medium text-muted-foreground text-xs flex items-center gap-1">
@@ -133,9 +129,11 @@
                 </span>
             @endif
         </div>
+        @if ($hasMargin && $grossProfit !== null && !in_array(null, $profitSpark, true))
         <div class="mt-2 h-10 w-full"
-             x-data="dashboardChart({ type: 'sparkline', data: @js($profitSpark), options: { strokeColor: 'var(--accent)' } })">
+             x-data="dashboardChart({ type: 'sparkline', data: @js($profitSpark), options: { strokeColor: 'var(--chart-accent)' } })">
         </div>
+        @endif
     </button>
 
     <!-- Compact Tile 4: Active Orders -->
@@ -145,16 +143,14 @@
         <div class="flex items-center justify-between">
             <span class="text-[11.5px] text-muted-foreground font-medium">Active Orders</span>
             <span class="inline-flex items-center gap-1 text-[11px] text-positive font-medium">
-                <span class="w-1.5 h-1.5 rounded-full bg-positive"></span> Live
+                Snapshot
             </span>
         </div>
         <div class="flex items-baseline gap-2 mt-1">
             <span class="font-semibold tabular-nums tracking-[-0.02em] text-foreground text-[18px]">
-                {{ $openOrdersCount ?? 0 }} open
+                {{ $openCount === null ? '—' : $openCount . ' open' }}
             </span>
         </div>
-        <div class="mt-2 h-10 w-full"
-             x-data="dashboardChart({ type: 'sparkline', data: @js($activeOrdersSpark), options: { strokeColor: 'var(--muted-foreground)' } })">
-        </div>
+        <span class="mt-2 block text-xs text-muted-foreground">Riwayat tidak tersedia</span>
     </button>
 </section>

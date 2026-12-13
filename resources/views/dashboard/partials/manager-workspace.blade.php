@@ -2,50 +2,28 @@
 {{-- ARCHETYPE VIEW 2: BRANCH OPERATIONS (Store Manager & Supervisor Control)  --}}
 {{-- ========================================================================= --}}
 @if($activeArchetype === 'branch_ops')
-    <section class="space-y-6" aria-label="Branch Operations Control View">
-        {{-- Store Status Header --}}
-        <div class="card-surface rounded-2xl border border-border p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-                <div class="flex items-center gap-2">
-                    <span class="text-xs font-bold text-primary uppercase tracking-wider">Branch Operational Command</span>
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-secondary text-foreground border border-border">Branch Ops</span>
-                </div>
-                <div class="text-xl sm:text-2xl font-extrabold text-foreground mt-0.5">
-                    {{ $managerData['store']['name'] ?? $activeStoreName ?? 'Store Operations' }}
-                </div>
-                <p class="text-xs text-muted-foreground mt-0.5">
-                    Real-time shift synchronization, drawer cash verification, and pending authorization queue.
-                </p>
-            </div>
-            <div class="flex items-center gap-2">
-                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-success-muted text-success border border-success-border">
-                    <span class="w-2 h-2 rounded-full bg-success animate-pulse"></span> Terminal Online
-                </span>
-            </div>
+    <section class="space-y-4" aria-label="Operasi cabang">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm text-muted-foreground"><strong class="font-semibold text-foreground">{{ count($managerData['shifts'] ?? []) }} shift terbuka.</strong> Periksa kas shift dan antrean persetujuan.</p>
+            <a href="{{ route('shifts.index') }}" wire:navigate class="inline-flex min-h-11 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring">Periksa shift</a>
         </div>
 
         {{-- Branch Core KPIs --}}
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <x-erp.stat-card
-                label="Today Branch Sales"
-                hint="Net sales accrued today"
-                :value="'Rp ' . number_format($managerData['todayStoreSales'] ?? 0, 0, ',', '.')"
-                :delta="$todayDeltaFormatted ?? '+0.0%'"
-                :delta-variant="$todayDeltaVariant ?? 'positive'"
+                label="Penjualan cabang hari ini"
+                hint="Penjualan net"
+                :value="$managerData['today_kpi']['net_sales_formatted'] ?? '—'"
             />
             <x-erp.stat-card
-                label="Completed Transactions"
-                hint="Total tickets closed"
-                :value="number_format($managerData['todayTransactionCount'] ?? 0, 0, ',', '.')"
-                :delta="$weekDeltaFormatted ?? '+0.0%'"
-                :delta-variant="$weekDeltaVariant ?? 'positive'"
+                label="Dokumen penjualan"
+                hint="Diakui pada tanggal bisnis ini"
+                :value="isset($managerData['todayTransactionCount']) ? number_format($managerData['todayTransactionCount'], 0, ',', '.') : '—'"
             />
             <x-erp.stat-card
                 label="Active Drawer Cash"
                 hint="Float + cash in drawer"
                 :value="'Rp ' . number_format($managerData['activeDrawerCash'] ?? 0, 0, ',', '.')"
-                delta="+0.0%"
-                delta-variant="positive"
             />
         </div>
 
@@ -54,7 +32,7 @@
             <div class="flex items-center justify-between mb-4">
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-rounded text-warning text-xl">admin_panel_settings</span>
-                    <h2 class="text-sm font-bold text-foreground">Operational Authorization Queue (Void / Discount / Variance)</h2>
+                    <h2 class="text-sm font-semibold text-foreground">Menunggu persetujuan</h2>
                 </div>
                 <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-warning-muted text-warning border border-warning-border">
                     {{ count($managerData['approvalQueue'] ?? []) }} Pending
@@ -85,17 +63,17 @@
                     </div>
                 @empty
                     <div class="py-6 text-center text-xs text-muted-foreground">
-                        No pending supervisor authorizations in queue. All drawer activities conform to policy.
+                        Tidak ada permintaan yang menunggu persetujuan.
                     </div>
                 @endforelse
             </div>
         </div>
 
         {{-- Cashier Scorecard & Hourly Traffic Grid --}}
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="grid grid-cols-1 items-start lg:grid-cols-2 gap-4">
             {{-- Cashier Scorecard --}}
             <div class="card-surface rounded-xl border border-border p-5 shadow-xs">
-                <div class="text-sm font-bold text-foreground mb-4">Cashier Performance Scorecard</div>
+                <h2 class="text-sm font-semibold text-foreground mb-3">Ringkasan kasir hari ini</h2>
                 <div class="overflow-x-auto">
                     <table class="w-full text-xs text-left">
                         <thead class="border-b border-border/80 text-muted-foreground font-semibold">
@@ -123,8 +101,8 @@
             </div>
 
             {{-- Hourly Traffic Table --}}
-            <div class="card-surface rounded-xl border border-border p-5 shadow-xs">
-                <div class="text-sm font-bold text-foreground mb-4">Hourly Customer Traffic Distribution</div>
+            <details class="card-surface self-start rounded-xl border border-border p-4">
+                <summary class="cursor-pointer min-h-11 text-sm font-semibold text-foreground focus-visible:ring-2 focus-visible:ring-ring">Pesanan dibayar menurut jam dibuat (07.00–23.00 WIB)</summary>
                 <div class="space-y-2">
                     @foreach($managerData['hourlyTraffic'] ?? [] as $slot)
                         <div class="flex items-center justify-between text-xs p-2 rounded-lg bg-muted/30 border border-border/40">
@@ -133,14 +111,13 @@
                                 <span class="font-medium text-foreground">{{ $slot['hour'] }}</span>
                             </div>
                             <div class="flex items-center gap-4">
-                                <span class="text-muted-foreground tabular-nums">{{ $slot['count'] }} customers</span>
+                                <span class="text-muted-foreground tabular-nums">{{ $slot['count'] }} orders</span>
                                 <span class="font-bold text-foreground tabular-nums">Rp {{ number_format($slot['amount'], 0, ',', '.') }}</span>
                             </div>
                         </div>
                     @endforeach
                 </div>
-            </div>
+            </details>
         </div>
     </section>
 @endif
-

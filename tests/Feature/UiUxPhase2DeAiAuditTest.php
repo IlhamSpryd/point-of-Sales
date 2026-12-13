@@ -27,24 +27,20 @@ class UiUxPhase2DeAiAuditTest extends TestCase
         $this->assertStringNotContainsString('circle cx="200" cy="35"', $content);
         $this->assertStringNotContainsString('channelsGradient', $content);
 
-        // 2. Contains real-data progress bars & tabular breakdown
-        $this->assertStringContainsString('Stock Health Index', $content);
-        $this->assertStringContainsString('Safe Stock', $content);
-        $this->assertStringContainsString('Critical / Low', $content);
-        $this->assertStringContainsString('$paymentBreakdown', $content);
-        $this->assertStringContainsString('QRIS', $content);
-        $this->assertStringContainsString('Cash', $content);
-        $this->assertStringContainsString('E-Wallet', $content);
-        $this->assertStringContainsString('Card', $content);
+        // 2. The stock and transaction tables iterate over the supplied rows.
+        $this->assertStringContainsString('@forelse($stockRows', $content);
+        $this->assertStringContainsString('x-for="tx in pagedTx"', $content);
+        $this->assertStringContainsString('Payment Method', $content);
+        $this->assertStringContainsString('SKU dengan Saldo Tercatat', $content);
 
         // 3. Remove static speech bubble tooltip and unused dead Alpine properties
         $this->assertStringNotContainsString('tooltipLeftPercent', $content);
         $this->assertStringNotContainsString('border-t-[7px] border-t-border', $content);
 
         // 4. Section headings have zero decorative icons
-        $this->assertMatchesRegularExpression('/<h2[^>]*>\s*Recent Orders\s*<\/h2>/', $content);
-        $this->assertMatchesRegularExpression('/<h2[^>]*>\s*Restock Forecast/', $content);
-        $this->assertDoesNotMatchRegularExpression('/<h2[^>]*>[\s\S]*?(?:receipt_long|warehouse)[\s\S]*?<\/h2>/', $content);
+        $this->assertMatchesRegularExpression('/<h2[^>]*>\s*Recent Transactions\s*<\/h2>/', $content);
+        $this->assertMatchesRegularExpression('/<h2[^>]*>\s*Saldo inventori saat ini\s*<\/h2>/', $content);
+        $this->assertDoesNotMatchRegularExpression('/<h2[^>]*>(?:(?!<\/h2>)[\s\S])*(?:receipt_long|warehouse)[^<]*<\/h2>/', $content);
     }
 
     public function test_finance_blade_eliminates_scaffolding_raw_zinc_and_heading_icons(): void

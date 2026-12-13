@@ -10,6 +10,8 @@ use App\Modules\Finance\Models\AccountingPeriod;
 use App\Modules\Finance\Models\FinancialEventOutbox;
 use App\Modules\Finance\Models\JournalEntry;
 use App\Modules\Finance\Services\PostingEngineService;
+use App\Modules\Inventory\Models\Ingredient;
+use App\Modules\Inventory\Models\IngredientStockMovement;
 use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\User;
@@ -84,7 +86,10 @@ class PosReturnFnbWasteVsRetailRestockTest extends TestCase
             'pin_hash' => '123456',
         ]);
 
-        $this->cashier = User::factory()->create(['tenant_id' => $this->tenant->id]);
+        $cashierRole = Role::firstOrCreate(['tenant_id' => $this->tenant->id, 'name' => 'Cashier']);
+        $this->cashier = User::factory()->create(['tenant_id' => $this->tenant->id, 'role_id' => $cashierRole->id]);
+        $this->cashier->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
+        $this->supervisor->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
 
         $this->shift = Shift::create([
             'tenant_id' => $this->tenant->id,
@@ -148,6 +153,7 @@ class PosReturnFnbWasteVsRetailRestockTest extends TestCase
             'order_price' => 50000,
             'order_subtotal' => 50000,
             'net_line_total' => 50000,
+            'hpp_snapshot' => '22000.00',
         ]);
 
         $fnbItem = OrderItem::forceCreate([
@@ -157,6 +163,13 @@ class PosReturnFnbWasteVsRetailRestockTest extends TestCase
             'order_price' => 25000,
             'order_subtotal' => 25000,
             'net_line_total' => 25000,
+            'hpp_snapshot' => '12000.00',
+        ]);
+        $ingredient = Ingredient::create(['name' => 'Bahan HPP fixture', 'unit' => 'pcs', 'current_stock' => 10]);
+        IngredientStockMovement::create([
+            'ingredient_id' => $ingredient->id, 'order_id' => $order->id, 'order_item_id' => $fnbItem->id,
+            'type' => 'sale_deduction', 'quantity' => '-2.0000', 'unit_cost' => '6000.00',
+            'idempotency_key' => 'ret-original-fnb-cost',
         ]);
 
         $payment = Payment::forceCreate([
@@ -220,8 +233,9 @@ class PosReturnFnbWasteVsRetailRestockTest extends TestCase
 
         $this->assertNotNull($outbox, 'Outbox sales.return.refunded wajib terbentuk');
         $this->assertEquals('75000.00', $outbox->payload['total_refund_amount']);
-        $this->assertEquals('30000.00', $outbox->payload['restock_cogs']); // Retail standard_cost
-        $this->assertEquals('12000.00', $outbox->payload['waste_cogs']);   // F&B standard_cost
+        $this->assertSame('22000.00', $outbox->payload['restock_cogs']);
+        $this->assertSame('12000.00', $outbox->payload['waste_cogs']);
+        $this->assertNull($outbox->payload['posting_hold_reason']);
 
         // 4. Verifikasi Jurnal GL yang terposting
         $journal = JournalEntry::find($outbox->journal_entry_id);
@@ -242,14 +256,14 @@ class PosReturnFnbWasteVsRetailRestockTest extends TestCase
         $this->assertNotNull($cashLine);
         $this->assertEquals('75000.00', $cashLine->credit_amount);
 
-        // Retail Restock: Debit Persediaan 30.000, Credit HPP 30.000
+        // Retail Restock: persediaan dan HPP mengambil snapshot penjualan, bukan biaya katalog Rp30.000.
         $invRestock = $lines->first(fn ($l) => $l->account->system_account_key === 'INVENTORY_RETAIL_PRODUCT');
         $this->assertNotNull($invRestock);
-        $this->assertEquals('30000.00', $invRestock->debit_amount);
+        $this->assertEquals('22000.00', $invRestock->debit_amount);
 
         $cogsRestock = $lines->first(fn ($l) => $l->account->system_account_key === 'COGS_RETAIL');
         $this->assertNotNull($cogsRestock);
-        $this->assertEquals('30000.00', $cogsRestock->credit_amount);
+        $this->assertEquals('22000.00', $cogsRestock->credit_amount);
 
         // F&B Waste: Debit Beban Waste 12.000, Credit HPP F&B 12.000 (tidak mengembalikan bahan baku)
         $wasteLine = $lines->first(fn ($l) => $l->account->system_account_key === 'INVENTORY_WASTE_EXPENSE');

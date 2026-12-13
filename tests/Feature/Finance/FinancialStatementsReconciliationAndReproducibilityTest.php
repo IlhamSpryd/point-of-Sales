@@ -470,6 +470,9 @@ class FinancialStatementsReconciliationAndReproducibilityTest extends TestCase
     public function test_async_export_job_generates_excel_and_completes_export_task(): void
     {
         Storage::fake('local');
+        \Illuminate\Support\Facades\DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenant->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
 
         // Post 1 transaksi untuk menghasilkan data
         $this->journalService->createAndPostJournal(

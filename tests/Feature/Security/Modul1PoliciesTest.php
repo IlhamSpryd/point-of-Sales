@@ -13,6 +13,7 @@ use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Models\UserInvitation;
 use App\Modules\Reporting\Models\ExportTask;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
@@ -164,36 +165,36 @@ class Modul1PoliciesTest extends TestCase
     public function test_export_task_policy_permissions(): void
     {
         [$tenant, $store1, $store2, $owner, $kasir] = $this->createTenantHierarchy();
-
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $tenant->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
         $context = app(TenantContext::class);
 
         $taskByKasir = $context->runAs($tenant->id, $store1->id, function () use ($tenant, $kasir) {
             return ExportTask::create([
                 'tenant_id' => $tenant->id,
                 'requested_by' => $kasir->id,
-                'type' => 'sales_summary',
+                'type' => 'sales_report',
                 'status' => ExportTaskStatus::Completed,
                 'file_path' => "exports/tenant_{$tenant->id}/sales.csv",
             ]);
         });
 
-        // 1. Owner berhak download task siapa pun dalam tenant
-        $this->assertTrue(Gate::forUser($owner)->allows('download', $taskByKasir));
-
-        // 2. Kasir berhak download task miliknya sendiri
-        $this->assertTrue(Gate::forUser($kasir)->allows('download', $taskByKasir));
-
-        // 3. Kasir tidak berhak download task milik user lain
         $taskByOwner = $context->runAs($tenant->id, $store1->id, function () use ($tenant, $owner) {
             return ExportTask::create([
                 'tenant_id' => $tenant->id,
                 'requested_by' => $owner->id,
-                'type' => 'sales_summary',
+                'type' => 'sales_report',
                 'status' => ExportTaskStatus::Completed,
                 'file_path' => "exports/tenant_{$tenant->id}/owner_sales.csv",
             ]);
         });
 
-        $this->assertFalse(Gate::forUser($kasir)->allows('download', $taskByOwner));
+        $context->runAs($tenant->id, $store1->id, function () use ($owner, $kasir, $taskByOwner, $taskByKasir): void {
+            $this->assertTrue(Gate::forUser($owner)->allows('download', $taskByOwner));
+            $this->assertFalse(Gate::forUser($owner)->allows('download', $taskByKasir));
+            $this->assertFalse(Gate::forUser($kasir)->allows('download', $taskByKasir));
+            $this->assertFalse(Gate::forUser($kasir)->allows('download', $taskByOwner));
+        });
     }
 }

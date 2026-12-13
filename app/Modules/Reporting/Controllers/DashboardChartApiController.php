@@ -6,14 +6,15 @@ namespace App\Modules\Reporting\Controllers;
 
 use App\Core\Context\TenantContext;
 use App\Http\Controllers\Controller;
-use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\User;
 use App\Modules\Reporting\Services\DashboardDrilldownQueryService;
 use App\Modules\Reporting\Services\DashboardOperationsQueryService;
 use App\Modules\Reporting\Services\DashboardOverviewQueryService;
+use App\Modules\Reporting\Services\ReportingAccess;
 use App\Platform\Authorization\AbilityEvaluator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * Controller untuk menyediakan REST API data grafik dan drilldown interaktif ECharts.
@@ -27,25 +28,24 @@ class DashboardChartApiController extends Controller
         protected DashboardDrilldownQueryService $drilldownQueryService,
         protected AbilityEvaluator $abilityEvaluator,
         protected TenantContext $tenantContext,
+        protected ReportingAccess $reportingAccess,
     ) {}
 
     public function revenueSeries(Request $request): JsonResponse
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $period = (string) $request->input('period', '30d');
-        $granularity = (string) $request->input('granularity', 'daily');
-        $user = $request->user();
-        $hasMargin = ($user instanceof User && $this->abilityEvaluator->can($user, 'reports.view_margins'))
-            || (bool) $request->user()?->hasPermission('*')
-            || in_array($request->user()?->role?->name, ['Owner', 'Admin', 'Manager'], true);
+        $granularity = $this->granularity($request);
+        $hasMargin = $this->canViewMargin($request, $tenantId);
 
         $data = $this->overviewQueryService->getRevenueSeries(
             $tenantId,
             $storeId,
             $period,
             $granularity,
-            $hasMargin
+            $hasMargin,
+            $companyId,
         );
 
         return response()->json($data);
@@ -54,11 +54,12 @@ class DashboardChartApiController extends Controller
     public function paymentVolume(Request $request): JsonResponse
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $period = (string) $request->input('period', '30d');
-        $metric = (string) $request->input('metric', 'revenue');
+        $filters = $request->validate(['metric' => ['nullable', Rule::in(['revenue', 'payments', 'transactions'])]]);
+        $metric = $filters['metric'] ?? 'revenue';
 
-        $data = $this->overviewQueryService->getPaymentMethodBreakdown($tenantId, $storeId, $period, $metric);
+        $data = $this->overviewQueryService->getPaymentMethodBreakdown($tenantId, $storeId, $period, $metric, $companyId);
 
         return response()->json($data);
     }
@@ -66,18 +67,17 @@ class DashboardChartApiController extends Controller
     public function profitabilityCombo(Request $request): JsonResponse
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $period = (string) $request->input('period', '30d');
-        $user = $request->user();
-        $hasMargin = ($user instanceof User && $this->abilityEvaluator->can($user, 'reports.view_margins'))
-            || (bool) $request->user()?->hasPermission('*')
-            || in_array($request->user()?->role?->name, ['Owner', 'Admin', 'Manager'], true);
+        $hasMargin = $this->canViewMargin($request, $tenantId);
 
         $data = $this->overviewQueryService->getProfitabilityCombo(
             $tenantId,
             $storeId,
             $period,
-            $hasMargin
+            $hasMargin,
+            $companyId,
+            granularity: $this->granularity($request),
         );
 
         return response()->json($data);
@@ -86,10 +86,10 @@ class DashboardChartApiController extends Controller
     public function waterfallBridge(Request $request): JsonResponse
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $period = (string) $request->input('period', '30d');
 
-        $data = $this->overviewQueryService->getRevenueWaterfallBridge($tenantId, $storeId, $period);
+        $data = $this->overviewQueryService->getRevenueWaterfallBridge($tenantId, $storeId, $period, $this->canViewMargin($request, $tenantId), $companyId);
 
         return response()->json($data);
     }
@@ -97,24 +97,27 @@ class DashboardChartApiController extends Controller
     public function demandHeatmap(Request $request): JsonResponse
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $period = (string) $request->input('period', '30d');
         $metric = (string) $request->input('metric', 'transactions');
 
-        $data = $this->operationsQueryService->getDemandHeatmap($tenantId, $storeId, $period, $metric);
+        $data = $this->operationsQueryService->getDemandHeatmap($tenantId, $storeId, $period, $metric, $companyId);
 
         return response()->json($data);
     }
 
     public function dateSalesDrilldown(Request $request): JsonResponse
     {
-        $request->validate(['date' => 'required|date']);
+        $filters = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date'],
+        ]);
 
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
-        $date = (string) $request->input('date');
-
-        $data = $this->drilldownQueryService->getDateSalesDrilldown($tenantId, $storeId, $date);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
+        $data = $this->drilldownQueryService->getDateSalesDrilldown(
+            $tenantId, $storeId, $filters['date'], $filters['end_date'] ?? null, $companyId,
+        );
 
         return response()->json($data);
     }
@@ -127,26 +130,31 @@ class DashboardChartApiController extends Controller
         ]);
 
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $dayOfWeek = (int) $request->input('day_of_week');
         $hour = (int) $request->input('hour');
         $period = (string) $request->input('period', '30d');
 
-        $data = $this->drilldownQueryService->getHourlyOrdersDrilldown($tenantId, $storeId, $dayOfWeek, $hour, $period);
+        $data = $this->drilldownQueryService->getHourlyOrdersDrilldown($tenantId, $storeId, $dayOfWeek, $hour, $period, $companyId);
 
         return response()->json($data);
     }
 
     public function paymentMethodDrilldown(Request $request): JsonResponse
     {
-        $request->validate(['method' => 'required|string']);
+        $filters = $request->validate([
+            'method' => ['required', Rule::in(array_keys(\App\Modules\Reporting\Services\DashboardTenderQuery::labels()))],
+            'date' => ['nullable', 'date_format:Y-m-d'],
+            'metric' => ['nullable', Rule::in(['revenue', 'payments', 'transactions'])],
+        ]);
 
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
-        $method = (string) $request->input('method');
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $period = (string) $request->input('period', '30d');
 
-        $data = $this->drilldownQueryService->getPaymentMethodDrilldown($tenantId, $storeId, $method, $period);
+        $data = $this->drilldownQueryService->getPaymentMethodDrilldown(
+            $tenantId, $storeId, $filters['method'], $period, $filters['date'] ?? null, $filters['metric'] ?? 'revenue', $companyId,
+        );
 
         return response()->json($data);
     }
@@ -156,46 +164,59 @@ class DashboardChartApiController extends Controller
         $request->validate(['step' => 'required|string']);
 
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = $this->resolveAuthorizedStoreId($request, $tenantId);
+        [$storeId, $companyId] = $this->resolveScope($request, $tenantId);
         $step = (string) $request->input('step');
         $period = (string) $request->input('period', '30d');
 
-        $data = $this->drilldownQueryService->getWaterfallStepDrilldown($tenantId, $storeId, $step, $period);
+        $data = $this->drilldownQueryService->getWaterfallStepDrilldown($tenantId, $storeId, $step, $period, $this->canViewMargin($request, $tenantId), $companyId);
 
         return response()->json($data);
     }
 
-    private function resolveAuthorizedStoreId(Request $request, int $tenantId): ?int
+    /** @return array{int|list<int>|null, int|null} */
+    private function resolveScope(Request $request, int $tenantId): array
     {
         /** @var User|null $user */
         $user = $request->user();
         abort_unless($user instanceof User, 401);
 
-        if ($request->filled('store_id') && is_numeric($request->input('store_id'))) {
-            $requestedStoreId = (int) $request->input('store_id');
-            // @tenant-bypass: superadmin
-            $belongsToTenant = Store::withoutTenantScope()
-                ->where('tenant_id', $tenantId)
-                ->where('id', $requestedStoreId)
-                ->exists();
+        $filters = $request->validate([
+            'store_id' => ['nullable', 'integer', 'min:1'],
+            'company_id' => ['nullable', 'integer', 'min:1'],
+            'scope' => ['nullable', 'in:all'],
+        ]);
 
-            if (! $belongsToTenant || ! $user->canAccessStore($requestedStoreId)) {
-                abort(403, 'Anda tidak memiliki wewenang untuk mengakses data cabang ini.');
-            }
-
-            return $requestedStoreId;
+        $storeId = $this->reportingAccess->storeId(
+            $user,
+            $tenantId,
+            isset($filters['store_id']) ? (int) $filters['store_id'] : null,
+            $this->tenantContext->getStoreId(),
+            isset($filters['scope']) || $request->session()->get('active_store_id') === 'all',
+        );
+        if (! isset($filters['company_id'])) {
+            return [$storeId, null];
         }
 
-        $activeStoreId = $this->tenantContext->getStoreId();
-        if ($activeStoreId === null && ! $user->canViewConsolidatedStores()) {
-            $allowed = $this->tenantContext->getAllowedStoreIds();
-            if (empty($allowed)) {
-                abort(403, 'Anda tidak memiliki akses cabang yang valid.');
-            }
+        $companyStores = $this->reportingAccess->companyStoreIds(
+            $tenantId, (int) $filters['company_id'], $this->reportingAccess->storeIds($user, $tenantId),
+        );
+        abort_if($storeId !== null && ! in_array($storeId, $companyStores, true), 403);
 
-            return (int) $allowed[0];
-        }
+        return [$storeId ?? $companyStores, (int) $filters['company_id']];
+    }
 
-        return $activeStoreId;
+    private function canViewMargin(Request $request, int $tenantId): bool
+    {
+        $user = $request->user();
+
+        return $user instanceof User
+            && $this->abilityEvaluator->can($user, 'dashboard.metric.profit_margin', ['tenant_id' => $tenantId]);
+    }
+
+    private function granularity(Request $request): string
+    {
+        $filters = $request->validate(['granularity' => ['nullable', Rule::in(['daily', 'weekly', 'monthly'])]]);
+
+        return $filters['granularity'] ?? 'daily';
     }
 }

@@ -298,11 +298,12 @@ class MetricRegistry
     public function computeGlRevenueBreakdown(
         Carbon $start,
         Carbon $end,
-        ?int $storeId = null,
+        int|array|null $storeId = null,
         ?int $tenantId = null,
-        ?string $accountCode = null
+        ?string $accountCode = null,
+        ?int $companyId = null,
     ): array {
-        return $this->financeProvider->computeGlRevenueBreakdown($start, $end, $storeId, $tenantId, $accountCode);
+        return $this->financeProvider->computeGlRevenueBreakdown($start, $end, $storeId, $tenantId, $accountCode, $companyId);
     }
 
     public function computeGlNetSales(
@@ -321,7 +322,7 @@ class MetricRegistry
     public function computeAccrualDailySales(
         Carbon $start,
         Carbon $end,
-        ?int $storeId = null,
+        int|array|null $storeId = null,
         ?int $tenantId = null,
         ?int $companyId = null,
         string $timezone = 'Asia/Jakarta'

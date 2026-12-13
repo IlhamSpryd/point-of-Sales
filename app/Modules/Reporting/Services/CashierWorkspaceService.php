@@ -34,10 +34,10 @@ class CashierWorkspaceService
      *
      * @return array<string, mixed>
      */
-    public function getWorkspaceData(TenantActorInterface $user): array
+    public function getWorkspaceData(TenantActorInterface $user, ?int $storeId = null): array
     {
         $tenantId = $this->tenantContext->requireTenantId();
-        $storeId = $this->tenantContext->getStoreId() ?? $user->getStoreId();
+        $storeId ??= $this->tenantContext->getStoreId() ?? $user->getStoreId();
         if ($storeId === null) {
             $storeId = DB::table('user_stores')
                 ->where('tenant_id', $tenantId)
@@ -61,7 +61,7 @@ class CashierWorkspaceService
             ->where('tenant_id', $tenantId)
             ->where('store_id', $storeId)
             ->where('user_id', $user->getId())
-            ->whereNull('closed_at')
+            ->where('status', 'open')
             ->latest('opened_at')
             ->first();
 
@@ -98,8 +98,10 @@ class CashierWorkspaceService
         // Breakdown metode pembayaran pada shift ini
         $methodCol = Schema::hasColumn('payments', 'payment_method') ? 'payment_method' : 'payment_type';
         $paymentBreakdown = DB::table('payments as p')
-            ->join('orders as o', 'p.order_id', '=', 'o.id')
+            ->join('orders as o', fn ($join) => $join->on('p.order_id', '=', 'o.id')
+                ->on('p.tenant_id', '=', 'o.tenant_id')->on('p.store_id', '=', 'o.store_id'))
             ->where('o.tenant_id', $tenantId)
+            ->where('o.store_id', $storeId)
             ->where('o.shift_id', $activeShift->id)
             ->whereIn('p.status', ['captured', 'settled', 'success'])
             ->selectRaw("

@@ -6,6 +6,7 @@ namespace App\Modules\Customers\Services;
 
 use App\Core\Context\TenantContext;
 use App\Modules\Customers\Models\Customer;
+use App\Platform\Tenancy\TenantContextResolver;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -43,7 +44,7 @@ class CustomerRegistrationService
      */
     public function register(array $data): Customer
     {
-        $tenantId = (int) $data['tenant_id'];
+        $tenantId = app(TenantContextResolver::class)->tenantId($data, auth()->user() instanceof \App\Core\Contracts\TenantActorInterface ? auth()->user() : null);
         $rawPhone = $data['phone'] ?? null;
         $normalizedPhone = $this->normalizePhoneNumber($rawPhone);
 

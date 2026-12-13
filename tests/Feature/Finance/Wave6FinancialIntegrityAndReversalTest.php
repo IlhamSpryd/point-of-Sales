@@ -93,7 +93,10 @@ class Wave6FinancialIntegrityAndReversalTest extends TestCase
             'pin_hash' => '123456',
         ]);
 
-        $this->cashier = User::factory()->create(['tenant_id' => $this->tenant->id]);
+        $cashierRole = Role::firstOrCreate(['tenant_id' => $this->tenant->id, 'name' => 'Cashier']);
+        $this->cashier = User::factory()->create(['tenant_id' => $this->tenant->id, 'role_id' => $cashierRole->id]);
+        $this->cashier->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
+        $this->supervisor->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
 
         $this->shift = Shift::create([
             'tenant_id' => $this->tenant->id,

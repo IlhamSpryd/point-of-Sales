@@ -24,13 +24,13 @@ final class ResolvedPriceDto
      * @param  array<string, mixed>  $meta
      */
     public function __construct(
-        public readonly float $unitPrice,
-        public readonly float $baseUnitPrice,
+        public readonly string $unitPrice,
+        public readonly string $baseUnitPrice,
         public readonly ?int $priceListId = null,
         public readonly ?int $priceListItemId = null,
         public readonly string $pricingSource = self::SOURCE_BASE_PRODUCT,
         public readonly bool $allowPromoStacking = false,
-        public readonly ?float $discountPercentage = null,
+        public readonly ?string $discountPercentage = null,
         public readonly array $meta = [],
     ) {}
 

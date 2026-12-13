@@ -109,10 +109,10 @@ class PosCartCoordinatorService
             }
         }
 
-        $basePrice = (float) ($selectedVariant !== null && $selectedVariant->price_override !== null
+        $basePrice = bcadd((string) ($selectedVariant !== null && $selectedVariant->price_override !== null
             ? $selectedVariant->price_override
-            : $product->product_price);
-        $uomFactor = 1.0;
+            : $product->product_price), '0', 2);
+        $uomFactor = '1.0000';
         if ($pendingUomId && $pendingUomId !== $product->base_uom_id && $product->base_uom_id) {
             try {
                 $tenantId = (int) app(TenantContext::class)->requireTenantId();
@@ -124,11 +124,11 @@ class PosCartCoordinatorService
                     productId: (int) $product->id,
                     scale: 6
                 );
-                $uomFactor = (float) $converted;
+                $uomFactor = bcadd((string) $converted, '0', 4);
             } catch (\Throwable) {
                 $conversion = $product->unitConversions->firstWhere('from_uom_id', $pendingUomId);
                 if ($conversion) {
-                    $uomFactor = (float) $conversion->conversion_factor;
+                    $uomFactor = bcadd((string) $conversion->conversion_factor, '0', 4);
                 }
             }
         } elseif ($pendingUomId && $pendingUomId !== $product->base_uom_id) {
@@ -170,7 +170,7 @@ class PosCartCoordinatorService
             'notes' => $pendingNotes,
         ];
 
-        if ($uomFactor !== 1.0) {
+        if (bccomp($uomFactor, '1.0000', 4) !== 0) {
             $cartItem['custom_price'] = $effectiveBasePrice;
         }
 
@@ -369,9 +369,9 @@ class PosCartCoordinatorService
         ?int $uomId,
         array $modifierIds,
         int $qty
-    ): float {
+    ): string {
         if (! $productId) {
-            return 0.0;
+            return '0.00';
         }
 
         $product = Product::with([
@@ -380,18 +380,16 @@ class PosCartCoordinatorService
         ])->find($productId);
 
         if (! $product) {
-            return 0.0;
+            return '0.00';
         }
-
-        $basePrice = (float) $product->product_price;
+        $basePrice = bcadd((string) $product->product_price, '0', 2);
         if ($variantId) {
             $variant = $product->variants->firstWhere('id', $variantId);
             if ($variant && $variant->price_override !== null) {
-                $basePrice = (float) $variant->price_override;
+                $basePrice = bcadd((string) $variant->price_override, '0', 2);
             }
         }
-
-        $uomFactor = 1.0;
+        $uomFactor = '1.0000';
         if ($uomId && $uomId !== $product->base_uom_id && $product->base_uom_id) {
             try {
                 $tenantId = (int) app(TenantContext::class)->requireTenantId();
@@ -403,30 +401,27 @@ class PosCartCoordinatorService
                     productId: (int) $product->id,
                     scale: 6
                 );
-                $uomFactor = (float) $converted;
+                $uomFactor = bcadd((string) $converted, '0', 4);
             } catch (\Throwable) {
                 $conversion = $product->unitConversions->firstWhere('from_uom_id', $uomId);
                 if ($conversion) {
-                    $uomFactor = (float) $conversion->conversion_factor;
+                    $uomFactor = bcadd((string) $conversion->conversion_factor, '0', 4);
                 }
             }
         } elseif ($uomId && $uomId !== $product->base_uom_id) {
             $conversion = $product->unitConversions->firstWhere('from_uom_id', $uomId);
             if ($conversion) {
-                $uomFactor = (float) $conversion->conversion_factor;
+                $uomFactor = bcadd((string) $conversion->conversion_factor, '0', 4);
             }
         }
-
-        $effectiveBase = (float) bcmul((string) $basePrice, (string) $uomFactor, 2);
-
-        $extraPrice = 0.0;
+        $effectiveBase = bcmul($basePrice, $uomFactor, 2);
+        $extraPrice = '0.00';
         if (! empty($modifierIds)) {
-            $extraPrice = (float) Modifier::whereIn('id', $modifierIds)->sum('extra_price');
+            $extraPrice = bcadd((string) Modifier::whereIn('id', $modifierIds)->sum('extra_price'), '0', 2);
         }
+        $unitPrice = bcadd($effectiveBase, $extraPrice, 2);
 
-        $unitPrice = (float) bcadd((string) $effectiveBase, (string) $extraPrice, 2);
-
-        return (float) bcmul((string) $unitPrice, (string) max(1, $qty), 2);
+        return bcmul($unitPrice, (string) max(1, $qty), 2);
     }
 
     /**
@@ -479,7 +474,7 @@ class PosCartCoordinatorService
         ?int $customerId,
         ?string $voucherCode,
         ?int $discountId,
-        float $appliedManualDiscount,
+        string|int|float $appliedManualDiscount,
         bool $hasCashPayment
     ): \App\Modules\Pricing\DataTransferObjects\CheckoutCalculationInputDto {
         $items = [];

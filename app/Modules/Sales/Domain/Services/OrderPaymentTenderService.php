@@ -426,7 +426,7 @@ class OrderPaymentTenderService
                 tenantId: (int) $tenantId,
                 storeId: $activeStoreId,
                 actorUserId: $actorId,
-                requestedAmount: (float) $absVariance,
+                requestedAmount: bcadd((string) $absVariance, '0', 2),
                 expectedAction: Approval::ACTION_OFFLINE_VARIANCE
             );
             $approvalId = $candidateApprovalId;

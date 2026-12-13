@@ -203,4 +203,21 @@ class MetricRegistryTest extends TestCase
         $this->assertSame('90000000.00', $projected);
         $this->assertSame('0.00', $this->registry->calculateRunRateProjection('30000000.00', 0, 30));
     }
+
+    /**
+     * Regresi: nilai akumulasi sales berskala besar (> PHP_INT_MAX setelah diperbesar
+     * oleh skalasi bcdiv) sebelumnya memicu cast float|int pada polyfill bcmath dan
+     * melempar "The float 6.2273421E+20 is not representable as an int" saat /dashboard.
+     */
+    public function test_target_attainment_handles_large_numeric_magnitudes_without_int_cast(): void
+    {
+        $attainment = $this->registry->calculateTargetAttainment('55675956476.00', '3960000000.00');
+        $this->assertSame('1405.96', $attainment);
+
+        $attainmentLarge = $this->registry->calculateTargetAttainment('622734209999999999999.00', '3960000000.00');
+        $this->assertSame('15725611363636.36', $attainmentLarge);
+
+        $contribution = $this->registry->calculateContributionPct('55675956476.00', '3960000000.00');
+        $this->assertSame('1405.96', $contribution);
+    }
 }

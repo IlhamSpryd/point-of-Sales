@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Manufacturing\Models;
 
+use App\Core\Context\TenantContext;
 use App\Core\Scopes\TenantScope;
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\BelongsToCompany;
 use App\Modules\Inventory\Models\Ingredient;
+use App\Modules\Manufacturing\Services\IngredientRecipeService;
+use DomainException;
 use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -58,6 +61,30 @@ class IngredientRecipe extends Model
         return [
             'quantity_required' => 'decimal:4',
         ];
+    }
+
+    public function save(array $options = []): bool
+    {
+        if ($this->exists && ! $this->isDirty(['tenant_id', 'parent_ingredient_id', 'component_ingredient_id'])) {
+            return parent::save($options);
+        }
+
+        $tenantId = app(TenantContext::class)->requireTenantId();
+        if ((int) ($this->getAttributes()['tenant_id'] ?? $tenantId) !== $tenantId
+            || ($this->exists && (int) $this->getRawOriginal('tenant_id') !== $tenantId)) {
+            throw new DomainException('An ingredient recipe cannot be written outside its tenant.');
+        }
+
+        $connection = $this->getConnection();
+
+        return $connection->transaction(function () use ($connection, $tenantId, $options): bool {
+            app(IngredientRecipeService::class)->assertNoCycle(
+                $connection, $tenantId, $this->parent_ingredient_id, $this->component_ingredient_id,
+                $this->exists ? (int) $this->getKey() : null,
+            );
+
+            return parent::save($options);
+        });
     }
 
     /**

@@ -20,8 +20,8 @@ class TaxCalculationService implements TaxCalculationServiceInterface
      * }
      */
     public function calculateTax(
-        float|string $taxableAmount,
-        float|string $taxRatePercent,
+        string|int|float $taxableAmount,
+        string|int|float $taxRatePercent,
         bool $isInclusive = false
     ): array {
         $amountStr = (string) $taxableAmount;

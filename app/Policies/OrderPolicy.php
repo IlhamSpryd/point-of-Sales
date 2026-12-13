@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
+use App\Core\Context\TenantContext;
+use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Models\Order;
 
@@ -68,6 +70,15 @@ class OrderPolicy
         return $this->sameTenant($user, $order) && $this->sameStore($user, $order);
     }
 
+    public function confirmHandover(User $user, Order $order): bool
+    {
+        return $this->view($user, $order)
+            && $user->is_active
+            && $this->create($user)
+            && $order->recognition_requires_handover
+            && ($order->isPaid() || ($order->order_status === \App\Enums\OrderStatus::Pending && $order->isOpenTab()));
+    }
+
     public function void(User $user, Order $order): bool
     {
         return $this->sameTenant($user, $order)
@@ -87,6 +98,29 @@ class OrderPolicy
                 || (bool) $user->role?->is_admin
                 || (bool) $user->role?->hasPermission('can_refund_order')
                 || (bool) $user->role?->hasPermission('orders.refund'));
+    }
+
+    public function requestReturn(User $user, Order $order): bool
+    {
+        return $user->is_active && $this->sameTenant($user, $order) && $user->canAccessStore((int) $order->store_id)
+            && $this->matchesActiveCompany($order)
+            && $user->rolesForStore($order->store_id)->contains(fn ($role): bool => $role->is_active
+                && ($role->is_admin || in_array($role->name, ['Owner', 'Manager', 'Kasir', 'Cashier', 'Admin', 'Supervisor'], true)
+                    || $role->hasPermission('orders.return') || $role->hasPermission('can_return_order')
+                    || $role->hasPermission('orders.refund') || $role->hasPermission('can_refund_order')));
+    }
+
+    private function matchesActiveCompany(Order $order): bool
+    {
+        $activeCompanyId = app(TenantContext::class)->getCompanyId();
+        if ($activeCompanyId === null) {
+            return true;
+        }
+
+        $orderCompanyId = $order->company_id ?? Store::query()->where('tenant_id', $order->tenant_id)
+            ->whereKey($order->store_id)->value('company_id');
+
+        return $orderCompanyId === null || $orderCompanyId === $activeCompanyId;
     }
 
     public function return(User $user, Order $order): bool

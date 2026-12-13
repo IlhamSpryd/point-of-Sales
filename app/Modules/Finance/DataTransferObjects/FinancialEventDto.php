@@ -24,6 +24,7 @@ readonly class FinancialEventDto
         public string|CarbonInterface $accountingDate,
         public array $payload,
         public string $currencyCode = 'IDR',
-        public ?int $userId = null
+        public ?int $userId = null,
+        public ?int $companyId = null,
     ) {}
 }

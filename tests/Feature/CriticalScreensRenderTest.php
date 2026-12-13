@@ -72,7 +72,8 @@ class CriticalScreensRenderTest extends TestCase
     {
         $response = $this->actingAs($this->ownerUser)->get(route('dashboard'));
         $response->assertOk();
-        $response->assertSee('Business Overview');
+        $response->assertSee('data-dashboard-view="executive"', false);
+        $response->assertSeeText('Penjualan menurut tanggal bisnis');
     }
 
     public function test_screen_2_pos_terminal_renders(): void

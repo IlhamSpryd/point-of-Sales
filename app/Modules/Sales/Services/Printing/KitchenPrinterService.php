@@ -65,7 +65,8 @@ class KitchenPrinterService
         // 5. Filter Item berdasarkan stasiun jika dispesifikasikan (PRT-02)
         $items = $order->orderItems;
         if ($station !== null) {
-            $targetStation = strtolower(trim($station));
+            $coercedStation = KitchenStation::coerce($station);
+            $targetStation = $coercedStation !== null ? $coercedStation->value : strtolower(trim($station));
             $items = $items->filter(function ($item) use ($targetStation) {
                 $product = $item->product;
                 if ($product === null) {

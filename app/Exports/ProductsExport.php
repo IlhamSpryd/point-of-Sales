@@ -27,7 +27,7 @@ class ProductsExport implements FromQuery, StreamableExportInterface, WithCustom
     use SanitizesSpreadsheetFormulas;
     use StreamsEloquentQueryExport;
 
-    public function __construct(protected Builder $query) {}
+    public function __construct(protected Builder $query, private bool $includeCost = true) {}
 
     public function query(): Builder
     {
@@ -92,8 +92,8 @@ class ProductsExport implements FromQuery, StreamableExportInterface, WithCustom
             $uomName,
             $product->product_type ?? 'standard',
             $product->product_price,
-            $product->costing_method ?? 'standard',
-            $product->standard_cost ?? 0.00,
+            $this->includeCost ? ($product->costing_method ?? 'standard') : null,
+            $this->includeCost ? $product->standard_cost : null,
             $taxName,
             $product->is_tax_inclusive ? 'Yes' : 'No',
             $product->track_inventory ? 'Yes' : 'No',

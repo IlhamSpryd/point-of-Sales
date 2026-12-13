@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->group(function () {
-    Route::middleware('role:Owner,Manager')->group(function () {
+    Route::middleware('ability:pricing.workspace.enter')->group(function () {
         Route::get('/discounts', [DiscountController::class, 'index'])->name('discounts.index');
         Route::get('/pricing/promotions', PromotionCampaignManager::class)->name('pricing.promotions.index');
         Route::get('/pricing/vouchers', VoucherManager::class)->name('pricing.vouchers.index');

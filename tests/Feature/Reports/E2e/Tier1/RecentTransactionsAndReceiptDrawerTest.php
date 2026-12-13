@@ -148,6 +148,7 @@ class RecentTransactionsAndReceiptDrawerTest extends BaseE2eReportTestCase
         $order = $this->createOrderWithPayment($this->tenant, $this->store, $this->ownerUser, [
             'order_code' => 'ORD-GL-001',
             'order_amount' => 100000.00,
+            'company_id' => $this->company->id,
         ]);
 
         // Create Accounting Period
@@ -188,52 +189,77 @@ class RecentTransactionsAndReceiptDrawerTest extends BaseE2eReportTestCase
             'updated_at' => now(),
         ]);
 
-        $journalId = DB::table('journal_entries')->insertGetId([
+        $journal = [
             'tenant_id' => $this->tenant->id,
+            'company_id' => $this->company->id,
             'store_id' => $this->store->id,
             'accounting_period_id' => $periodId,
-            'journal_number' => 'JRN-'.strtoupper(Carbon::now()->format('Ymd')).'-'.Str::random(4),
             'posting_date' => Carbon::now('Asia/Jakarta')->toDateString(),
-            'source_module' => 'SALES',
-            'source_type' => 'POS_ORDER',
+            'source_module' => 'POS',
+            'source_type' => 'ORDER',
             'source_id' => $order->id,
             'source_number' => $order->order_code,
-            'idempotency_key' => 'JRN-IDEMP-'.Str::random(12),
             'total_debit' => 100000.00,
             'total_credit' => 100000.00,
             'status' => 'POSTED',
+            'posted_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+        DB::table('journal_entries')->insert(array_replace($journal, [
+            'journal_number' => 'JRN-PURCHASE',
+            'source_module' => 'PURCHASING',
+            'source_type' => 'PURCHASE_ORDER',
+            'idempotency_key' => 'purchase:'.$order->id,
+        ]));
+        $receiptUrl = route('dashboard.orders.receipt', $order->id);
+        $this->actingAs($this->ownerUser)->getJson($receiptUrl)->assertOk()
+            ->assertJsonPath('gl_journal', null);
+
+        $eventKey = "pos:order:paid:{$order->id}";
+        $journalId = DB::table('journal_entries')->insertGetId($journal + [
+            'journal_number' => 'JRN-CANONICAL', 'idempotency_key' => $eventKey,
+        ]);
+        $this->getJson($receiptUrl)->assertOk()->assertJsonPath('gl_journal', null);
+        DB::table('financial_event_outboxes')->insert([
+            'tenant_id' => $this->tenant->id, 'store_id' => $this->store->id,
+            'source_module' => 'POS', 'source_type' => 'ORDER', 'source_id' => $order->id,
+            'source_number' => $order->order_code,
+            'event_id' => (string) Str::uuid(), 'event_type' => 'pos.order.paid',
+            'idempotency_key' => $eventKey, 'journal_entry_id' => $journalId,
+            'payload' => '{}', 'status' => 'PROCESSED', 'occurred_at' => now(),
+        ]);
+
+        DB::table('journal_lines')->insert([
+            'tenant_id' => $this->tenant->id,
+            'journal_entry_id' => $journalId,
+            'line_number' => 1,
+            'account_id' => $kasAccountId,
+            'debit_amount' => 100000.00,
+            'credit_amount' => 0.00,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->getJson($receiptUrl)->assertOk()
+            ->assertJsonPath('gl_journal_state', 'unverified')
+            ->assertJsonPath('gl_journal', null);
+
+        DB::table('journal_lines')->insert([
+            'tenant_id' => $this->tenant->id,
+            'journal_entry_id' => $journalId,
+            'line_number' => 2,
+            'account_id' => $salesAccountId,
+            'debit_amount' => 0.00,
+            'credit_amount' => 100000.00,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
-        DB::table('journal_lines')->insert([
-            [
-                'tenant_id' => $this->tenant->id,
-                'journal_entry_id' => $journalId,
-                'line_number' => 1,
-                'account_id' => $kasAccountId,
-                'debit_amount' => 100000.00,
-                'credit_amount' => 0.00,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-            [
-                'tenant_id' => $this->tenant->id,
-                'journal_entry_id' => $journalId,
-                'line_number' => 2,
-                'account_id' => $salesAccountId,
-                'debit_amount' => 0.00,
-                'credit_amount' => 100000.00,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-        ]);
+        $response = $this->getJson($receiptUrl)->assertOk()->assertJsonPath('gl_journal_state', 'posted');
+        $gl = $response->json('gl_journal');
 
-        $detail = $this->operationsService->getTransactionReceiptDetail($this->tenant->id, $order->id);
-
-        $this->assertNotNull($detail['gl_journal'], 'GL Journal should be present for order');
-        $gl = $detail['gl_journal'];
-
+        $this->assertSame('JRN-CANONICAL', $gl['journal_number']);
+        $this->assertSame('Kas Operasional Kasir', $gl['lines'][0]['account_name']);
         $this->assertEquals(100000.00, $gl['total_debit']);
         $this->assertEquals(100000.00, $gl['total_credit']);
         $this->assertCount(2, $gl['lines']);

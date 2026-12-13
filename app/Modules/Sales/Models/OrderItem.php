@@ -36,6 +36,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
  * @property int|null $tenant_id
  * @property int|null $store_id
  * @property numeric-string $hpp_snapshot
+ * @property bool $hpp_snapshot_confirmed
  * @property numeric-string $item_discount_amount
  * @property numeric-string $allocated_order_discount_amount
  * @property numeric-string $net_line_total
@@ -97,6 +98,7 @@ class OrderItem extends Model
             'allocated_order_discount_amount' => 'decimal:2',
             'net_line_total' => 'decimal:2',
             'hpp_snapshot' => 'decimal:2',
+            'hpp_snapshot_confirmed' => 'boolean',
             'applied_promotions_snapshot' => 'array',
         ];
     }

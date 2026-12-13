@@ -12,6 +12,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Inventory\Services\ProductFulfillmentResolverService;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Pricing\Services\CatalogPriceResolverService;
+use App\Platform\Money\Money;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Eloquent\Collection;
@@ -78,7 +79,7 @@ class MenuCacheService
 
                 foreach ($categories as $cat) {
                     foreach ($cat->products as $prod) {
-                        $prod->product_price = (int) round($resolver->resolvePrice($prod, $storeId));
+                        $prod->product_price = Money::fromDecimal($resolver->resolvePrice($prod, $storeId), scale: 0)->minor;
                         $allProducts->push($prod);
                     }
                 }
@@ -166,7 +167,7 @@ class MenuCacheService
             $resolver = app(CatalogPriceResolverService::class);
             $fulfillmentResolver = app(ProductFulfillmentResolverService::class);
             foreach ($products as $prod) {
-                $prod->product_price = (int) round($resolver->resolvePrice($prod, $storeId));
+                $prod->product_price = Money::fromDecimal($resolver->resolvePrice($prod, $storeId), scale: 0)->minor;
             }
             $fulfillmentResolver->resolveBatch($products, $storeId);
         }

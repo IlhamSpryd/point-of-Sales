@@ -14,6 +14,7 @@ use App\Modules\Finance\Models\CashBankAccount;
 use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\FinancialEventOutbox;
 use App\Modules\Finance\Models\JournalEntry;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class FinanceDashboardController extends Controller
@@ -21,9 +22,12 @@ class FinanceDashboardController extends Controller
     /**
      * Menampilkan dashboard dan ringkasan eksekutif Keuangan & Akuntansi (Modul 7).
      */
-    public function index(): View
+    public function index(TenantContext $context): View
     {
-        $tenantId = app(TenantContext::class)->requireTenantId();
+        $tenantId = $context->requireTenantId();
+        $canReviewReturnEvidence = $context->getStoreId() !== null && Gate::allows('finance.return_evidence.review', [[
+            'tenant_id' => $tenantId, 'company_id' => $context->getCompanyId(), 'store_id' => $context->getStoreId(),
+        ]]);
 
         $activePeriod = AccountingPeriod::where('tenant_id', $tenantId)
             ->where('status', AccountingPeriodStatusEnum::OPEN->value)
@@ -42,9 +46,15 @@ class FinanceDashboardController extends Controller
             ->where('is_active', true)
             ->count();
 
-        $pendingOutboxCount = FinancialEventOutbox::where('tenant_id', $tenantId)
-            ->where('status', OutboxStatusEnum::PENDING->value)
-            ->count();
+        $outboxCounts = FinancialEventOutbox::where('tenant_id', $tenantId)->toBase()
+            ->selectRaw('status, COUNT(*) as total')->groupBy('status')->pluck('total', 'status');
+        $hasOutboxEvents = $outboxCounts->isNotEmpty();
+        $outboxStatus = [
+            'pending' => (int) $outboxCounts->get(OutboxStatusEnum::PENDING->value, 0),
+            'processing' => (int) $outboxCounts->get(OutboxStatusEnum::PROCESSING->value, 0),
+            'failed' => (int) $outboxCounts->get(OutboxStatusEnum::FAILED->value, 0),
+            'dead_letter' => (int) $outboxCounts->get(OutboxStatusEnum::DEAD_LETTER->value, 0),
+        ];
 
         $recentJournals = JournalEntry::where('tenant_id', $tenantId)
             ->with(['lines.account'])
@@ -62,9 +72,11 @@ class FinanceDashboardController extends Controller
             'unpostedJournalsCount',
             'postedJournalsCount',
             'activeCoaCount',
-            'pendingOutboxCount',
+            'hasOutboxEvents',
+            'outboxStatus',
             'recentJournals',
-            'cashBankAccounts'
+            'cashBankAccounts',
+            'canReviewReturnEvidence',
         ));
     }
 }

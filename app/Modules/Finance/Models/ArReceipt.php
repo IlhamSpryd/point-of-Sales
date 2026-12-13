@@ -12,7 +12,6 @@ use App\Modules\Customers\Models\Customer;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property int $id
@@ -120,13 +119,10 @@ class ArReceipt extends Model
     }
 
     /**
-     * @return HasMany<\App\Modules\Sales\Models\ArPaymentAllocation, $this>
+     * AR allocations are owned by the Sales context (`ar_payment_allocations`, ADR-111).
+     * Finance reads them through the outbox/read seam, not an Eloquent relation that would
+     * import `Sales\Models` into a Tier 5 context.
      */
-    public function allocations(): HasMany
-    {
-        return $this->hasMany(\App\Modules\Sales\Models\ArPaymentAllocation::class, 'ar_receipt_id');
-    }
-
     public function createdByUser(): BelongsTo
     {
         return $this->belongsToUser('created_by_user_id');

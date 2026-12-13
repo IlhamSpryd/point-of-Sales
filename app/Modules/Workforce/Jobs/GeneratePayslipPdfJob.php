@@ -45,7 +45,7 @@ class GeneratePayslipPdfJob extends TenantAwareJob
         foreach ($record->items as $item) {
             $entry = [
                 'label' => $item->component_name,
-                'amount' => (float) $item->amount,
+                'amount' => (string) $item->amount,
             ];
             if ($item->type === SalaryComponentTypeEnum::DEDUCTION) {
                 $deductions[] = $entry;

@@ -31,7 +31,11 @@ class GiftCardService
     public function issueGiftCard(array $data, TenantActorInterface $actor, ?string $idempotencyKey = null): GiftCard
     {
         $tenantId = (int) $this->tenantContext->requireTenantId();
-        $storeId = (int) ($data['store_id'] ?? $this->tenantContext->getStoreId() ?? 0);
+        $storeId = app(\App\Platform\Tenancy\TenantContextResolver::class)->storeId($data, $actor)
+            ?? $this->tenantContext->getStoreId();
+        if ($storeId === null || $storeId <= 0) {
+            throw ValidationException::withMessages(['store_id' => ['Gift Card issuance requires a resolved store context.']]);
+        }
 
         $initialAmount = bcadd(bc_num($data['amount'] ?? $data['initial_amount'] ?? '0'), '0', 2);
         if (bccomp($initialAmount, '0.00', 2) <= 0) {
@@ -68,7 +72,7 @@ class GiftCardService
         ) {
             $giftCard = GiftCard::create([
                 'tenant_id' => $tenantId,
-                'issued_store_id' => $storeId > 0 ? $storeId : null,
+                'issued_store_id' => $storeId,
                 'card_number' => $cardNumber,
                 'pin_hash' => $pinHash,
                 'customer_id' => $customerId,
@@ -81,7 +85,7 @@ class GiftCardService
             GiftCardLedger::create([
                 'tenant_id' => $tenantId,
                 'gift_card_id' => $giftCard->id,
-                'store_id' => $storeId > 0 ? $storeId : 1,
+                'store_id' => $storeId,
                 'entry_type' => GiftCardLedgerTypeEnum::ISSUE,
                 'amount' => $initialAmount,
                 'balance_after' => $initialAmount,

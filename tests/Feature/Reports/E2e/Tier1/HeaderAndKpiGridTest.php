@@ -155,15 +155,10 @@ class HeaderAndKpiGridTest extends BaseE2eReportTestCase
     /**
      * T1-FE14-05: Verify section A card click opens KPI drill-down drawer or detail view.
      */
-    public function test_section_a_card_click_opens_kpi_drill_down_drawer(): void
+    public function test_executive_renders_gross_kpi_trigger_and_named_dialog(): void
     {
-        $dashboardViewPath = resource_path('views/dashboard.blade.php');
-        $content = file_get_contents($dashboardViewPath);
-        $this->assertNotFalse($content);
-
-        $this->assertTrue(
-            str_contains($content, 'drawer') || str_contains($content, 'modal') || str_contains($content, 'ticket'),
-            'Dashboard view must manage drawer or inspection modal state.'
-        );
+        $this->actingAs($this->ownerUser)->get(route('dashboard', ['view' => 'executive']))
+            ->assertOk()->assertSee("openKpiDrawer('grossRevenue')", false)
+            ->assertSee('aria-labelledby="kpi-drawer-title" role="dialog"', false);
     }
 }

@@ -425,8 +425,8 @@ class PayrollCalculationPipelineTest extends TestCase
 
         $this->assertNotNull($result);
         // 16 hari kerja / 31 hari di Oktober * 6.200.000 = 3.200.000
-        $expectedProrata = round(6200000.00 * (16 / 31), 2);
-        $this->assertEquals($expectedProrata, $result->baseSalaryAmount);
+        $expectedProrata = bcadd(bcdiv(bcmul('6200000.00', '16', 6), '31', 4), '0', 2);
+        $this->assertSame($expectedProrata, $result->baseSalaryAmount);
     }
 
     public function test_terminated_employee_is_skipped(): void

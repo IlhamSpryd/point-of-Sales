@@ -8,10 +8,20 @@ use App\Core\Context\TenantContext;
 use App\Enums\OrderStatus;
 use App\Modules\Finance\Enums\AccountTypeEnum;
 use App\Modules\Finance\Enums\JournalStatusEnum;
+use App\Modules\Reporting\Services\ExecutiveDashboardService;
 use App\Modules\Reporting\Services\MetricRegistry;
+use App\Modules\Reporting\Services\Providers\SalesAndPosMetricProvider;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * @phpstan-type Comparison array{
+ *     current_period: string, previous_period: string, current_through: string, previous_through: string,
+ *     current_revenue: string, previous_revenue: string, revenue_growth_pct: string|null,
+ *     current_orders: int, previous_orders: int, orders_growth_pct: string|null,
+ *     current_aov: string, previous_aov: string, aov_growth_pct: string|null
+ * }
+ */
 class SalesAnalyticsService
 {
     protected MetricRegistry $metricRegistry;
@@ -25,24 +35,23 @@ class SalesAnalyticsService
 
     /**
      * Mengambil tren penjualan per interval (day, week, month) dalam rentang tanggal.
-     * Net Sales direkonsiliasi terhadap General Ledger akun pendapatan (4-10000 / REVENUE)
-     * apabila jurnal buku besar tersedia pada periode tersebut, atau dihitung melalui
-     * formula kanonikal MetricRegistry (Gross Sales - Discounts - Returns).
+     * POS and posted GL are independent series. GL values here have not been reconciled.
      *
      * @return array<int, array{
      *     period_key: string,
      *     period_label: string,
      *     gross_sales: string,
      *     net_sales: string,
-     *     gl_net_sales: string,
+     *     gl_net_sales: string|null,
      *     discount_amount: string,
      *     return_amount: string,
      *     tax_amount: string,
      *     order_count: int,
+     *     date_basis: 'legacy_unverified'|'stored_business_date'|'gl_posting_date',
      *     average_order_value: string
      * }>
      */
-    public function getSalesTrend(Carbon $start, Carbon $end, string $interval = 'day', ?int $storeId = null): array
+    public function getSalesTrend(Carbon $start, Carbon $end, string $interval = 'day', int|array|null $storeId = null, ?int $companyId = null, bool $includeGl = true): array
     {
         $tenantId = $this->tenantContext->requireTenantId();
         $startStr = $start->toDateString();
@@ -54,43 +63,51 @@ class SalesAnalyticsService
             default => '%Y-%m-%d',
         };
 
-        // 1. Agregasi operasional dari tabel orders
+        $saleDate = SalesAndPosMetricProvider::saleBusinessDateSql();
         $orderQuery = DB::table('orders')
             ->where('tenant_id', $tenantId)
-            ->whereBetween('order_date', [$startStr, $endStr])
-            ->where('order_status', OrderStatus::Paid->value);
+            ->where('currency_code', 'IDR')
+            ->whereRaw(SalesAndPosMetricProvider::saleBusinessDateRangeSql(), [$startStr, $endStr, $startStr, $endStr])
+            ->when($companyId !== null, fn ($q) => $q->where('company_id', $companyId));
 
         if ($storeId !== null) {
-            $orderQuery->where('store_id', $storeId);
+            $orderQuery->whereIn('store_id', (array) $storeId);
         }
 
         $orderRecords = $orderQuery->selectRaw("
-                DATE_FORMAT(order_date, '{$groupByFormat}') as period_key,
-                MIN(order_date) as sample_date,
-                COALESCE(SUM(CASE WHEN subtotal_amount > 0 THEN subtotal_amount ELSE order_amount END), 0) as gross_sales,
+                DATE_FORMAT({$saleDate}, '{$groupByFormat}') as period_key,
+                MIN({$saleDate}) as sample_date,
+                COALESCE(SUM(subtotal_amount), 0) as gross_sales,
                 COALESCE(SUM(discount_amount), 0) as total_discount,
                 COALESCE(SUM(tax_amount), 0) as total_tax,
-                COUNT(id) as total_orders
+                COUNT(id) as total_orders,
+                MAX(business_date IS NULL) as has_legacy_date
             ")
             ->groupBy('period_key')
             ->orderBy('period_key', 'asc')
             ->get()
             ->keyBy('period_key');
 
-        // 2. Agregasi retur penjualan yang telah selesai (completed)
+        // Prefer the recorded receipt day; the UTC timestamp bucket is provisional.
+        $returnDate = SalesAndPosMetricProvider::returnBusinessDateSql();
         $returnQuery = DB::table('order_returns')
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
-            ->whereBetween(DB::raw('DATE(COALESCE(completed_at, created_at))'), [$startStr, $endStr]);
+            ->whereExists(fn ($order) => $order->selectRaw('1')->from('orders')
+                ->whereColumn('orders.id', 'order_returns.order_id')->whereColumn('orders.tenant_id', 'order_returns.tenant_id')
+                ->whereColumn('orders.store_id', 'order_returns.store_id')->where('orders.currency_code', 'IDR')
+                ->when($companyId !== null, fn ($q) => $q->where('orders.company_id', $companyId)))
+            ->whereBetween(DB::raw($returnDate), [$startStr, $endStr]);
 
         if ($storeId !== null) {
-            $returnQuery->where('store_id', $storeId);
+            $returnQuery->whereIn('store_id', (array) $storeId);
         }
 
         $returnRecords = $returnQuery->selectRaw("
-                DATE_FORMAT(DATE(COALESCE(completed_at, created_at)), '{$groupByFormat}') as period_key,
-                MIN(DATE(COALESCE(completed_at, created_at))) as sample_date,
-                COALESCE(SUM(subtotal_returned), 0) as total_returned
+                DATE_FORMAT({$returnDate}, '{$groupByFormat}') as period_key,
+                MIN({$returnDate}) as sample_date,
+                COALESCE(SUM(subtotal_returned - COALESCE(discount_reversed, 0)), 0) as total_returned,
+                MAX(received_business_date IS NULL) as has_legacy_date
             ")
             ->groupBy('period_key')
             ->get()
@@ -111,6 +128,8 @@ class SalesAnalyticsService
                     ->on('ap.tenant_id', '=', 'je.tenant_id');
             })
             ->where('je.tenant_id', $tenantId)
+            ->where('je.currency_code', 'IDR')
+            ->when($companyId !== null, fn ($q) => $q->where('je.company_id', $companyId))
             ->whereBetween('je.posting_date', [$startStr, $endStr])
             ->where(function ($q): void {
                 $q->whereNull('ap.id')
@@ -139,10 +158,10 @@ class SalesAnalyticsService
             });
 
         if ($storeId !== null) {
-            $glQuery->whereRaw('COALESCE(jl.store_id, je.store_id) = ?', [$storeId]);
+            $glQuery->whereIn(DB::raw('COALESCE(jl.store_id, je.store_id)'), (array) $storeId);
         }
 
-        $glRecords = $glQuery->selectRaw("
+        $glRecords = $includeGl ? $glQuery->selectRaw("
                 DATE_FORMAT(je.posting_date, '{$groupByFormat}') as period_key,
                 MIN(je.posting_date) as sample_date,
                 COALESCE(SUM(jl.credit_amount - jl.debit_amount), 0) as gl_net_sales,
@@ -150,7 +169,7 @@ class SalesAnalyticsService
             ")
             ->groupBy('period_key')
             ->get()
-            ->keyBy('period_key');
+            ->keyBy('period_key') : collect();
 
         $allPeriodKeys = collect($orderRecords->keys())
             ->merge($returnRecords->keys())
@@ -177,28 +196,26 @@ class SalesAnalyticsService
             $hasGlJournals = $glRow !== null && ((int) $glRow->journal_count) > 0;
             $glNet = $hasGlJournals
                 ? $this->metricRegistry->toNumericString($glRow->gl_net_sales, 2)
-                : $operationalNet;
+                : null;
 
-            // Jika jurnal GL terposting untuk periode ini, Net Sales menggunakan angka otoritatif GL
-            $net = $hasGlJournals ? $glNet : $operationalNet;
-
-            // Jika hanya jurnal GL yang ada tanpa baris orders operasional, sinkronkan gross_sales
-            if ($ordRow === null && $hasGlJournals) {
-                $gross = $glNet;
-            }
-
-            $aov = $this->metricRegistry->calculateAverageOrderValue($net, $count);
+            $aov = $this->metricRegistry->calculateAverageOrderValue($operationalNet, $count);
+            $dateBasis = match (true) {
+                (bool) ($ordRow->has_legacy_date ?? false) || (bool) ($retRow->has_legacy_date ?? false) => 'legacy_unverified',
+                $ordRow !== null || $retRow !== null => 'stored_business_date',
+                default => 'gl_posting_date',
+            };
 
             $result[] = [
                 'period_key' => $keyStr,
                 'period_label' => $this->formatPeriodLabel($keyStr, $interval, $sampleDate),
                 'gross_sales' => $gross,
-                'net_sales' => $net,
+                'net_sales' => $operationalNet,
                 'gl_net_sales' => $glNet,
                 'discount_amount' => $disc,
                 'return_amount' => $ret,
                 'tax_amount' => $tax,
                 'order_count' => $count,
+                'date_basis' => $dateBasis,
                 'average_order_value' => $aov,
             ];
         }
@@ -257,7 +274,7 @@ class SalesAnalyticsService
      *     gl_discounts: string,
      *     gl_returns: string,
      *     gl_net_sales: string,
-     *     variance: string,
+     *     variance: string|null,
      *     is_reconciled: bool
      * }
      */
@@ -265,46 +282,28 @@ class SalesAnalyticsService
         Carbon $start,
         Carbon $end,
         ?int $storeId = null,
-        ?string $accountCode = null
+        ?string $accountCode = null,
+        ?int $companyId = null,
     ): array {
         $tenantId = $this->tenantContext->requireTenantId();
         $startStr = $start->toDateString();
         $endStr = $end->toDateString();
 
-        $orderQuery = DB::table('orders')
-            ->where('tenant_id', $tenantId)
-            ->whereBetween('order_date', [$startStr, $endStr])
-            ->where('order_status', OrderStatus::Paid->value);
-
-        if ($storeId !== null) {
-            $orderQuery->where('store_id', $storeId);
+        $opGross = $opDiscounts = $opReturns = '0.00';
+        foreach ($this->metricRegistry->computeAccrualDailySales($start, $end, $storeId, $tenantId, $companyId) as $day) {
+            $opGross = bcadd($opGross, $day['gross_sales'], 2);
+            $opDiscounts = bcadd($opDiscounts, $day['discounts'], 2);
+            $opReturns = bcadd($opReturns, $day['returns'], 2);
         }
 
-        $ordTotals = $orderQuery->selectRaw('
-            COALESCE(SUM(CASE WHEN subtotal_amount > 0 THEN subtotal_amount ELSE order_amount END), 0) as gross_sales,
-            COALESCE(SUM(discount_amount), 0) as total_discounts
-        ')->first();
-
-        $returnQuery = DB::table('order_returns')
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'completed')
-            ->whereBetween(DB::raw('DATE(COALESCE(completed_at, created_at))'), [$startStr, $endStr]);
-
-        if ($storeId !== null) {
-            $returnQuery->where('store_id', $storeId);
-        }
-
-        $rawReturns = $returnQuery->sum('subtotal_returned');
-
-        $opGross = $this->metricRegistry->toNumericString($ordTotals->gross_sales ?? '0.00', 2);
-        $opDiscounts = $this->metricRegistry->toNumericString($ordTotals->total_discounts ?? '0.00', 2);
-        $opReturns = $this->metricRegistry->toNumericString($rawReturns, 2);
         $opNet = $this->metricRegistry->calculateNetSales($opGross, $opDiscounts, $opReturns);
 
-        $glBreakdown = $this->metricRegistry->computeGlRevenueBreakdown($start, $end, $storeId, $tenantId, $accountCode);
+        $glBreakdown = $this->metricRegistry->computeGlRevenueBreakdown($start, $end, $storeId, $tenantId, $accountCode, $companyId);
         $glNet = $glBreakdown['net_sales'];
 
-        $variance = bcsub(bc_num($opNet), bc_num($glNet), 2);
+        $variance = $glBreakdown['journal_count'] > 0 ? bcsub($opNet, $glNet, 2) : null;
+        $isReconciled = $variance === '0.00' && $accountCode === null && $companyId !== null && $storeId !== null
+            && app(ExecutiveDashboardService::class)->computeGlTrustIndicator($tenantId, $storeId, $start, $end, $opNet, $companyId)['is_reconciled'];
 
         return [
             'start_date' => $startStr,
@@ -319,7 +318,7 @@ class SalesAnalyticsService
             'gl_returns' => $glBreakdown['sales_returns'],
             'gl_net_sales' => $glNet,
             'variance' => $variance,
-            'is_reconciled' => bccomp($variance, '0.00', 2) === 0,
+            'is_reconciled' => $isReconciled,
         ];
     }
 
@@ -639,27 +638,24 @@ class SalesAnalyticsService
      * Perbandingan Month-over-Month (MoM):
      * Membandingkan bulan acuan dengan satu bulan sebelumnya.
      *
-     * @return array{
-     *     current_period: string,
-     *     previous_period: string,
-     *     current_revenue: string,
-     *     previous_revenue: string,
-     *     revenue_growth_pct: string,
-     *     current_orders: int,
-     *     previous_orders: int,
-     *     orders_growth_pct: string,
-     *     current_aov: string,
-     *     previous_aov: string,
-     *     aov_growth_pct: string
-     * }
+     * @return Comparison
      */
-    public function getMomComparison(Carbon $targetMonth, ?int $storeId = null): array
+    public function getMomComparison(Carbon $targetMonth, ?int $storeId = null, bool $comparableThroughDate = false): array
     {
+        if ($comparableThroughDate) {
+            $targetMonth = $targetMonth->copy()->startOfDay()->min(Carbon::today('Asia/Jakarta'));
+        }
         $currentStart = $targetMonth->copy()->startOfMonth();
         $currentEnd = $targetMonth->copy()->endOfMonth();
 
         $previousStart = $currentStart->copy()->subMonth()->startOfMonth();
         $previousEnd = $previousStart->copy()->endOfMonth();
+
+        if ($comparableThroughDate && $targetMonth->day < $targetMonth->daysInMonth) {
+            $lastComparableDay = min($targetMonth->day, $previousStart->daysInMonth);
+            $currentEnd = $currentStart->copy()->addDays($lastComparableDay - 1)->endOfDay();
+            $previousEnd = $previousStart->copy()->addDays($lastComparableDay - 1)->endOfDay();
+        }
 
         return $this->computeComparison(
             $currentStart,
@@ -676,19 +672,7 @@ class SalesAnalyticsService
      * Perbandingan Year-over-Year (YoY):
      * Membandingkan periode acuan dengan periode yang sama pada tahun sebelumnya.
      *
-     * @return array{
-     *     current_period: string,
-     *     previous_period: string,
-     *     current_revenue: string,
-     *     previous_revenue: string,
-     *     revenue_growth_pct: string,
-     *     current_orders: int,
-     *     previous_orders: int,
-     *     orders_growth_pct: string,
-     *     current_aov: string,
-     *     previous_aov: string,
-     *     aov_growth_pct: string
-     * }
+     * @return Comparison
      */
     public function getYoyComparison(Carbon $targetDate, ?int $storeId = null): array
     {
@@ -710,19 +694,7 @@ class SalesAnalyticsService
     }
 
     /**
-     * @return array{
-     *     current_period: string,
-     *     previous_period: string,
-     *     current_revenue: string,
-     *     previous_revenue: string,
-     *     revenue_growth_pct: string,
-     *     current_orders: int,
-     *     previous_orders: int,
-     *     orders_growth_pct: string,
-     *     current_aov: string,
-     *     previous_aov: string,
-     *     aov_growth_pct: string
-     * }
+     * @return Comparison
      */
     private function computeComparison(
         Carbon $curStart,
@@ -736,42 +708,12 @@ class SalesAnalyticsService
         $tenantId = $this->tenantContext->requireTenantId();
 
         $fetchSummary = function (Carbon $start, Carbon $end) use ($tenantId, $storeId): array {
-            $q = DB::table('orders')
-                ->where('tenant_id', $tenantId)
-                ->whereBetween('order_date', [$start->toDateString(), $end->toDateString()])
-                ->where('order_status', OrderStatus::Paid->value);
-
-            if ($storeId !== null) {
-                $q->where('store_id', $storeId);
+            $rev = '0.00';
+            $cnt = 0;
+            foreach ($this->metricRegistry->computeAccrualDailySales($start, $end, $storeId, $tenantId) as $day) {
+                $rev = bcadd($rev, $day['net_sales'], 2);
+                $cnt += $day['order_count'];
             }
-
-            $row = $q->selectRaw('
-                COALESCE(SUM(CASE WHEN subtotal_amount > 0 THEN subtotal_amount ELSE order_amount END), 0) as gross,
-                COALESCE(SUM(discount_amount), 0) as disc,
-                COUNT(id) as cnt
-            ')->first();
-
-            $returnQuery = DB::table('order_returns')
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'completed')
-                ->whereBetween(DB::raw('DATE(COALESCE(completed_at, created_at))'), [$start->toDateString(), $end->toDateString()]);
-
-            if ($storeId !== null) {
-                $returnQuery->where('store_id', $storeId);
-            }
-
-            $returned = $returnQuery->sum('subtotal_returned');
-
-            $opNet = $this->metricRegistry->calculateNetSales(
-                $row->gross ?? '0.00',
-                $row->disc ?? '0.00',
-                $returned
-            );
-
-            $glBreakdown = $this->metricRegistry->computeGlRevenueBreakdown($start, $end, $storeId, $tenantId);
-            $rev = $glBreakdown['journal_count'] > 0 ? $glBreakdown['net_sales'] : $opNet;
-
-            $cnt = (int) ($row->cnt ?? 0);
             $aov = $this->metricRegistry->calculateAverageOrderValue($rev, $cnt);
 
             return ['revenue' => $rev, 'orders' => $cnt, 'aov' => $aov];
@@ -783,15 +725,20 @@ class SalesAnalyticsService
         return [
             'current_period' => $curLabel,
             'previous_period' => $prevLabel,
+            'current_through' => $curEnd->toDateString(),
+            'previous_through' => $prevEnd->toDateString(),
             'current_revenue' => $current['revenue'],
             'previous_revenue' => $previous['revenue'],
-            'revenue_growth_pct' => $this->metricRegistry->calculateGrowthPct($current['revenue'], $previous['revenue']),
+            'revenue_growth_pct' => bccomp($previous['revenue'], '0.00', 2) > 0
+                ? $this->metricRegistry->calculateGrowthPct($current['revenue'], $previous['revenue']) : null,
             'current_orders' => $current['orders'],
             'previous_orders' => $previous['orders'],
-            'orders_growth_pct' => $this->metricRegistry->calculateGrowthPct($current['orders'], $previous['orders']),
+            'orders_growth_pct' => $previous['orders'] > 0
+                ? $this->metricRegistry->calculateGrowthPct($current['orders'], $previous['orders']) : null,
             'current_aov' => $current['aov'],
             'previous_aov' => $previous['aov'],
-            'aov_growth_pct' => $this->metricRegistry->calculateGrowthPct($current['aov'], $previous['aov']),
+            'aov_growth_pct' => $current['orders'] > 0 && bccomp($previous['aov'], '0.00', 2) > 0
+                ? $this->metricRegistry->calculateGrowthPct($current['aov'], $previous['aov']) : null,
         ];
     }
 

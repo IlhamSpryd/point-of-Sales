@@ -507,6 +507,9 @@ class CashBankTransactionService
         }
 
         $tenantId = $pgClearingAccount->tenant_id;
+        if ($bankAccount->tenant_id !== $tenantId || $actor->getTenantId() !== $tenantId) {
+            throw new DomainException('Akun dan petugas settlement harus berada dalam tenant yang sama.');
+        }
         $normGross = bcadd(bc_num($grossAmount), '0', 2);
         $normMdr = bcadd(bc_num($mdrFeeAmount), '0', 2);
         $normNet = bcadd(bc_num($netAmount), '0', 2);
@@ -517,8 +520,8 @@ class CashBankTransactionService
             throw new DomainException("FIN-M7-01: Gross amount ({$normGross}) does not match Net ({$normNet}) + MDR Fee ({$normMdr}).");
         }
 
-        if (bccomp($normGross, '0.00', 2) <= 0) {
-            throw new DomainException('FIN-M7-03: Gross settlement amount must be greater than 0.');
+        if (bccomp($normGross, '0.00', 2) <= 0 || bccomp($normNet, '0.00', 2) <= 0 || bccomp($normMdr, '0.00', 2) < 0) {
+            throw new DomainException('FIN-M7-03: Gross and net settlement must be positive; MDR cannot be negative.');
         }
 
         $dateStr = $date instanceof CarbonInterface ? $date->toDateString() : Carbon::parse($date)->toDateString();
@@ -528,15 +531,20 @@ class CashBankTransactionService
         // Resolve Akun Beban MDR Gateway (PAYMENT_GATEWAY_FEE)
         $mdrAccount = $this->coaService->getAccountBySystemKey('PAYMENT_GATEWAY_FEE', $tenantId);
 
-        return app(TenantContext::class)->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($tenantId, $pgClearingAccount, $bankAccount, $normGross, $normMdr, $normNet, $mdrAccount, $dateStr, $settlementRef, $idempotencyBase, $actor) {
-            $firstId = min($pgClearingAccount->id, $bankAccount->id);
-            $secondId = max($pgClearingAccount->id, $bankAccount->id);
-
-            CashBankAccount::query()->where('tenant_id', $tenantId)->where('id', $firstId)->lockForUpdate()->first();
-            CashBankAccount::query()->where('tenant_id', $tenantId)->where('id', $secondId)->lockForUpdate()->first();
-
-            $lockedPg = CashBankAccount::query()->where('tenant_id', $tenantId)->findOrFail($pgClearingAccount->id);
-            $lockedBank = CashBankAccount::query()->where('tenant_id', $tenantId)->findOrFail($bankAccount->id);
+        return app(TenantContext::class)->runAs((int) $tenantId, null, fn () => DB::transaction(function () use ($tenantId, $pgClearingAccount, $bankAccount, $normGross, $normMdr, $normNet, $mdrAccount, $dateStr, $settlementRef, $referenceNumber, $idempotencyBase, $actor) {
+            $accounts = CashBankAccount::query()->where('tenant_id', $tenantId)
+                ->whereKey([$pgClearingAccount->id, $bankAccount->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $lockedPg = $accounts->get($pgClearingAccount->id);
+            $lockedBank = $accounts->get($bankAccount->id);
+            if ($lockedPg === null || $lockedBank === null) {
+                throw new DomainException('Akun settlement tidak ditemukan.');
+            }
+            $replay = app(PaymentGatewaySettlementReplay::class)->find(
+                $lockedPg, $lockedBank, $idempotencyBase, $normGross, $normNet, $dateStr, $referenceNumber,
+            );
+            if ($replay !== null) {
+                return $replay;
+            }
 
             $pgNewBalance = bcsub((string) $lockedPg->current_balance, $normGross, 2);
             $lockedPg->current_balance = $pgNewBalance;
@@ -639,7 +647,7 @@ class CashBankTransactionService
                 'pg_transaction' => $pgTxn,
                 'journal_entry' => $journal,
             ];
-        }));
+        }, attempts: 3));
     }
 
     /**

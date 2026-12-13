@@ -28,7 +28,7 @@ class StoreAssortmentService
         int $productId,
         bool $isAvailable,
         ?int $variantId = null,
-        ?float $priceOverride = null
+        string|int|null $priceOverride = null
     ): StoreProductAssortment {
         return app(TenantContext::class)->runAs($tenantId, $storeId, fn () => DB::transaction(function () use (
             $tenantId,
@@ -49,7 +49,7 @@ class StoreAssortmentService
                 [
                     'is_available' => $isAvailable,
                     'is_active' => $isAvailable,
-                    'store_price_override' => $priceOverride,
+                    'store_price_override' => $priceOverride !== null ? bcadd((string) $priceOverride, '0', 2) : null,
                 ]
             );
 

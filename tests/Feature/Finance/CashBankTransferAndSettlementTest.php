@@ -333,6 +333,38 @@ class CashBankTransferAndSettlementTest extends TestCase
         );
     }
 
+    public function test_settlement_retry_returns_existing_posting_and_refuses_conflicting_evidence(): void
+    {
+        $post = fn (string $fee, string $net): array => $this->txnService->recordPaymentGatewaySettlement(
+            pgClearingAccount: $this->pgAccount,
+            bankAccount: $this->bankAccount,
+            grossAmount: '4000000.00',
+            mdrFeeAmount: $fee,
+            netAmount: $net,
+            date: now()->toDateString(),
+            referenceNumber: 'PAYOUT-FIXTURE-001',
+            actor: $this->user,
+            idempotencyKey: 'provider-account:fixture-batch-001'
+        );
+
+        $first = $post('80000.00', '3920000.00');
+        $retry = $post('80000.00', '3920000.00');
+        self::assertSame($first['bank_transaction']->id, $retry['bank_transaction']->id);
+        self::assertSame($first['pg_transaction']->id, $retry['pg_transaction']->id);
+        self::assertSame($first['journal_entry']->id, $retry['journal_entry']->id);
+
+        try {
+            $post('90000.00', '3910000.00');
+            self::fail('An existing event cannot replace the posted net and fee.');
+        } catch (DomainException $exception) {
+            self::assertStringContainsString('bukti settlement berbeda', $exception->getMessage());
+        }
+
+        self::assertSame('3920000.00', $this->cbaService->getAccountBalance($this->bankAccount));
+        self::assertSame('6000000.00', $this->cbaService->getAccountBalance($this->pgAccount));
+        $this->assertDatabaseCount('cash_bank_transactions', 2);
+    }
+
     public function test_void_transfer_reverses_both_accounts_and_generates_gl_reversal(): void
     {
         $result = $this->txnService->transferInternal(

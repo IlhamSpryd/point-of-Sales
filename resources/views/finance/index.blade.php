@@ -9,6 +9,11 @@
 
     <div class="space-y-6" data-gsap="page-enter">
         @include('finance.partials.sub-nav')
+        @if($canReviewReturnEvidence)
+            <a href="{{ route('finance.return-evidence.index') }}" class="inline-flex min-h-[44px] items-center rounded-md px-3 font-medium text-foreground underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring">
+                Peninjauan bukti retur
+            </a>
+        @endif
 
         <!-- KPI Summary Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" data-gsap="kpi-card">
@@ -29,15 +34,15 @@
             <x-erp.stat-card
                 label="Active Chart of Accounts (COA)"
                 :value="$activeCoaCount . ' Active Accounts'"
-                delta="GAAP / PSAK Compliant"
-                deltaVariant="positive"
+                hint="Jumlah akun yang aktif pada saat halaman dimuat"
                 icon="account_tree"
             />
             <x-erp.stat-card
-                label="Outbox Integrity"
-                :value="$pendingOutboxCount === 0 ? '100% Synchronized' : $pendingOutboxCount . ' Pending'"
-                :delta="$pendingOutboxCount === 0 ? '0 Queued' : 'Dispatch Required'"
-                :deltaVariant="$pendingOutboxCount === 0 ? 'positive' : 'warning'"
+                label="Financial Outbox"
+                :value="!$hasOutboxEvents ? 'No financial events recorded' : (array_sum($outboxStatus) === 0 ? 'No outstanding events' : array_sum($outboxStatus) . ' outstanding')"
+                :hint="sprintf('%d pending · %d processing · %d failed · %d dead letter', ...array_values($outboxStatus))"
+                :delta="$outboxStatus['failed'] + $outboxStatus['dead_letter'] > 0 ? 'Check failed events' : null"
+                delta-variant="warning"
                 icon="verified"
             />
         </div>

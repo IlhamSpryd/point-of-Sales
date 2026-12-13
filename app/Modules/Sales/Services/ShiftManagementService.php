@@ -39,7 +39,7 @@ class ShiftManagementService
         int $tenantId,
         int $storeId,
         int $userId,
-        float|string|int $openingCash = 0,
+        string|int|float $openingCash = 0,
         ?int $deviceId = null,
         ?string $cashierPin = null
     ): Shift {
@@ -137,7 +137,7 @@ class ShiftManagementService
         int $shiftId,
         int $userId,
         string $type,
-        float|string|int $amount,
+        string|int|float $amount,
         string $reason,
         ?string $supervisorPin = null,
         ?int $supervisorUserId = null,
@@ -267,10 +267,10 @@ class ShiftManagementService
         int $storeId,
         int $shiftId,
         int $userId,
-        float|string|int $countedCash,
+        string|int|float $countedCash,
         ?string $notes = null,
         ?string $supervisorPin = null,
-        float|string|int $tolerance = 10000.00
+        string|int|float $tolerance = 10000.00
     ): array {
         $counted = (float) $countedCash;
         if ($counted < 0) {

@@ -1,60 +1,41 @@
 <?php
 
-namespace App\Http\Middleware;
+declare(strict_types=1);
 
-use App\Core\Context\TenantContext;
+namespace App\Platform\Authorization;
+
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\User;
 use App\Platform\Navigation\NavigationRegistry;
-use Closure;
-use Illuminate\Http\Request;
-use Symfony\Component\HttpFoundation\Response;
 
-/**
- * RoleMiddleware: Membatasi akses ke route tertentu berdasarkan Role (peran) pengguna.
- * Digunakan pada definisi Route Group di web.php untuk menerapkan RBAC.
- *
- * Contoh penggunaan pada route:
- *   Route::middleware('role:Owner')->group(...)
- *   Route::middleware('role:Owner,Kasir')->group(...)
- */
-class RoleMiddleware
+final class RouteAbilityEvaluator
 {
-    /**
-     * Periksa apakah role pengguna yang terautentikasi termasuk dalam daftar role yang diperbolehkan.
-     *
-     * @param  string  ...$roles  Daftar nama role yang diperbolehkan (dipisahkan koma di route)
-     */
-    public function handle(Request $request, Closure $next, string ...$roles): Response
-    {
-        $user = $request->user();
+    public function __construct(
+        private AbilityRegistry $abilities,
+        private NavigationRegistry $navigation,
+    ) {}
 
-        // Tolak akses jika belum login atau belum punya role
-        if (! $user || ! $user->role) {
-            abort(403, 'Anda tidak memiliki hak akses untuk halaman ini.');
+    public function canEnter(User $user, string $ability, string $routeName, ?int $storeId): bool
+    {
+        $roles = $this->abilities->routeRoles($ability);
+        if ($roles === null || ! $user->role) {
+            return false;
         }
 
-        $storeId = app(TenantContext::class)->getStoreId();
         $activeRoles = $user->rolesForStore($storeId)->values();
         if ($activeRoles->isEmpty()) {
             $activeRoles = collect([$user->role]);
         }
 
-        $routeName = (string) ($request->route()?->getName() ?? '');
-
         foreach ($activeRoles as $activeRole) {
             if ($this->roleAllowsRequest($activeRole, $roles, $routeName)) {
-                return $next($request);
+                return true;
             }
         }
 
         // Fallback permission check on dashboard (covers user-scoped permission checks)
-        if (in_array($routeName, ['dashboard', 'dashboard.approve-ticket', 'dashboard.store-targets.save'], true)
-            && ($user->hasPermission('dashboard') || $user->hasPermission('dashboard.action.approve_void_discount'))) {
-            return $next($request);
-        }
-
-        abort(403, 'Anda tidak memiliki hak akses untuk halaman ini.');
+        return in_array($routeName, ['dashboard', 'dashboard.approve-ticket', 'dashboard.store-targets.save'], true)
+            && ($user->hasPermission('dashboard') || $user->hasPermission('dashboard.action.approve_void_discount'));
     }
 
     /**
@@ -106,14 +87,11 @@ class RoleMiddleware
      */
     private function customRoleHasRoutePermission(Role $role, string $routeName): bool
     {
-        /** @var NavigationRegistry $registry */
-        $registry = app(NavigationRegistry::class);
-
-        $candidates = $registry->permissionsForRoute($routeName);
+        $candidates = $this->navigation->permissionsForRoute($routeName);
 
         // Resolve wildcard route names too (e.g. a route matched by `orders.*`).
         if ($candidates === []) {
-            foreach ($registry->pages() as $node) {
+            foreach ($this->navigation->pages() as $node) {
                 if ($node->route === null) {
                     continue;
                 }

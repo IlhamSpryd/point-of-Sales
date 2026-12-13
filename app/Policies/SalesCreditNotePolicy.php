@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Policies;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Organization\Models\User;
 use App\Modules\Sales\Models\SalesCreditNote;
 
@@ -29,7 +30,10 @@ class SalesCreditNotePolicy
 
     public function create(User $user): bool
     {
-        return $this->hasAccess($user, 'credit_notes.issue');
+        $storeId = app(TenantContext::class)->getStoreId();
+
+        return $user->is_active && $storeId !== null && $user->canAccessStore($storeId)
+            && $this->hasAccess($user, 'credit_notes.issue');
     }
 
     public function apply(User $user, SalesCreditNote $creditNote): bool
@@ -38,7 +42,8 @@ class SalesCreditNotePolicy
             return false;
         }
 
-        return $this->hasAccess($user, 'credit_notes.apply');
+        return $user->is_active && $user->canAccessStore($creditNote->store_id)
+            && $this->hasAccess($user, 'credit_notes.apply');
     }
 
     public function delete(User $user, SalesCreditNote $creditNote): bool
@@ -48,7 +53,7 @@ class SalesCreditNotePolicy
 
     protected function hasAccess(User $user, string $permission): bool
     {
-        if ((bool) ($user->role->is_admin ?? false)) {
+        if ($user->role?->name === 'Owner' || (bool) ($user->role->is_admin ?? false)) {
             return true;
         }
 

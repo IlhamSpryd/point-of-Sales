@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->group(function () {
     // Dashboard & Laporan Penjualan
-    Route::middleware('role:Owner,Manager')->group(function () {
+    Route::middleware('ability:reports.workspace.enter')->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
         Route::post('/dashboard/approve-ticket', [DashboardController::class, 'approveTicket'])->name('dashboard.approve-ticket');
         Route::post('/dashboard/store-targets', [DashboardController::class, 'saveStoreTarget'])->name('dashboard.store-targets.save');
@@ -43,8 +43,8 @@ Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensu
     });
 
     // Ekspor Laporan Asinkron
-    Route::middleware(['role:Owner,Manager', 'enforce.entitlement:async_export'])->group(function () {
-        Route::get('/exports/{exportTask}/status', [ExportTaskController::class, 'status'])->name('exports.status');
-        Route::get('/exports/{exportTask}/download', [ExportTaskController::class, 'download'])->name('exports.download');
+    Route::middleware('enforce.entitlement:async_export')->group(function () {
+        Route::get('/exports/{exportTask}/status', [ExportTaskController::class, 'status'])->whereNumber('exportTask')->name('exports.status');
+        Route::get('/exports/{exportTask}/download', [ExportTaskController::class, 'download'])->whereNumber('exportTask')->name('exports.download');
     });
 });

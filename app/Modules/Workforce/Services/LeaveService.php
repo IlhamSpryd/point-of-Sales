@@ -27,7 +27,7 @@ class LeaveService
         int $employeeId,
         int $policyId,
         int $year,
-        float $days,
+        string|int|float $days,
         int $actorUserId,
         string $reason = 'Annual Leave Entitlement'
     ): LeaveBalance {
@@ -90,7 +90,7 @@ class LeaveService
         int $policyId,
         CarbonInterface $startDate,
         CarbonInterface $endDate,
-        float $totalDays,
+        string|int|float $totalDays,
         string $reason,
         int $actorUserId,
         ?string $attachmentPath = null
@@ -339,7 +339,7 @@ class LeaveService
         int $employeeId,
         int $policyId,
         int $year,
-        float $daysDelta,
+        string|int|float $daysDelta,
         string $reason,
         int $actorUserId
     ): LeaveBalance {
@@ -378,12 +378,13 @@ class LeaveService
     /**
      * Hitung ulang saldo aktual langsung dari transaksi buku besar (Current Balance = SUM(days_delta)).
      */
-    public function calculateLedgerBalance(int $tenantId, int $employeeId, int $policyId): float
+    public function calculateLedgerBalance(int $tenantId, int $employeeId, int $policyId): string
     {
-        return (float) LeaveTransaction::where('tenant_id', $tenantId)
+        // Leave *days* are exact decimal quantities (ADR-106 neighbour rule: no float accumulation).
+        return bcadd((string) LeaveTransaction::where('tenant_id', $tenantId)
             ->where('employee_id', $employeeId)
             ->where('leave_policy_id', $policyId)
-            ->sum('days_delta');
+            ->sum('days_delta'), '0', 2);
     }
 
     /**

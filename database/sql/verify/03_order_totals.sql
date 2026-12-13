@@ -9,6 +9,7 @@ FROM (
     FROM orders o
     WHERE o.order_amount <> (
         o.subtotal_amount - o.discount_amount + o.tax_amount + o.service_charge_amount
+        + COALESCE(o.rounding_adjustment, 0)
     )
 ) v
 HAVING issues > 0
@@ -28,6 +29,7 @@ WHERE NOT EXISTS (
     SELECT 1 FROM orders o
     WHERE o.order_amount <> (
         o.subtotal_amount - o.discount_amount + o.tax_amount + o.service_charge_amount
+        + COALESCE(o.rounding_adjustment, 0)
     )
 )
 AND NOT EXISTS (

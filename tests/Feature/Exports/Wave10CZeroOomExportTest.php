@@ -419,6 +419,10 @@ PHP;
         }
 
         Storage::fake('local');
+        DB::table('tenant_entitlement_overrides')->insert([
+            ['tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true'],
+            ['tenant_id' => $this->tenantB->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true'],
+        ]);
 
         // ProcessInventoryLedgerExportJob defaults to OpenSpout xlsx & preserves Processing on throw until failed() runs
         $task = ExportTask::create([
@@ -496,6 +500,84 @@ PHP;
         $this->actingAs($this->ownerB)
             ->getJson(route('exports.status', $analyticsTask))
             ->assertStatus(404);
+    }
+
+    public function test_master_list_worker_and_download_recheck_the_requesters_current_ability(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->ownerA)->withSession(['active_store_id' => $this->storeA1->id]);
+        $task = ExportTask::create([
+            'tenant_id' => $this->tenantA->id,
+            'store_id' => $this->storeA1->id,
+            'requested_by' => $this->ownerA->id,
+            'type' => 'users_export',
+            'status' => ExportTaskStatus::Pending,
+        ]);
+        (new ProcessMasterListExportJob($task))->handle();
+        self::assertSame(ExportTaskStatus::Completed, $task->fresh()->status);
+        $this->getJson(route('exports.status', $task))->assertOk();
+
+        $managerRole = Role::create(['tenant_id' => $this->tenantA->id, 'name' => 'Manager', 'is_active' => true]);
+        $this->ownerA->update(['role_id' => $managerRole->id]);
+        $this->ownerA->stores()->syncWithoutDetaching([$this->storeA1->id => ['tenant_id' => $this->tenantA->id]]);
+        $this->actingAs($this->ownerA->fresh());
+        $this->getJson(route('exports.status', $task))->assertForbidden();
+        $this->get(route('exports.download', $task))->assertForbidden();
+
+        $pending = $task->replicate(['status', 'completed_at', 'file_path', 'file_size_bytes']);
+        $pending->status = ExportTaskStatus::Pending;
+        $pending->save();
+        (new ProcessMasterListExportJob($pending))->handle();
+        self::assertSame(ExportTaskStatus::Failed, $pending->fresh()->status);
+        self::assertNull($pending->fresh()->file_path);
+    }
+
+    public function test_catalog_worker_omits_cost_fields_for_a_catalog_reader(): void
+    {
+        Storage::fake('local');
+        $this->productA->update(['standard_cost' => '49123.45']);
+        $role = Role::create(['tenant_id' => $this->tenantA->id, 'name' => 'Catalog Reader', 'is_active' => true]);
+        $reader = User::factory()->create(['tenant_id' => $this->tenantA->id, 'role_id' => $role->id, 'is_active' => true]);
+        $reader->stores()->attach($this->storeA1->id, ['tenant_id' => $this->tenantA->id]);
+        $task = ExportTask::create([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA1->id, 'requested_by' => $reader->id,
+            'type' => 'products_export', 'parameters' => ['include_product_cost' => false],
+            'status' => ExportTaskStatus::Pending,
+        ]);
+        (new ProcessMasterListExportJob($task))->handle();
+        $task->refresh();
+        self::assertSame(ExportTaskStatus::Completed, $task->status);
+        $csv = Storage::disk('local')->get($task->file_path);
+        self::assertStringContainsString('Zero OOM Latte', $csv);
+        self::assertStringNotContainsString('49123.45', $csv);
+    }
+
+    public function test_legacy_finance_archive_rechecks_finance_permission_and_report_branch(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->ownerA)->withSession(['active_store_id' => $this->storeA1->id]);
+        $path = "exports/tenant_{$this->tenantA->id}/legacy-finance.csv";
+        Storage::disk('local')->put($path, 'fixture');
+        $task = ExportTask::create([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA1->id, 'requested_by' => $this->ownerA->id,
+            'type' => 'FINANCIAL_STATEMENT', 'status' => ExportTaskStatus::Completed, 'file_path' => $path,
+        ]);
+        $this->get(route('exports.download', $task))->assertDownload();
+        $task->update(['parameters' => ['store_id' => $this->storeA2->id]]);
+        $this->getJson(route('exports.status', $task))->assertForbidden();
+        $task->update(['parameters' => []]);
+
+        $manager = Role::create(['tenant_id' => $this->tenantA->id, 'name' => 'Manager', 'is_active' => true]);
+        $this->ownerA->update(['role_id' => $manager->id]);
+        $this->ownerA->stores()->syncWithoutDetaching([$this->storeA1->id => ['tenant_id' => $this->tenantA->id]]);
+        $this->actingAs($this->ownerA->fresh())->get(route('exports.download', $task))->assertForbidden();
+
+        $pending = $task->replicate(['completed_at', 'file_path', 'file_size_bytes']);
+        $pending->status = ExportTaskStatus::Pending;
+        $pending->save();
+        (new GenerateFinancialStatementExportJob($pending))->handle();
+        self::assertSame(ExportTaskStatus::Failed, $pending->fresh()->status);
+        self::assertNull($pending->fresh()->file_path);
     }
 
     public function test_sync_exports_enforce_2000_row_threshold_and_range_days_guard(): void

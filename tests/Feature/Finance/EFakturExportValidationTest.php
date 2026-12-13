@@ -13,6 +13,7 @@ use App\Modules\Finance\Services\CoreTaxDjpGateway;
 use App\Modules\Finance\Services\TaxReportService;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
+use App\Modules\Sales\DataTransferObjects\InvoiceSnapshotDto;
 use App\Modules\Sales\Models\CustomerInvoice;
 use App\Modules\Sales\Models\CustomerInvoiceLine;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -168,6 +169,28 @@ class EFakturExportValidationTest extends TestCase
 
         $serial2 = $this->gateway->generateTaxInvoiceSerialNumber($this->tenantA->id, $year, '01', false);
         $this->assertEquals('010.000-26.00000002', $serial2);
+    }
+
+    public function test_tax_document_uses_recorded_counterparty_identity_or_existing_consumer_marker(): void
+    {
+        foreach ([
+            ['01.234.567.8-901.000', '012345678901000'],
+            [null, '0000000000000000'],
+            ['not-a-tax-id', '0000000000000000'],
+        ] as [$provided, $expected]) {
+            $invoice = new InvoiceSnapshotDto(
+                id: 1, tenantId: $this->tenantA->id, invoiceNumber: 'FIX-TAX-IDENTITY',
+                taxInvoiceSerialNumber: '010.000-26.00000041', invoiceDate: '2026-11-05',
+                subtotal: '1000.00', taxAmount: '110.00', totalAmount: '1110.00',
+                customerTaxId: $provided,
+            );
+            foreach ([$invoice, $invoice->toExportArray([])] as $input) {
+                $document = $this->gateway->buildDocumentFromCustomerInvoice($input);
+                self::assertSame($expected, $document->counterpartyTaxId);
+                self::assertSame('010.000-26.00000041', $document->taxInvoiceSerialNumber);
+                self::assertSame('110.00', $document->ppnAmount);
+            }
+        }
     }
 
     /**

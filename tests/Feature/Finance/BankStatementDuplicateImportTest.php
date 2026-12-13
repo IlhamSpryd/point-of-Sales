@@ -13,7 +13,9 @@ use App\Modules\Finance\Models\CashBankAccount;
 use App\Modules\Finance\Services\BankReconciliationService;
 use App\Modules\Finance\Services\CashBankAccountService;
 use App\Modules\Finance\Services\ChartOfAccountService;
+use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Role;
+use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
 use App\Modules\Organization\Models\User;
 use Database\Seeders\ChartOfAccountsSeeder;
@@ -67,6 +69,7 @@ class BankStatementDuplicateImportTest extends TestCase
         $this->actingAs($this->user);
 
         $bankCoa = $this->coaService->getAccountBySystemKey('BANK_MAIN', $this->tenant->id);
+        $this->store->forceFill(['company_id' => app(TenantContext::class)->getCompanyId()])->save();
         $this->bankAccount = $this->cbaService->createAccount([
             'tenant_id' => $this->tenant->id,
             'store_id' => $this->store->id,
@@ -275,7 +278,18 @@ class BankStatementDuplicateImportTest extends TestCase
 
         // Buat Tenant 2
         $tenant2 = Tenant::create(['name' => 'Tenant 2']);
-        app(TenantContext::class)->setTenantId($tenant2->id);
+        $context = app(TenantContext::class);
+        $context->clear();
+        $context->setTenantId($tenant2->id);
+        $companyTenant2 = Company::create([
+            'tenant_id' => $tenant2->id, 'company_code' => 'BANK-FIX',
+            'company_name' => 'Bank fixture company', 'legal_name' => 'Bank fixture company',
+        ]);
+        $storeTenant2 = Store::create([
+            'tenant_id' => $tenant2->id, 'company_id' => $companyTenant2->id, 'name' => 'Bank fixture Tenant 2',
+        ]);
+        $context->setStoreId($storeTenant2->id);
+        $context->setCompanyId($companyTenant2->id);
         app(ChartOfAccountsSeeder::class)->seedForTenant($tenant2->id);
 
         $adminRole2 = Role::firstOrCreate(
@@ -290,12 +304,15 @@ class BankStatementDuplicateImportTest extends TestCase
         $bankCoaTenant2 = $this->coaService->getAccountBySystemKey('BANK_MAIN', $tenant2->id);
         $bankAccountTenant2 = $this->cbaService->createAccount([
             'tenant_id' => $tenant2->id,
+            'store_id' => $storeTenant2->id,
             'account_code' => 'BCA-T2',
             'account_name' => 'BCA Tenant 2',
             'account_type' => CashBankAccountTypeEnum::BANK_ACCOUNT,
             'gl_account_id' => $bankCoaTenant2->id,
             'opening_balance' => '0.00',
         ], $userTenant2);
+        $this->assertSame($storeTenant2->id, $bankAccountTenant2->store_id);
+        $this->assertSame($companyTenant2->id, $storeTenant2->fresh()->company_id);
 
         // Tenant 2 mengimpor data yang sama -> wajib berhasil tanpa bentrok constraint uq_bsl_fingerprint
         $stmtTenant2 = $this->reconService->importStatement(

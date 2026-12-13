@@ -214,7 +214,7 @@ class OrderLinePreparationService
                 uomId: $uomId,
                 customPrice: $customPrice
             );
-            $unitPrice = $baseProductPrice + $serverExtraPrice;
+            $unitPrice = (float) bcadd($baseProductPrice, (string) $serverExtraPrice, 2);
             $itemSubtotal = $unitPrice * $item['quantity'];
             $subtotalAmount += $itemSubtotal;
 
@@ -255,7 +255,9 @@ class OrderLinePreparationService
                     ]);
                 }
 
-                $itemPercent = $itemSubtotal > 0 ? (($itemDiscountAmount / $itemSubtotal) * 100.0) : 100.0;
+                $itemPercent = bccomp((string) $itemSubtotal, '0', 2) > 0
+                    ? bcmul(bcdiv(bcadd((string) $itemDiscountAmount, '0', 2), bcadd((string) $itemSubtotal, '0', 2), 8), '100', 4)
+                    : '100.0000';
                 if ($discountApprovalService->evaluateThreshold($itemPercent, $itemDiscountAmount, $itemSubtotal)) {
                     $itemApprovalId = ! empty($item['item_approval_id']) ? (int) $item['item_approval_id'] : (! empty($data['approval_id']) ? (int) $data['approval_id'] : null);
                     if ($itemApprovalId === null) {
@@ -270,7 +272,7 @@ class OrderLinePreparationService
                             tenantId: (int) $product->tenant_id,
                             storeId: $activeStoreId,
                             actorUserId: (int) ($actor !== null ? $actor->id : ($resolvedUserId ?? 0)),
-                            requestedAmount: $itemDiscountAmount
+                            requestedAmount: bcadd((string) $itemDiscountAmount, '0', 2)
                         );
                     } else {
                         $approvalRequiredItemDiscountSum += $itemDiscountAmount;
@@ -425,13 +427,13 @@ class OrderLinePreparationService
         string $channel,
         ?\App\Modules\Organization\Models\User $actor,
         CatalogPriceResolverService $catalogPriceResolver
-    ): ?float {
+    ): ?string {
         if (! array_key_exists('custom_price', $item) || $item['custom_price'] === null || $item['custom_price'] === '') {
             return null;
         }
 
-        $customPrice = (float) $item['custom_price'];
-        if ($customPrice < 0) {
+        $customPrice = bcadd((string) $item['custom_price'], '0', 2);
+        if (bccomp($customPrice, '0.00', 2) < 0) {
             throw ValidationException::withMessages([
                 'items' => 'Harga kustom tidak boleh bernilai negatif.',
             ]);
@@ -457,8 +459,8 @@ class OrderLinePreparationService
                     $product, $activeStoreId, $variantId, $item['quantity'] ?? 1, $customerId, null, $channel, $uomId, null
                 );
                 $expectedUomPrice = (float) bcmul((string) $catalogBase, (string) $factor, 2);
-                if (abs($customPrice - $expectedUomPrice) <= 0.01) {
-                    return $expectedUomPrice;
+                if (bccomp($customPrice, (string) $expectedUomPrice, 2) === 0 || abs((float) bcsub($customPrice, (string) $expectedUomPrice, 2)) <= 0.01) {
+                    return bcadd((string) $expectedUomPrice, '0', 2);
                 }
             }
 
@@ -479,8 +481,8 @@ class OrderLinePreparationService
                     ? (float) bcmul((string) $parsed['weight_kg'], (string) $basePrice, 2)
                     : (float) $parsed['embedded_price'];
 
-                if (abs($customPrice - $expectedScalePrice) <= 0.01) {
-                    return $expectedScalePrice;
+                if (abs((float) bcsub($customPrice, (string) $expectedScalePrice, 2)) <= 0.01) {
+                    return bcadd((string) $expectedScalePrice, '0', 2);
                 }
             }
 

@@ -65,6 +65,13 @@ class ProcessMasterListExportJob extends TenantAwareJob implements ShouldBeUniqu
             return;
         }
 
+        if (! in_array($this->exportTask->type, ExportTask::MASTER_LIST_TYPES, true)
+            || ! $this->exportTask->canBeProcessed($this->tenantId, $this->branchId)) {
+            $this->exportTask->update(['status' => ExportTaskStatus::Failed, 'error_message' => 'Akses ekspor data master tidak lagi tersedia.']);
+
+            return;
+        }
+
         if ($this->exportTask->status !== ExportTaskStatus::Processing) {
             $this->exportTask->update(['status' => ExportTaskStatus::Processing]);
         }
@@ -81,11 +88,10 @@ class ProcessMasterListExportJob extends TenantAwareJob implements ShouldBeUniqu
         $fullPath = Storage::disk('local')->path($filename);
 
         $exporter = match ($type) {
-            'products_export' => new ProductsExport(app(ProductService::class)->getFilteredQuery($request)),
+            'products_export' => new ProductsExport(app(ProductService::class)->getFilteredQuery($request), ($params['include_product_cost'] ?? true) !== false),
             'categories_export' => new CategoriesExport(app(CategoryService::class)->getFilteredQuery($request)),
             'users_export' => new UsersExport(app(UserService::class)->getFilteredQuery($request)),
             'roles_export' => new RolesExport(app(RoleService::class)->getFilteredQuery($request)),
-            default => throw new RuntimeException("Unsupported master list export type: {$type}"),
         };
 
         if ($ext === 'xlsx') {

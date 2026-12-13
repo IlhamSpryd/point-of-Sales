@@ -12,6 +12,7 @@ use App\Enums\PaymentStatusEnum;
 use App\Exports\SalesExport;
 use App\Jobs\ProcessInventoryLedgerExportJob;
 use App\Jobs\ProcessSalesReportExportJob;
+use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\CashierPinService;
 use App\Modules\Reporting\Models\ExportTask;
 use App\Modules\Sales\Models\EodSettlement;
@@ -144,15 +145,20 @@ class ReportService
         }
 
         $tenantContext = app(TenantContext::class);
+        $tenantId = $tenantContext->requireTenantId();
         $user = auth()->user();
         $isOwner = $user?->role !== null && ($user->role->name === 'Owner' || $user->role->is_admin);
         $resolvedAllStores = $allStores ?? (
             $isOwner &&
             (session('active_store_id') === 'all' || session('active_store_id') === null)
         );
+        $access = app(ReportingAccess::class);
+        abort_unless($user instanceof User && ($requestedBy === null || $requestedBy === $user->id)
+            && $access->hasAnalyticsExportEntitlement($tenantId)
+            && $access->canReadAnalyticsScope($user, $tenantId, $resolvedAllStores ? null : $tenantContext->requireStoreId()), 403);
 
         $task = ExportTask::create([
-            'requested_by' => $requestedBy,
+            'requested_by' => $user->id,
             'type' => 'sales_report',
             'parameters' => [
                 'start' => $start->toDateString(),
@@ -162,8 +168,7 @@ class ReportService
             'status' => ExportTaskStatus::Pending,
         ]);
 
-        $storeId = $resolvedAllStores ? null : $tenantContext->getStoreId();
-        ProcessSalesReportExportJob::dispatch($task, $tenantContext->getTenantId(), $storeId);
+        ProcessSalesReportExportJob::dispatch($task, $tenantId, $task->store_id);
 
         return $task;
     }
@@ -186,13 +191,18 @@ class ReportService
         }
 
         $tenantContext = app(TenantContext::class);
-        $tenantId = (int) ($tenantContext->getTenantId() ?? auth()->user()?->tenant_id);
+        $tenantId = $tenantContext->requireTenantId();
         $resolvedStoreId = $storeId ?? $tenantContext->getStoreId();
+        $actor = auth()->user() ?? User::query()->where('tenant_id', $tenantId)->find($requestedBy);
+        $access = app(ReportingAccess::class);
+        abort_unless($actor instanceof User && ($requestedBy === null || $requestedBy === $actor->id)
+            && $access->hasAnalyticsExportEntitlement($tenantId)
+            && $access->canReadInventoryCosts($actor, $tenantId, $resolvedStoreId), 403);
 
-        $task = ExportTask::create([
+        $task = $tenantContext->runAs($tenantId, $resolvedStoreId, fn (): ExportTask => ExportTask::create([
             'tenant_id' => $tenantId,
             'store_id' => $resolvedStoreId,
-            'requested_by' => $requestedBy ?? auth()->id(),
+            'requested_by' => $actor->id,
             'type' => 'inventory_ledger',
             'parameters' => [
                 'start' => $start->toDateString(),
@@ -202,9 +212,9 @@ class ReportService
                 'item_id' => $itemId,
             ],
             'status' => ExportTaskStatus::Pending,
-        ]);
+        ]), $tenantContext->getCompanyId());
 
-        ProcessInventoryLedgerExportJob::dispatch($task, $tenantId, $resolvedStoreId);
+        ProcessInventoryLedgerExportJob::dispatch($task, $tenantId, $task->store_id);
 
         return $task;
     }

@@ -36,6 +36,9 @@ class InventoryExportJobTest extends TestCase
 
         app(TenantContext::class)->runWithoutTenant(function () {
             $this->setupTwoTenants();
+            \Illuminate\Support\Facades\DB::table('tenant_entitlement_overrides')->insert([
+                'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+            ]);
 
             $this->ingredientA = Ingredient::create([
                 'tenant_id' => $this->tenantA->id,
@@ -104,6 +107,29 @@ class InventoryExportJobTest extends TestCase
         $this->assertStringEndsWith('.xlsx', $task->file_path);
         $this->assertGreaterThan(0, $task->file_size_bytes);
         Storage::disk('local')->assertExists($task->file_path);
+    }
+
+    public function test_inventory_worker_refuses_unit_cost_export_without_margin_permission(): void
+    {
+        Storage::fake('local');
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        app(TenantContext::class)->setStoreId($this->storeA->id);
+        $role = \App\Modules\Organization\Models\Role::create([
+            'tenant_id' => $this->tenantA->id, 'name' => 'Inventory', 'is_active' => true, 'permissions' => ['inventory.view'],
+        ]);
+        $actor = \App\Modules\Organization\Models\User::factory()->create([
+            'tenant_id' => $this->tenantA->id, 'role_id' => $role->id, 'is_active' => true,
+        ]);
+        $actor->stores()->attach($this->storeA->id, ['tenant_id' => $this->tenantA->id]);
+        $task = ExportTask::create([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA->id,
+            'requested_by' => $actor->id, 'type' => 'inventory_ledger', 'status' => ExportTaskStatus::Pending,
+        ]);
+
+        (new ProcessInventoryLedgerExportJob($task))->handle();
+
+        self::assertSame(ExportTaskStatus::Failed, $task->fresh()->status);
+        Storage::disk('local')->assertDirectoryEmpty('/');
     }
 
     public function test_inventory_ledger_export_through_report_service_queue(): void

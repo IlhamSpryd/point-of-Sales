@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->prefix('manufacturing')->name('manufacturing.')->group(function () {
-    Route::middleware(['role:Owner,Manager,Inventory', 'vertical:fnb'])->group(function () {
+    Route::middleware(['ability:manufacturing.workspace.enter', 'vertical:fnb'])->group(function () {
         Route::get('/orders', ManufacturingOrderManager::class)->name('orders.index');
     });
 });

@@ -34,6 +34,8 @@ class StoreSwitchController extends Controller
 
         $request->validate([
             'store_id' => ['required', 'string'],
+            'dashboard_view' => ['nullable', 'in:executive,branch_ops,cashier_workspace,inventory,finance'],
+            'dashboard_period' => ['nullable', 'in:today,7d,14d,30d,this_month,last_month,this_year'],
         ]);
 
         $target = $request->input('store_id');
@@ -102,6 +104,13 @@ class StoreSwitchController extends Controller
         }
         Cache::forget("pos:dashboard:{$tenantId}:default:metrics_v3");
         app(\App\Modules\Reporting\Services\ExecutiveDashboardService::class)->invalidateCache($tenantId);
+
+        if ($request->filled('dashboard_view')) {
+            return redirect()->route('dashboard', array_filter([
+                'view' => $request->input('dashboard_view'),
+                'period' => $request->input('dashboard_period'),
+            ]));
+        }
 
         return back();
     }

@@ -191,11 +191,11 @@ class CustomerCreditService
      * Mereservasi eksposur kredit saat konfirmasi Sales Order (CONFIRMED).
      * Mengunci record CustomerCreditAccount (Deterministic Lock Step 2 A0/A8).
      */
-    public function reserveOrderExposure(\App\Modules\Sales\Models\SalesOrder $salesOrder, TenantActorInterface $actor, bool $allowOverride = false, ?string $overrideReason = null): void
+    public function reserveOrderExposure(\App\Modules\Customers\DataTransferObjects\CreditOrderExposureDto $salesOrder, TenantActorInterface $actor, bool $allowOverride = false, ?string $overrideReason = null): \App\Modules\Customers\DataTransferObjects\CreditOrderExposureDto
     {
-        $tenantId = (int) $salesOrder->tenant_id;
-        $customerId = (int) $salesOrder->customer_id;
-        $orderTotal = (string) $salesOrder->total_amount;
+        $tenantId = $salesOrder->tenantId;
+        $customerId = $salesOrder->customerId;
+        $orderTotal = $salesOrder->orderTotalAmount;
 
         // Pastikan akun kredit ada
         $this->getOrCreateCreditAccount($customerId, $tenantId);
@@ -210,12 +210,17 @@ class CustomerCreditService
 
         $eval = $this->evaluateCreditExposure($tenantId, $customerId, $orderTotal);
 
+        /** @var \App\Modules\Customers\DataTransferObjects\CreditOrderExposureDto $exposure */
+        $exposure = $salesOrder;
+
         if ($eval->status === CreditEvaluationStatusEnum::HARD_BLOCKED) {
             if ($allowOverride) {
                 // Verifikasi otorisasi override kredit
-                if (! Gate::forUser($actor)->allows('overrideCredit', [Customer::class, $salesOrder->customer])) {
+                if (! Gate::forUser($actor)->allows('overrideCredit', [Customer::class, Customer::query()->find($customerId)])) {
                     throw new DomainException("User '{$actor->getName()}' is not authorized (missing 'credit.override' permission) to override credit for this order.");
                 }
+
+                $overrideReasonText = $overrideReason ?: "Disetujui override kredit manual oleh {$actor->getName()}";
 
                 // Catat log override kredit
                 CustomerCreditLog::create([
@@ -230,14 +235,13 @@ class CustomerCreditService
                         'approved_override_amount' => $orderTotal,
                         'reason' => $eval->reason,
                     ],
-                    'reference_type' => \App\Modules\Sales\Models\SalesOrder::class,
-                    'reference_id' => $salesOrder->id,
+                    'reference_type' => 'sales_order',
+                    'reference_id' => $salesOrder->orderId,
                     'actor_user_id' => $actor->getId(),
-                    'reason' => $overrideReason ?: "Disetujui override kredit manual oleh {$actor->getName()}",
+                    'reason' => $overrideReasonText,
                 ]);
 
-                $salesOrder->credit_override_approved_by = $actor->getId();
-                $salesOrder->credit_override_reason = $overrideReason ?: "Disetujui override kredit manual oleh {$actor->getName()}";
+                $exposure = $exposure->withCreditOverride($actor->getId(), $overrideReasonText);
             } else {
                 throw new DomainException((string) $eval->reason);
             }
@@ -249,8 +253,7 @@ class CustomerCreditService
         $lockedAccount->reserved_exposure = $newReserved;
         $lockedAccount->save();
 
-        $salesOrder->reserved_credit_amount = $orderTotal;
-        $salesOrder->save();
+        $exposure = $exposure->withReservedCredit($orderTotal);
 
         CustomerCreditLog::create([
             'tenant_id' => $tenantId,
@@ -258,32 +261,34 @@ class CustomerCreditService
             'event_type' => 'EXPOSURE_RESERVED',
             'old_values_json' => ['reserved_exposure' => $oldReserved],
             'new_values_json' => ['reserved_exposure' => $newReserved],
-            'reference_type' => \App\Modules\Sales\Models\SalesOrder::class,
-            'reference_id' => $salesOrder->id,
+            'reference_type' => 'sales_order',
+            'reference_id' => $salesOrder->orderId,
             'actor_user_id' => $actor->getId(),
-            'reason' => "Reservasi eksposur kredit untuk Sales Order #{$salesOrder->so_number}",
+            'reason' => "Reservasi eksposur kredit untuk Sales Order #{$salesOrder->orderNumber}",
         ]);
 
         $this->auditTrailService->log(
             tenantId: $tenantId,
             action: 'credit.reserve_exposure',
             userId: $actor->getId(),
-            storeId: (int) $salesOrder->store_id,
+            storeId: $salesOrder->storeId,
             subjectType: CustomerCreditAccount::class,
             subjectId: $lockedAccount->id,
-            description: 'Reservasi eksposur kredit sebesar Rp '.number_format((float) $orderTotal, 2, ',', '.')." untuk SO #{$salesOrder->so_number}",
+            description: 'Reservasi eksposur kredit sebesar Rp '.number_format((float) $orderTotal, 2, ',', '.')." untuk SO #{$salesOrder->orderNumber}",
             newValues: ['reserved_exposure' => $newReserved]
         );
+
+        return $exposure;
     }
 
     /**
      * Melepaskan reservasi eksposur kredit saat Sales Order dibatalkan atau ditutup.
      */
-    public function releaseOrderExposure(\App\Modules\Sales\Models\SalesOrder $salesOrder, TenantActorInterface $actor, ?string $reason = null): void
+    public function releaseOrderExposure(\App\Modules\Customers\DataTransferObjects\CreditOrderExposureDto $salesOrder, TenantActorInterface $actor, ?string $reason = null): void
     {
-        $tenantId = (int) $salesOrder->tenant_id;
-        $customerId = (int) $salesOrder->customer_id;
-        $releaseAmount = (string) $salesOrder->reserved_credit_amount;
+        $tenantId = $salesOrder->tenantId;
+        $customerId = $salesOrder->customerId;
+        $releaseAmount = $salesOrder->reservedCreditAmount;
 
         if (bccomp($releaseAmount, '0.00', 2) <= 0) {
             return;
@@ -309,29 +314,26 @@ class CustomerCreditService
         $lockedAccount->reserved_exposure = $newReserved;
         $lockedAccount->save();
 
-        $salesOrder->reserved_credit_amount = '0.00';
-        $salesOrder->save();
-
         CustomerCreditLog::create([
             'tenant_id' => $tenantId,
             'customer_id' => $customerId,
             'event_type' => 'EXPOSURE_RELEASED',
             'old_values_json' => ['reserved_exposure' => $oldReserved],
             'new_values_json' => ['reserved_exposure' => $newReserved],
-            'reference_type' => \App\Modules\Sales\Models\SalesOrder::class,
-            'reference_id' => $salesOrder->id,
+            'reference_type' => 'sales_order',
+            'reference_id' => $salesOrder->orderId,
             'actor_user_id' => $actor->getId(),
-            'reason' => $reason ?: "Pelepasan reservasi kredit SO #{$salesOrder->so_number}",
+            'reason' => $reason ?: "Pelepasan reservasi kredit SO #{$salesOrder->orderNumber}",
         ]);
 
         $this->auditTrailService->log(
             tenantId: $tenantId,
             action: 'credit.release_exposure',
             userId: $actor->getId(),
-            storeId: (int) $salesOrder->store_id,
+            storeId: $salesOrder->storeId,
             subjectType: CustomerCreditAccount::class,
             subjectId: $lockedAccount->id,
-            description: 'Pelepasan eksposur kredit sebesar Rp '.number_format((float) $releaseAmount, 2, ',', '.')." untuk SO #{$salesOrder->so_number}",
+            description: 'Pelepasan eksposur kredit sebesar Rp '.number_format((float) $releaseAmount, 2, ',', '.')." untuk SO #{$salesOrder->orderNumber}",
             newValues: ['reserved_exposure' => $newReserved]
         );
     }

@@ -50,12 +50,13 @@ class JournalEntryService
         ?int $reversalOfJournalId = null,
         string $notes = '',
         string $currencyCode = 'IDR',
-        ?TenantActorInterface $actor = null
+        ?TenantActorInterface $actor = null,
+        ?int $companyId = null,
     ): JournalEntry {
         return $this->tenantContext->runAs($tenantId, $storeId, function () use (
             $tenantId, $storeId, $postingDate, $idempotencyKey, $lines,
             $sourceModule, $sourceType, $sourceId, $sourceNumber, $journalType,
-            $postingRuleVersionId, $reversalOfJournalId, $notes, $currencyCode, $actor
+            $postingRuleVersionId, $reversalOfJournalId, $notes, $currencyCode, $actor, $companyId
         ): JournalEntry {
             // 1. Cek Idempotency: Jika idempotency_key sudah diposting, kembalikan record existing (no-op idempoten)
             $existing = JournalEntry::where('tenant_id', $tenantId)
@@ -133,7 +134,7 @@ class JournalEntryService
                 $tenantId, $storeId, $period, $dateStr, $idempotencyKey, $lines,
                 $sourceModule, $sourceType, $sourceId, $sourceNumber, $journalType,
                 $postingRuleVersionId, $reversalOfJournalId, $notes, $currencyCode,
-                $actor, $totalDebit, $totalCredit, $uniqueAccountIds, $accounts
+                $actor, $totalDebit, $totalCredit, $uniqueAccountIds, $accounts, $companyId
             ) {
                 // Urutan Kunci Kanonis: ORDER BY account_id ASC
                 sort($uniqueAccountIds, SORT_NUMERIC);
@@ -156,6 +157,7 @@ class JournalEntryService
                 $journal = JournalEntry::create([
                     'tenant_id' => $tenantId,
                     'store_id' => $storeId,
+                    'company_id' => $companyId,
                     'journal_number' => $journalNumber,
                     'accounting_period_id' => $period->id,
                     'posting_date' => $dateStr,
@@ -313,45 +315,32 @@ class JournalEntryService
         string $reason,
         ?TenantActorInterface $actor = null
     ): JournalEntry {
-        if ($originalJournal->status !== JournalStatusEnum::POSTED) {
-            throw new DomainException("FIN-M7-08: Hanya jurnal berstatus POSTED yang dapat dibalikkan. Status jurnal saat ini: {$originalJournal->status->value}.");
-        }
+        return DB::transaction(function () use ($originalJournal, $reversalDate, $reason, $actor): JournalEntry {
+            $originalJournal = $this->lockJournalForReversal($originalJournal);
+            $originalLines = $originalJournal->lines()->orderBy('line_number')->get();
+            if ($originalLines->isEmpty()) {
+                throw new DomainException('FIN-M7-01: Jurnal asal tidak memiliki baris untuk dibalikkan.');
+            }
 
-        if ($originalJournal->reversed_by_journal_id !== null) {
-            throw new DomainException("FIN-M7-08: Jurnal #{$originalJournal->journal_number} sudah pernah dibalikkan sebelumnya.");
-        }
+            $reversalLines = [];
+            foreach ($originalLines as $line) {
+                $reversalLines[] = new JournalLineDto(
+                    accountId: $line->account_id,
+                    debitAmount: (string) $line->credit_amount,
+                    creditAmount: (string) $line->debit_amount,
+                    description: "Reversal: {$line->description}",
+                    storeId: $line->store_id,
+                    customerId: $line->customer_id,
+                    supplierId: $line->supplier_id,
+                    taxCodeId: $line->tax_code_id
+                );
+            }
 
-        // Muat baris-baris jurnal asli
-        $originalLines = $originalJournal->lines()->orderBy('line_number')->get();
-        if ($originalLines->isEmpty()) {
-            throw new DomainException('FIN-M7-01: Jurnal asal tidak memiliki baris untuk dibalikkan.');
-        }
-
-        // Buat baris kebalikan: Debit -> Credit, Credit -> Debit
-        $reversalLines = [];
-        foreach ($originalLines as $line) {
-            $reversalLines[] = new JournalLineDto(
-                accountId: $line->account_id,
-                debitAmount: (string) $line->credit_amount,
-                creditAmount: (string) $line->debit_amount,
-                description: "Reversal: {$line->description}",
-                storeId: $line->store_id,
-                customerId: $line->customer_id,
-                supplierId: $line->supplier_id,
-                taxCodeId: $line->tax_code_id
-            );
-        }
-
-        $reversalIdempotencyKey = "REV-{$originalJournal->id}-".Carbon::parse($reversalDate)->format('YmdHis');
-
-        return DB::transaction(function () use (
-            $originalJournal, $reversalDate, $reason, $actor, $reversalLines, $reversalIdempotencyKey
-        ) {
             $reversalJournal = $this->createAndPostJournal(
                 tenantId: $originalJournal->tenant_id,
                 storeId: $originalJournal->store_id,
                 postingDate: $reversalDate,
-                idempotencyKey: $reversalIdempotencyKey,
+                idempotencyKey: "REV-{$originalJournal->id}-".Carbon::parse($reversalDate)->format('YmdHis'),
                 lines: $reversalLines,
                 sourceModule: 'FINANCE',
                 sourceType: 'REVERSAL',
@@ -361,7 +350,8 @@ class JournalEntryService
                 reversalOfJournalId: $originalJournal->id,
                 notes: "Reversal of {$originalJournal->journal_number}. Alasan: {$reason}",
                 currencyCode: $originalJournal->currency_code,
-                actor: $actor
+                actor: $actor,
+                companyId: $originalJournal->company_id,
             );
 
             // Update status jurnal asli menjadi REVERSED dan tandai pembaliknya
@@ -373,6 +363,24 @@ class JournalEntryService
             ]);
 
             return $reversalJournal;
-        });
+        }, attempts: 3);
+    }
+
+    /** Both reversal entry points call this inside the posting transaction. */
+    public function lockJournalForReversal(JournalEntry $original): JournalEntry
+    {
+        $locked = JournalEntry::query()->where('tenant_id', $original->tenant_id)
+            ->whereKey($original->id)->lockForUpdate()->firstOrFail();
+        if ($locked->status !== JournalStatusEnum::POSTED || $locked->reversed_by_journal_id !== null) {
+            throw new DomainException('FIN-M7-08: Jurnal harus berstatus POSTED dan belum dibalik.');
+        }
+
+        $period = $locked->period()->where('tenant_id', $locked->tenant_id)->lockForUpdate()->first();
+        if ($period === null || ! $period->isPostingAllowed()
+            || ! $locked->posting_date->betweenIncluded($period->start_date, $period->end_date)) {
+            throw new DomainException('FIN-M7-08: Reversal ditahan karena periode asal tertutup atau belum terverifikasi. Diperlukan keputusan Finance.');
+        }
+
+        return $locked;
     }
 }

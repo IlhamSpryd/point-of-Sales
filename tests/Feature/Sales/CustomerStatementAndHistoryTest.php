@@ -26,6 +26,7 @@ use App\Policies\ExportTaskPolicy;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -338,6 +339,9 @@ class CustomerStatementAndHistoryTest extends TestCase
     public function test_customer_statement_export_job_execution(): void
     {
         Storage::fake('local');
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
 
         $start = Carbon::now()->startOfMonth();
         $end = Carbon::now()->endOfMonth();
@@ -365,6 +369,47 @@ class CustomerStatementAndHistoryTest extends TestCase
         $this->assertNotNull($task->completed_at);
         $this->assertNull($task->error_message);
         Storage::disk('local')->assertExists($task->file_path);
+    }
+
+    public function test_branch_manager_cannot_preview_or_generate_a_consolidated_customer_statement(): void
+    {
+        Storage::fake('local');
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
+        $role = Role::create(['tenant_id' => $this->tenantA->id, 'name' => 'Manager', 'is_active' => true]);
+        $manager = User::factory()->create(['tenant_id' => $this->tenantA->id, 'role_id' => $role->id, 'is_active' => true]);
+        $manager->stores()->attach($this->storeA->id, ['tenant_id' => $this->tenantA->id]);
+
+        \Livewire\Livewire::actingAs($manager)->test(\App\Livewire\Customers\CustomerManager::class)
+            ->call('openStatement', $this->customerA->id)->assertForbidden();
+
+        $task = ExportTask::create([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA->id,
+            'requested_by' => $manager->id, 'type' => 'customer_statement',
+            'parameters' => ['customer_id' => $this->customerA->id],
+            'status' => ExportTaskStatus::Pending,
+        ]);
+        (new ProcessCustomerStatementExportJob($task))->handle();
+        self::assertSame(ExportTaskStatus::Failed, $task->fresh()->status);
+        Storage::disk('local')->assertDirectoryEmpty('/');
+    }
+
+    public function test_customer_statement_modal_offers_authorized_download_after_worker_completion(): void
+    {
+        Storage::fake('local');
+        \Illuminate\Support\Facades\Queue::fake();
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
+
+        $modal = \Livewire\Livewire::actingAs($this->ownerA)->test(\App\Livewire\Customers\CustomerManager::class)
+            ->call('openStatement', $this->customerA->id)
+            ->call('exportStatement')
+            ->assertSee('Rekening koran sedang diproses.');
+        $task = ExportTask::query()->findOrFail($modal->get('statementExportTaskId'));
+        (new ProcessCustomerStatementExportJob($task))->handle();
+        $modal->call('$refresh')->assertSee(route('exports.download', $task));
     }
 
     public function test_cross_tenant_isolation_on_customer_statement_and_export(): void

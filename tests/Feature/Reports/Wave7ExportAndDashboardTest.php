@@ -8,14 +8,20 @@ use App\Core\Context\TenantContext;
 use App\Enums\ExportTaskStatus;
 use App\Enums\OrderStatus;
 use App\Jobs\ProcessAnalyticsExportJob;
+use App\Jobs\ProcessSalesReportExportJob;
+use App\Livewire\AsyncExportButton;
 use App\Livewire\Reports\AdvancedAnalyticsDashboard;
 use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Organization\Models\Role;
+use App\Modules\Organization\Models\User;
 use App\Modules\Reporting\Models\ExportTask;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\OrderItem;
+use App\Modules\Subscription\Services\EntitlementService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -35,6 +41,176 @@ class Wave7ExportAndDashboardTest extends TestCase
         app(TenantContext::class)->runWithoutTenant(function () {
             $this->setupTwoTenants();
         });
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
+    }
+
+    public function test_sales_trend_csv_reuses_chart_snapshot_after_data_changes(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        $context = app(TenantContext::class);
+        $context->setTenantId($this->tenantA->id);
+        $context->setStoreId($this->storeA->id);
+        $this->actingAs($this->userAOwner);
+
+        $date = Carbon::today('Asia/Jakarta')->toDateString();
+        $company = \App\Modules\Organization\Models\Company::create([
+            'tenant_id' => $this->tenantA->id, 'company_code' => 'BI-CSV', 'company_name' => 'Snapshot fixture',
+        ]);
+        foreach ([$company->id, null] as $companyId) {
+            Order::forceCreate([
+                'tenant_id' => $this->tenantA->id,
+                'store_id' => $this->storeA->id,
+                'company_id' => $companyId,
+                'user_id' => $this->userAOwner->id,
+                'order_code' => 'ORD-CSV-'.($companyId ?? 'UNKNOWN'),
+                'order_status' => OrderStatus::Paid,
+                'order_date' => $date,
+                'subtotal_amount' => '120000.00',
+                'discount_amount' => '12500.00',
+                'order_amount' => '107500.00',
+                'idempotency_key' => (string) Str::uuid(),
+            ]);
+        }
+
+        $component = Livewire::test(AdvancedAnalyticsDashboard::class, [
+            'selectedStoreId' => $this->storeA->id,
+            'trendCompanyId' => $company->id,
+            'startDate' => $date,
+            'endDate' => $date,
+        ])->assertViewHas('salesTrendChartOptions', fn (array $options): bool => $options['series'][0]['data'] === [[$date.'T12:00:00Z', 107500.0]]);
+
+        Order::forceCreate([
+            'tenant_id' => $this->tenantA->id,
+            'store_id' => $this->storeA->id,
+            'company_id' => $company->id,
+            'user_id' => $this->userAOwner->id,
+            'order_code' => 'ORD-CSV-NEW',
+            'order_status' => OrderStatus::Paid,
+            'order_date' => $date,
+            'subtotal_amount' => '35000.00',
+            'order_amount' => '35000.00',
+            'idempotency_key' => (string) Str::uuid(),
+        ]);
+        $component->call('dispatchExport', 'sales_trend_series');
+        $task = ExportTask::where('tenant_id', $this->tenantA->id)->where('type', 'sales_trend_series')->firstOrFail();
+        app()->call([new ProcessAnalyticsExportJob($task), 'handle']);
+
+        $task->refresh();
+        $this->assertSame(ExportTaskStatus::Completed, $task->status);
+        $this->assertNotNull($task->file_path);
+        foreach (['exports.status', 'exports.download'] as $endpoint) {
+            $response = $this->get(route($endpoint, $task))->assertOk();
+            self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        }
+        $snapshot = $task->parameters['sales_trend_snapshot'];
+        $lines = explode("\n", trim((string) Storage::disk('local')->get($task->file_path)));
+        $this->assertCount(2, $lines);
+        $this->assertSame(
+            ['pos_net_sales', 'day', 'IDR', $date, $date, 'selected_branch', $this->storeA->name, 'selected_company', 'Snapshot fixture', $snapshot['as_of'], $date, '107500.00', 'legacy_unverified'],
+            str_getcsv($lines[1], escape: ''),
+        );
+    }
+
+    public function test_bi_export_can_follow_report_branch_without_changing_working_branch(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        $context = app(TenantContext::class);
+        $context->setTenantId($this->tenantA->id);
+        $context->setStoreId($this->storeA->id);
+        $this->actingAs($this->userAOwner)->withSession(['active_store_id' => $this->storeA->id]);
+
+        $component = Livewire::test(AdvancedAnalyticsDashboard::class)
+            ->set('selectedStoreId', $this->storeA2->id)
+            ->call('dispatchExport', 'sales_trend_series');
+
+        $task = ExportTask::forBranch($this->storeA2->id)->where('requested_by', $this->userAOwner->id)->sole();
+        $component->assertSet('activeExportTaskId', $task->id)->assertSee('CSV sedang diproses.');
+        self::assertSame($this->storeA2->id, $task->parameters['sales_trend_snapshot']['scope']['store_id']);
+        self::assertSame($this->storeA->id, $context->getStoreId());
+
+        $component->set('selectedStoreId', null)->call('dispatchExport', 'sales_trend_series');
+        $consolidated = ExportTask::forBranch($this->storeA->id)->where('requested_by', $this->userAOwner->id)->sole();
+        $component->assertSet('activeExportTaskId', $consolidated->id);
+        self::assertNull($consolidated->parameters['sales_trend_snapshot']['scope']['store_id']);
+        self::assertSame([$this->storeA->id, $this->storeA2->id], $consolidated->parameters['sales_trend_snapshot']['scope']['store_scope']);
+
+        foreach ([$task, $consolidated] as $export) {
+            (new ProcessAnalyticsExportJob($export))->handle();
+            $status = $this->getJson(route('exports.status', $export));
+            $status->assertOk()->assertJsonPath('status', 'completed');
+            $this->get(route('exports.download', $export))->assertDownload();
+        }
+
+        $otherOwner = User::factory()->create([
+            'tenant_id' => $this->tenantA->id, 'role_id' => $this->userAOwner->role_id, 'email_verified_at' => now(), 'is_active' => true,
+        ]);
+        $this->actingAs($otherOwner)->getJson(route('exports.status', $task))->assertNotFound();
+        $this->get(route('exports.download', $task))->assertNotFound();
+    }
+
+    public function test_revoked_export_entitlement_denies_new_jobs_and_stops_pending_csv_creation(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        $context = app(TenantContext::class);
+        $context->setTenantId($this->tenantA->id);
+        $context->setStoreId($this->storeA->id);
+        $this->actingAs($this->userAOwner)->withSession(['active_store_id' => $this->storeA->id]);
+
+        $component = Livewire::test(AdvancedAnalyticsDashboard::class)->call('dispatchExport', 'sales_analytics');
+        $task = ExportTask::query()->where('requested_by', $this->userAOwner->id)->sole();
+
+        DB::table('tenant_entitlement_overrides')->where('tenant_id', $this->tenantA->id)
+            ->where('feature_code', 'async_export')->update(['value' => 'false']);
+        app(EntitlementService::class)->clearCache($this->tenantA->id);
+
+        $component->call('dispatchExport', 'sales_analytics')->assertForbidden();
+        Queue::assertPushed(ProcessAnalyticsExportJob::class, 1);
+        (new ProcessAnalyticsExportJob($task))->handle();
+        self::assertSame(ExportTaskStatus::Failed, $task->fresh()->status);
+        Storage::disk('local')->assertDirectoryEmpty('/');
+        $this->getJson(route('exports.status', $task))->assertForbidden();
+        $this->get(route('exports.download', $task))->assertForbidden();
+    }
+
+    public function test_sales_report_worker_and_download_recheck_requester_and_consolidated_access(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        $context = app(TenantContext::class);
+        $context->setTenantId($this->tenantA->id);
+        $context->setStoreId($this->storeA->id);
+        $this->actingAs($this->userAOwner)->withSession(['active_store_id' => 'all']);
+
+        $date = now()->toDateString();
+        Livewire::test(AsyncExportButton::class, ['startDate' => $date, 'endDate' => $date])->call('requestExport');
+        Livewire::test(AsyncExportButton::class, ['startDate' => $date, 'endDate' => $date])->call('requestExport');
+        [$completed, $pending] = ExportTask::query()->where('type', 'sales_report')->orderBy('id')->get()->all();
+        self::assertTrue($pending->parameters['all_stores']);
+        (new ProcessSalesReportExportJob($completed))->handle();
+        $this->get(route('exports.download', $completed))->assertDownload();
+
+        $otherOwner = User::factory()->create([
+            'tenant_id' => $this->tenantA->id, 'role_id' => $this->userAOwner->role_id, 'email_verified_at' => now(), 'is_active' => true,
+        ]);
+        $this->actingAs($otherOwner)->getJson(route('exports.status', $completed))->assertNotFound();
+        $this->get(route('exports.download', $completed))->assertNotFound();
+
+        $managerRole = $context->runAs($this->tenantA->id, $this->storeA->id, fn (): Role => Role::create([
+            'tenant_id' => $this->tenantA->id, 'name' => 'Manager', 'is_active' => true,
+        ]));
+        $requester = $this->userAOwner->fresh();
+        $requester->forceFill(['role_id' => $managerRole->id])->save();
+        $this->actingAs($requester)->withSession(['active_store_id' => $this->storeA->id]);
+        $this->getJson(route('exports.status', $completed))->assertForbidden();
+        $this->get(route('exports.download', $completed))->assertForbidden();
+        (new ProcessSalesReportExportJob($pending))->handle();
+        self::assertSame(ExportTaskStatus::Failed, $pending->fresh()->status);
+        self::assertNull($pending->fresh()->file_path);
     }
 
     /**

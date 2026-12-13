@@ -14,6 +14,7 @@ use App\Modules\Pricing\DataTransferObjects\CartEvaluationContextDto;
 use App\Modules\Pricing\DataTransferObjects\CheckoutCalculationBreakdownDto;
 use App\Modules\Pricing\DataTransferObjects\CheckoutCalculationInputDto;
 use App\Modules\Pricing\Models\Discount;
+use App\Platform\Money\Money;
 use Carbon\Carbon;
 use Illuminate\Validation\ValidationException;
 
@@ -116,7 +117,7 @@ class UnifiedPricingCalculationPipelineService
                 customPrice: $customPrice
             );
 
-            $unitPrice = round($baseUnitPrice + $serverExtraPrice, 2);
+            $unitPrice = (float) Money::fromDecimal(bcadd($baseUnitPrice, (string) $serverExtraPrice, 6))->toDecimal();
             $lineGross = round($unitPrice * $qty, 2);
             $grossSubtotalTotal += $lineGross;
 
@@ -305,23 +306,24 @@ class UnifiedPricingCalculationPipelineService
         }
 
         // Evaluasi kombinasi diskon transaksi
-        $totalTransactionDiscounts = $this->combinationEngine->resolveOrderDiscounts($orderDiscounts, $orderSubtotal);
-        $totalTransactionDiscounts = min($orderSubtotal, $totalTransactionDiscounts);
+        $transactionDiscount = Money::fromDecimal($this->combinationEngine->resolveOrderDiscounts($orderDiscounts, $orderSubtotal));
+        $totalTransactionDiscounts = (float) $transactionDiscount->toDecimal();
 
         // Alokasikan diskon transaksi ke baris item via Largest Remainder Method
         $lineAllocationInputs = [];
         foreach ($lines as $l) {
             $lineAllocationInputs[] = [
                 'id' => $l['line_index'],
-                'effective_subtotal' => $l['net_subtotal'],
+                'effective_subtotal' => Money::fromDecimal($l['net_subtotal'])->minor,
             ];
         }
 
-        $allocatedMap = $this->discountAllocationService->allocate($totalTransactionDiscounts, $lineAllocationInputs);
+        $allocatedMap = $this->discountAllocationService->allocate($transactionDiscount->minor, $lineAllocationInputs);
 
         foreach ($lines as $idx => &$line) {
-            $line['allocated_transaction_discount'] = $allocatedMap[$line['line_index']] ?? 0.0;
-            $line['effective_subtotal'] = round($line['net_subtotal'] - $line['allocated_transaction_discount'], 2);
+            $allocation = new Money($allocatedMap[$line['line_index']] ?? 0);
+            $line['allocated_transaction_discount'] = (float) $allocation->toDecimal();
+            $line['effective_subtotal'] = (float) Money::fromDecimal($line['net_subtotal'])->subtract($allocation)->toDecimal();
         }
         unset($line);
 

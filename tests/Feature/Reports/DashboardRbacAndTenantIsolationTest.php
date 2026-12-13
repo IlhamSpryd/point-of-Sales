@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature\Reports;
 
 use App\Core\Context\TenantContext;
+use App\Modules\Catalog\Models\Category;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Models\StoreProductAssortment;
 use App\Modules\Organization\Models\Role;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Organization\Models\Tenant;
@@ -199,6 +202,255 @@ class DashboardRbacAndTenantIsolationTest extends TestCase
         ], $attributes));
     }
 
+    public function test_dashboard_chart_endpoints_use_the_same_margin_ability_as_the_page(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        $this->managerA->role->update(['name' => 'Manager', 'dashboard_archetype' => 'executive']);
+        $store = ['store_id' => $this->storeA1->id, 'period' => 'today'];
+
+        $this->actingAs($this->managerA)
+            ->getJson(route('dashboard.api.revenue-series', $store))
+            ->assertOk()->assertJsonMissingPath('data.0.margin');
+        $this->getJson(route('dashboard.api.profitability-combo', $store))
+            ->assertOk()->assertJsonPath('gross_profit_series', []);
+        $this->getJson(route('dashboard.api.waterfall-bridge', $store))
+            ->assertOk()->assertJsonMissing(['step' => 'cogs']);
+        $this->getJson(route('dashboard.api.drilldown.waterfall-step', $store + ['step' => 'Beban Pokok (HPP)']))
+            ->assertNotFound();
+
+        $this->actingAs($this->ownerA)
+            ->getJson(route('dashboard.api.waterfall-bridge', $store))
+            ->assertOk()->assertJsonFragment(['step' => 'cogs']);
+        $this->getJson(route('dashboard.api.drilldown.waterfall-step', $store + ['step' => 'Beban Pokok (HPP)']))
+            ->assertOk()->assertJsonPath('step_data.step', 'cogs');
+    }
+
+    public function test_executive_ranking_only_includes_stores_the_viewer_may_read(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        app(TenantContext::class)->setStoreId($this->storeA1->id);
+        $service = app(ExecutiveDashboardService::class);
+
+        $ownerData = $service->getMetrics($this->ownerA, 'today', $this->storeA1->id);
+        $this->assertContains($this->storeA2->id, array_column($ownerData['branch_ranking'], 'id'));
+
+        $managerData = $service->getMetrics($this->managerA, 'today', $this->storeA1->id);
+        $this->assertSame([$this->storeA1->id], array_column($managerData['branch_ranking'], 'id'));
+    }
+
+    public function test_receipt_uses_order_store_authorization_and_omits_financial_journal_without_ability(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        $this->managerA->role->update(['name' => 'Manager']);
+        $accessibleOrder = $this->createOrderRecord([
+            'tenant_id' => $this->tenantA->id,
+            'store_id' => $this->storeA1->id,
+            'user_id' => $this->ownerA->id,
+        ]);
+        $otherOrder = $this->createOrderRecord([
+            'tenant_id' => $this->tenantA->id,
+            'store_id' => $this->storeA2->id,
+            'user_id' => $this->ownerA->id,
+        ]);
+
+        $this->actingAs($this->managerA)
+            ->getJson(route('dashboard.orders.receipt', ['orderId' => $accessibleOrder]))
+            ->assertOk()->assertJsonPath('order.id', $accessibleOrder)->assertJsonMissingPath('gl_journal')
+            ->assertJsonMissingPath('gl_journal_state')->assertJsonMissingPath('order.customer_name');
+        $this->getJson(route('dashboard.orders.receipt', ['orderId' => $otherOrder]))
+            ->assertNotFound();
+    }
+
+    public function test_analytics_export_resolves_the_branch_and_rechecks_access_in_the_worker(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
+        $this->managerA->role->update(['name' => 'Manager']);
+        \Illuminate\Support\Facades\Queue::fake();
+        \Illuminate\Support\Facades\Storage::fake('local');
+
+        \Livewire\Livewire::actingAs($this->managerA)
+            ->test(\App\Livewire\Reports\AdvancedAnalyticsDashboard::class)
+            ->assertDontSee($this->storeA2->name)
+            ->call('dispatchExport', 'sales_analytics');
+
+        $task = \App\Modules\Reporting\Models\ExportTask::query()->where('requested_by', $this->managerA->id)->sole();
+        $this->assertSame($this->storeA1->id, $task->store_id);
+        $this->assertSame($this->storeA1->id, $task->parameters['store_id']);
+
+        $this->managerA->stores()->sync([$this->storeA2->id => ['tenant_id' => $this->tenantA->id]]);
+        $this->assertFalse(\Illuminate\Support\Facades\Gate::forUser($this->managerA)->allows('download', $task));
+        (new \App\Jobs\ProcessAnalyticsExportJob($task))->handle();
+        $this->assertSame(\App\Enums\ExportTaskStatus::Failed, $task->fresh()->status);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertDirectoryEmpty('/');
+    }
+
+    public function test_branch_manager_without_finance_scope_cannot_open_or_export_gl_bi(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
+        $this->managerA->role->update(['name' => 'Manager']);
+        \Illuminate\Support\Facades\Queue::fake();
+
+        \Livewire\Livewire::actingAs($this->managerA)
+            ->test(\App\Livewire\Reports\AdvancedAnalyticsDashboard::class)
+            ->call('dispatchExport', 'financial_bi')
+            ->assertForbidden();
+        \Livewire\Livewire::actingAs($this->managerA)
+            ->test(\App\Livewire\Reports\AdvancedAnalyticsDashboard::class)
+            ->call('setTab', 'finance')
+            ->assertForbidden();
+        \Illuminate\Support\Facades\Queue::assertNothingPushed();
+    }
+
+    public function test_custom_reporting_role_is_branch_scoped_and_cannot_export_customer_data(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
+        $this->managerA->role->update(['permissions' => ['reports.view']]);
+        \Illuminate\Support\Facades\Queue::fake();
+
+        $viewer = \Livewire\Livewire::actingAs($this->managerA)
+            ->test(\App\Livewire\Reports\AdvancedAnalyticsDashboard::class)
+            ->assertSee($this->storeA1->name)
+            ->assertDontSee($this->storeA2->name)
+            ->call('dispatchExport', 'sales_analytics');
+        $task = \App\Modules\Reporting\Models\ExportTask::query()->where('requested_by', $this->managerA->id)->sole();
+        self::assertSame($this->storeA1->id, $task->store_id);
+
+        $viewer->call('dispatchExport', 'customer_analytics')->assertForbidden();
+        $this->managerA->role->update(['permissions' => []]);
+        self::assertFalse(\Illuminate\Support\Facades\Gate::forUser($this->managerA)->allows('download', $task));
+        (new \App\Jobs\ProcessAnalyticsExportJob($task))->handle();
+        self::assertSame(\App\Enums\ExportTaskStatus::Failed, $task->fresh()->status);
+    }
+
+    public function test_company_scope_agrees_between_dashboard_and_chart_api(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        $firstCompany = \App\Modules\Organization\Models\Company::create([
+            'tenant_id' => $this->tenantA->id, 'company_code' => 'REPORT-A', 'company_name' => 'First Legal Entity',
+        ]);
+        $secondCompany = \App\Modules\Organization\Models\Company::create([
+            'tenant_id' => $this->tenantA->id, 'company_code' => 'REPORT-B', 'company_name' => 'Second Legal Entity',
+        ]);
+        $this->storeA1->update(['company_id' => $firstCompany->id]);
+        $this->storeA2->update(['company_id' => $secondCompany->id]);
+        foreach ([$this->storeA1, $this->storeA2] as $store) {
+            $this->createOrderRecord([
+                'tenant_id' => $this->tenantA->id,
+                'store_id' => $store->id,
+                'user_id' => $this->ownerA->id,
+                'company_id' => $store->company_id,
+            ]);
+        }
+
+        $filters = ['company_id' => $secondCompany->id, 'period' => 'today'];
+        $this->actingAs($this->ownerA)->withSession(['active_store_id' => 'all'])
+            ->get(route('dashboard', $filters))
+            ->assertOk()->assertViewHas('executiveData', fn ($data) => $data['store_id'] === null && $data['kpi']['net_sales'] === '100000.00'
+                && array_column($data['branch_ranking'], 'id') === [$this->storeA2->id]);
+        $this->getJson(route('dashboard.api.revenue-series', $filters))
+            ->assertOk()->assertJsonPath('data.0.net', 100000);
+        $this->getJson(route('dashboard.api.revenue-series', $filters + ['store_id' => $this->storeA1->id]))
+            ->assertForbidden();
+
+        $this->storeA2->update(['company_id' => $firstCompany->id]);
+        $this->createOrderRecord([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA2->id,
+            'company_id' => $firstCompany->id, 'user_id' => $this->ownerA->id,
+        ]);
+        $this->getJson(route('dashboard.api.revenue-series', $filters + ['store_id' => $this->storeA2->id]))
+            ->assertOk()->assertJsonPath('data.0.net', 100000);
+        $this->getJson(route('dashboard.api.revenue-series', ['company_id' => $firstCompany->id, 'period' => 'today']))
+            ->assertOk()->assertJsonPath('data.0.net', 200000);
+    }
+
+    public function test_bom_masks_cost_and_respects_branch_assortment(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        $this->managerA->role->update(['name' => 'Manager']);
+        $category = Category::create([
+            'tenant_id' => $this->tenantA->id, 'category_name' => 'BOM test', 'category_code' => 'BOM-TEST',
+        ]);
+        $product = Product::forceCreate([
+            'tenant_id' => $this->tenantA->id, 'category_id' => $category->id,
+            'product_code' => 'BOM-MASK', 'product_name' => 'BOM product',
+            'product_price' => '20.00', 'standard_cost' => '9.00', 'is_active' => true,
+        ]);
+        $url = route('dashboard.products.recipe-bom', ['productId' => $product->id]);
+
+        $this->actingAs($this->managerA)->getJson($url)->assertOk()
+            ->assertJsonPath('product.id', $product->id)
+            ->assertJsonMissingPath('product.cogs')->assertJsonMissingPath('product.margin_pct');
+
+        StoreProductAssortment::create([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA1->id,
+            'product_id' => $product->id, 'is_available' => false,
+        ]);
+        $this->getJson($url)->assertNotFound();
+
+        $this->actingAs($this->ownerA)->getJson($url.'?store_id='.$this->storeA2->id)
+            ->assertOk()->assertJsonPath('product.cogs', 9);
+    }
+
+    public function test_customer_bi_export_requires_pii_permission_at_enqueue_worker_and_download(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        app(TenantContext::class)->setStoreId($this->storeA1->id);
+        DB::table('tenant_entitlement_overrides')->insert([
+            'tenant_id' => $this->tenantA->id, 'feature_code' => 'async_export', 'feature_type' => 'feature', 'value' => 'true',
+        ]);
+        $role = $this->managerA->role;
+        $role->update(['permissions' => ['reports.view', 'customers.view']]);
+        $this->actingAs($this->managerA)->withSession(['active_store_id' => $this->storeA1->id]);
+        \Livewire\Livewire::test(\App\Livewire\Reports\AdvancedAnalyticsDashboard::class)->call('setTab', 'customers')
+            ->assertSet('activeTab', 'customers')->call('dispatchExport', 'customer_analytics')->assertForbidden();
+
+        $role->update(['permissions' => ['reports.view', 'customers.view', 'customers.export_pii']]);
+        $this->actingAs($this->managerA->fresh());
+        for ($count = 0; $count < 2; $count++) {
+            \Livewire\Livewire::test(\App\Livewire\Reports\AdvancedAnalyticsDashboard::class)
+                ->call('dispatchExport', 'customer_analytics')->assertHasNoErrors();
+        }
+        [$completed, $pending] = \App\Modules\Reporting\Models\ExportTask::query()
+            ->where('requested_by', $this->managerA->id)->where('type', 'customer_analytics')->orderBy('id')->get()->all();
+        (new \App\Jobs\ProcessAnalyticsExportJob($completed))->handle();
+        $this->get(route('exports.download', $completed))->assertDownload();
+
+        $role->update(['permissions' => ['reports.view', 'customers.view']]);
+        $this->actingAs($this->managerA->fresh());
+        $this->getJson(route('exports.status', $completed))->assertForbidden();
+        $this->get(route('exports.download', $completed))->assertForbidden();
+        (new \App\Jobs\ProcessAnalyticsExportJob($pending))->handle();
+        self::assertSame(\App\Enums\ExportTaskStatus::Failed, $pending->fresh()->status);
+        self::assertNull($pending->fresh()->file_path);
+    }
+
+    public function test_company_chart_excludes_sales_without_proven_legal_attribution(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        $company = \App\Modules\Organization\Models\Company::create([
+            'tenant_id' => $this->tenantA->id, 'company_code' => 'LEGACY-CHECK', 'company_name' => 'Current Operator',
+        ]);
+        $this->storeA1->update(['company_id' => $company->id]);
+        $this->createOrderRecord([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA1->id, 'user_id' => $this->ownerA->id,
+        ]);
+
+        $this->actingAs($this->ownerA)->withSession(['active_store_id' => 'all'])
+            ->getJson(route('dashboard.api.revenue-series', ['company_id' => $company->id, 'period' => 'today']))
+            ->assertOk()->assertJsonPath('data.0.net', 0);
+    }
+
     public function test_tenant_isolation_strictly_prevents_cross_tenant_data_leakage(): void
     {
         $today = Carbon::today('Asia/Jakarta')->toDateString();
@@ -285,6 +537,26 @@ class DashboardRbacAndTenantIsolationTest extends TestCase
         $this->assertSame(1, $managerMetrics['todayTransactionCount']);
     }
 
+    public function test_branch_ops_uses_the_current_business_day_and_includes_handed_over_unpaid_sales(): void
+    {
+        app(TenantContext::class)->setTenantId($this->tenantA->id);
+        $this->storeA1->forceFill(['timezone' => 'Asia/Makassar', 'business_date_cutoff' => '03:00'])->save();
+        $this->travelTo(Carbon::parse('2026-12-10 01:45:00', 'Asia/Makassar'));
+        $this->createOrderRecord([
+            'tenant_id' => $this->tenantA->id, 'store_id' => $this->storeA1->id, 'user_id' => $this->ownerA->id,
+            'order_date' => '2026-12-10', 'business_date' => '2026-12-09', 'business_timezone' => 'Asia/Makassar',
+            'business_cutoff' => '03:00', 'control_transferred_at' => '2026-12-09 17:40:00',
+            'order_status' => 'pending', 'recognition_requires_handover' => true,
+            'subtotal_amount' => 100000, 'discount_amount' => 15000,
+        ]);
+
+        $metrics = app(ManagerDashboardService::class)->getMetrics($this->managerA, $this->storeA1->id);
+        self::assertSame('2026-12-09', $metrics['business_date']);
+        self::assertSame(85000.0, $metrics['todayStoreSales']);
+        self::assertSame(1, $metrics['todayTransactionCount']);
+        self::assertNull($metrics['today_kpi']['daily_target']);
+    }
+
     public function test_dynamic_rbac_widget_permission_gating_masks_profit_margin_payload(): void
     {
         $today = Carbon::today('Asia/Jakarta')->toDateString();
@@ -333,9 +605,9 @@ class DashboardRbacAndTenantIsolationTest extends TestCase
 
         $responseCashier = $this->get(route('dashboard'));
         $responseCashier->assertStatus(200);
-        $responseCashier->assertSee('Cashier Workspace');
-        $responseCashier->assertSee('Open POS Register');
-        $responseCashier->assertSee('Shift Payment Collection');
+        $responseCashier->assertSee('data-dashboard-view="cashier_workspace"', false);
+        $responseCashier->assertSee('Buka POS');
+        $responseCashier->assertSee('Belum ada shift aktif');
 
         // 2. Store Manager Role resolves to branch_ops and renders Approval Queue
         $this->createOrderRecord([
@@ -359,7 +631,7 @@ class DashboardRbacAndTenantIsolationTest extends TestCase
         $responseManager = $this->get(route('dashboard'));
         $responseManager->assertStatus(200);
         $responseManager->assertSee('Branch Ops');
-        $responseManager->assertSee('Operational Authorization Queue');
+        $responseManager->assertSee('Menunggu persetujuan');
         $responseManager->assertSee('Review &amp; Authorize', false);
 
         // 3. Owner Role resolves to executive and renders Executive BI & ECharts
@@ -367,11 +639,11 @@ class DashboardRbacAndTenantIsolationTest extends TestCase
         app(TenantContext::class)->setTenantId($this->tenantA->id);
         $this->assertSame('executive', $this->ownerA->getDashboardArchetype());
 
-        $responseOwner = $this->get(route('dashboard'));
+        $responseOwner = $this->get(route('dashboard', ['scope' => 'all']));
         $responseOwner->assertStatus(200);
         $responseOwner->assertSee('Executive BI');
         $responseOwner->assertSee('Sales &amp; Profit Margin Evolution', false);
-        $responseOwner->assertSee('Multi-Branch Performance Ranking');
+        $responseOwner->assertSee('Perbandingan cabang');
     }
 
     public function test_plan_vs_actual_attainment_calculation_in_executive_service(): void
@@ -414,6 +686,7 @@ class DashboardRbacAndTenantIsolationTest extends TestCase
         $this->assertArrayHasKey('planVsActual', $metrics);
         $this->assertSame('100000000.00', $metrics['planVsActual']['target_net_sales']);
         $this->assertSame('25.00', $metrics['planVsActual']['attainment_pct']);
-        $this->assertNotEmpty($metrics['planVsActual']['run_rate_projection']);
+        $this->assertNull($metrics['planVsActual']['run_rate_projection']);
+        $this->assertSame('in_progress', $metrics['planVsActual']['status']);
     }
 }

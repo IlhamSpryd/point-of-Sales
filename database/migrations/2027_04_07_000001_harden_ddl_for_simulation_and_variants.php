@@ -40,7 +40,7 @@ return new class extends Migration
         }
 
         // 3. Perbaiki Triggers pada MariaDB / MySQL
-        if ($driver === 'mysql') {
+        if (in_array($driver, ['mysql', 'mariadb'], true)) {
             DB::unprepared('DROP TRIGGER IF EXISTS trg_orders_before_update');
             DB::unprepared("
                 CREATE TRIGGER trg_orders_before_update

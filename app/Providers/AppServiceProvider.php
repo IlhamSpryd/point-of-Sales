@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Core\Auth\TenantAwareUserProvider;
 use App\Core\Context\TenantContext;
+use App\Http\Middleware\RouteAbilityMiddleware;
 use App\Http\Middleware\SetTenantContext;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Finance\Contracts\PostingEngineContract;
@@ -82,6 +83,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            \App\Modules\Sales\Contracts\InvoiceExportReaderInterface::class,
+            \App\Modules\Sales\Services\InvoiceExportReader::class
+        );
+
+        $this->app->bind(
             \App\Modules\Subscription\Contracts\EntitlementGateInterface::class,
             \App\Modules\Subscription\Services\EntitlementService::class
         );
@@ -127,6 +133,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $this->loadMigrationsFrom(glob(app_path('Modules/*/Database/Migrations'), GLOB_ONLYDIR) ?: []);
+
         if ($this->app->isProduction()) {
             \Illuminate\Support\Facades\URL::forceScheme('https');
         }
@@ -146,7 +154,7 @@ class AppServiceProvider extends ServiceProvider
         Livewire::addPersistentMiddleware([
             SetTenantContext::class,
             'tenant.context',
-            'role',
+            RouteAbilityMiddleware::class,
         ]);
 
         Gate::before(static function ($user, string $ability, array $arguments = []): ?bool {

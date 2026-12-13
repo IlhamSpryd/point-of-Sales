@@ -8,6 +8,7 @@ use App\Livewire\Finance\ChartOfAccountManager;
 use App\Livewire\Finance\FixedAssetManager;
 use App\Livewire\Finance\JournalEntryManager;
 use App\Modules\Finance\Controllers\FinanceDashboardController;
+use App\Modules\Sales\Controllers\ReturnEvidenceReviewController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -20,7 +21,10 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware(['auth', 'tenant.context', 'enforce.email.verification', 'ensure.onboarding.completed'])->group(function () {
-    Route::middleware('role:Owner,Manager,Finance,Admin')->group(function () {
+    Route::get('/finance/return-evidence', [ReturnEvidenceReviewController::class, 'index'])->name('finance.return-evidence.index');
+    Route::post('/finance/return-evidence', [ReturnEvidenceReviewController::class, 'store'])->name('finance.return-evidence.store');
+
+    Route::middleware('ability:finance.workspace.enter')->group(function () {
         Route::get('/finance', [FinanceDashboardController::class, 'index'])->name('finance.index');
         Route::get('/finance/chart-of-accounts', ChartOfAccountManager::class)->name('finance.coa.index');
         Route::get('/finance/journal-entries', JournalEntryManager::class)->name('finance.journals.index');

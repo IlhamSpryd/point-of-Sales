@@ -13,6 +13,7 @@ use App\Platform\Navigation\NavigationRegistry;
 use App\Platform\Navigation\NavigationVisibilityResolver;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
@@ -115,13 +116,13 @@ class NavigationRenderTest extends TestCase
 
         $response->assertOk();
 
-        $html = (string) $response->getContent();
-
-        $this->assertStringNotContainsString('toggleSection(', $html, 'Accordion toggles must be gone.');
-        $this->assertStringNotContainsString('expand_more', $html, 'Section chevrons must be gone.');
-        $this->assertStringNotContainsString('>Soon<', $html, 'SOON badges must be gone.');
-        $this->assertStringNotContainsString('aria-disabled="true"', $html, 'Disabled menu rows must be gone.');
-        $this->assertStringNotContainsString('openSections', $html, 'Accordion state must be gone.');
+        $sidebar = Str::between((string) $response->getContent(), '<aside id="main-sidebar"', '</aside>');
+        $this->assertStringContainsString('id="sidebar-nav-container"', $sidebar);
+        $this->assertStringNotContainsString('toggleSection(', $sidebar, 'Accordion toggles must be gone.');
+        $this->assertStringNotContainsString('expand_more', $sidebar, 'Section chevrons must be gone.');
+        $this->assertStringNotContainsString('>Soon<', $sidebar, 'SOON badges must be gone.');
+        $this->assertStringNotContainsString('aria-disabled="true"', $sidebar, 'Disabled menu rows must be gone.');
+        $this->assertStringNotContainsString('openSections', $sidebar, 'Accordion state must be gone.');
     }
 
     public function test_rendered_sidebar_has_no_arbitrary_hex_colours(): void

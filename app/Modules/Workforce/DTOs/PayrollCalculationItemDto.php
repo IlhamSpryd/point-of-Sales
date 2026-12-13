@@ -12,7 +12,7 @@ readonly class PayrollCalculationItemDto
         public string $componentCode,
         public string $componentName,
         public SalaryComponentTypeEnum $type,
-        public float $amount,
+        public string $amount,
         public bool $isTaxable = true,
         public ?int $statutoryRuleVersionId = null,
         public ?string $notes = null

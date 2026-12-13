@@ -117,7 +117,7 @@ class BxgyRewardEvaluator extends BasePromotionEvaluator
                             ruleId: (int) $rule->id,
                             rewardId: (int) $reward->id,
                             type: $campaign->type,
-                            discountAmount: round($totalDiscountForLine, 2),
+                            discountAmount: bcadd((string) round($totalDiscountForLine, 2), '0', 2),
                             targetLineIndex: $lineIdx,
                             description: "BXGY Reward: {$campaign->name}",
                             meta: ['scope' => 'ITEM', 'line_index' => $lineIdx, 'sets_applied' => count($selectedUnits)]

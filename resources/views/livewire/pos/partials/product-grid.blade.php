@@ -106,11 +106,14 @@
                     @php
                         $inCartQty = $this->cartQtyByProduct[$product->id] ?? 0;
                         $hasBom = $product->relationLoaded('ingredients') && $product->ingredients->isNotEmpty();
+                        // Wajib diinisialisasi di kedua cabang: dipakai pada blok badge stok di bawah.
+                        $resolvedStock = null;
                         if ($hasBom) {
                             $isFulfillable = $product->is_fulfillable ?? true;
                             $isOutOfStock = ! $isFulfillable;
                             $isLowStock = $isFulfillable && isset($product->available_portions) && $product->available_portions > 0 && $product->available_portions <= 10;
                             $tracksStock = true;
+                            $resolvedStock = $product->available_portions ?? null;
                         } else {
                             $resolvedStock = $product->available_portions ?? $product->stock;
                             $tracksStock = (bool) ($product->track_inventory ?? true)
