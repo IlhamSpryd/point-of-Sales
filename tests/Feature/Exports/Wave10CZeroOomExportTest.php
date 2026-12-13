@@ -183,7 +183,8 @@ $app = require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
 $dbName = (string) Illuminate\Support\Facades\DB::connection()->getDatabaseName();
-if (! str_ends_with($dbName, '_test')) {
+if (! $app->environment('testing') || $dbName !== getenv('OOM_EXPECTED_DATABASE')
+    || preg_match('/_test(?:_test_[1-9][0-9]*)?\z/', $dbName) !== 1) {
     fwrite(STDERR, "Refusing to run OOM benchmark against non-test database: {$dbName}\n");
     exit(2);
 }
@@ -285,6 +286,8 @@ try {
 }
 PHP;
 
+        $connection = DB::connection();
+        $database = $connection->getDatabaseName();
         try {
             $process = new Process(
                 command: [PHP_BINARY, '-d', 'memory_limit=64M'],
@@ -292,11 +295,14 @@ PHP;
                 env: [
                     'APP_ENV' => 'testing',
                     'DB_CONNECTION' => config('database.default'),
-                    'DB_HOST' => (string) config('database.connections.mysql.host'),
-                    'DB_PORT' => (string) config('database.connections.mysql.port'),
-                    'DB_DATABASE' => (string) config('database.connections.mysql.database'),
-                    'DB_USERNAME' => (string) config('database.connections.mysql.username'),
-                    'DB_PASSWORD' => (string) config('database.connections.mysql.password'),
+                    'DB_HOST' => (string) $connection->getConfig('host'),
+                    'DB_PORT' => (string) $connection->getConfig('port'),
+                    'DB_SOCKET' => (string) $connection->getConfig('unix_socket'),
+                    'DB_URL' => 'null',
+                    'DB_DATABASE' => $database,
+                    'DB_USERNAME' => (string) $connection->getConfig('username'),
+                    'DB_PASSWORD' => (string) $connection->getConfig('password'),
+                    'OOM_EXPECTED_DATABASE' => $database,
                     'OOM_CSV_PATH' => $csvPath,
                     'OOM_XLSX_PATH' => $xlsxPath,
                 ],

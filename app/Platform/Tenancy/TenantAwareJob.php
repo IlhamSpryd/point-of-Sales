@@ -18,7 +18,10 @@ use InvalidArgumentException;
  */
 abstract class TenantAwareJob implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    use Dispatchable, InteractsWithQueue, Queueable;
+    use SerializesModels {
+        __unserialize as private restoreJobProperties;
+    }
 
     public function __construct(
         public readonly int $tenantId,
@@ -29,6 +32,19 @@ abstract class TenantAwareJob implements ShouldQueue
         if ($this->tenantId <= 0) {
             throw new InvalidArgumentException("TenantAwareJob requires a positive tenant ID. Given: {$this->tenantId}");
         }
+    }
+
+    /** @param array<string, mixed> $values */
+    public function __unserialize(array $values): void
+    {
+        // PHP 8.3 initializes inherited readonly properties only in their declaring scope.
+        $this->tenantId = $values['tenantId'] ?? throw new InvalidArgumentException('TenantAwareJob payload is missing its tenant ID.');
+        $this->companyId = $values['companyId'] ?? null;
+        $this->branchId = $values['branchId'] ?? null;
+        $this->actorId = $values['actorId'] ?? null;
+
+        unset($values['tenantId'], $values['companyId'], $values['branchId'], $values['actorId']);
+        $this->restoreJobProperties($values);
     }
 
     /**

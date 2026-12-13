@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Platform;
 
 use App\Core\Context\TenantContext;
+use App\Modules\Finance\Jobs\RunMonthlyDepreciationJob;
 use App\Platform\Tenancy\TenantAwareJob;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
@@ -18,6 +19,22 @@ class TenantAwareJobTest extends TestCase
     {
         parent::setUp();
         $this->context = new TenantContext;
+    }
+
+    public function test_queued_subclass_restores_readonly_tenant_context_and_job_properties(): void
+    {
+        $job = new RunMonthlyDepreciationJob(17, 23, 31);
+        $job->onQueue('finance');
+
+        $restored = unserialize(serialize($job), ['allowed_classes' => [RunMonthlyDepreciationJob::class]]);
+
+        self::assertInstanceOf(RunMonthlyDepreciationJob::class, $restored);
+        self::assertSame(17, $restored->tenantId);
+        self::assertNull($restored->companyId);
+        self::assertNull($restored->branchId);
+        self::assertSame(31, $restored->actorId);
+        self::assertSame(23, $restored->periodId);
+        self::assertSame('finance', $restored->queue);
     }
 
     public function test_rejects_zero_or_negative_tenant_id(): void
