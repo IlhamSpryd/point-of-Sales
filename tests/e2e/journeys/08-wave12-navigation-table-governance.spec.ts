@@ -119,4 +119,3 @@ test.describe('Journey 08 — Wave 12 Navigation Governance & Tier-1 Table Manag
         assertCleanConsole();
     });
 });
-

@@ -1,9 +1,9 @@
 # APEIRON POS — WAVE 11 PERFORMANCE, MULTI-BRANCH ISOLATION & TIER-1 INTEGRITY CLOSURE REPORT
 
-**Status:** **CLOSED (`WS1`–`WS4` Verified Green on `yovel_pos_test`)**  
-**Date:** 2026-12-02  
-**Branch:** `main`  
-**Baseline:** `70f8ce63` (`v0.10c-wave10c-closure`)  
+**Status:** **CLOSED (`WS1`–`WS4` Verified Green on `yovel_pos_test`)**\
+**Date:** 2026-12-02\
+**Branch:** `main`\
+**Baseline:** `70f8ce63` (`v0.10c-wave10c-closure`)\
 **Workstream Commits:**
 - `WS1`: [`acf36c52`](../../) `perf(db): add composite indexes and rewrite hot reporting/shift SQL queries`
 - `WS2`: [`f870d037`](../../) `perf(cache): memoize vertical/entitlement/capability lookups and lazy-load command palette`
@@ -11,8 +11,8 @@
 - `WS4`: [`4db776b0`](../../) `fix(reporting): enforce branch isolation, real metrics, captured payment status, and Retail Stock Ledger UI`
 
 > [!IMPORTANT]
-> **Live Database Migration Pending User Execution:**  
-> Per Wave 11 safety rules, `point_of_sales` (`1.54M` orders, `3.35M` order items, `6.17M` combined stock movements) was **never mutated** during development or benchmarking. All schema migrations and PHPUnit suites ran strictly against `yovel_pos_test`.  
+> **Live Database Migration Pending User Execution:**\
+> Per Wave 11 safety rules, `point_of_sales` (`1.54M` orders, `3.35M` order items, `6.17M` combined stock movements) was **never mutated** during development or benchmarking. All schema migrations and PHPUnit suites ran strictly against `yovel_pos_test`.\
 > Apply the 15 new composite/covering indexes to `point_of_sales` before production traffic:
 > ```bash
 > php artisan migrate
@@ -146,6 +146,5 @@
    ```bash
    php artisan migrate
    ```
-2. **Cache / Session Store Recommendation:**  
+2. **Cache / Session Store Recommendation:**\
    Switching `.env` from `CACHE_STORE=database` / `SESSION_DRIVER=database` to `redis` (already supported cleanly across `ExecutiveDashboardService`, `EntitlementService`, `NavigationVisibilityResolver`, and `CapabilityManager`) reduces query counts per page load by an additional `10–42` DB queries (verified directly: `/profile` drops `22 -> 10` queries, `/customers` `30 -> 14`, `/transaction` `100 -> 58`).
-

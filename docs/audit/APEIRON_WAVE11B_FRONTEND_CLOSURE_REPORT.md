@@ -1,8 +1,8 @@
 # APEIRON POS — WAVE 11B FRONTEND HARDENING CLOSURE REPORT
 
-**Source Audit:** [`docs/audit/INDEPENDENT_FORENSIC_FRONTEND_AUDIT.md`](INDEPENDENT_FORENSIC_FRONTEND_AUDIT.md) (`F-01`–`F-27`)  
-**Baseline HEAD:** `c9f9fa22` (`main`)  
-**Closure Head:** `bd74c658` + this report commit (`docs/audit`)  
+**Source Audit:** [`docs/audit/INDEPENDENT_FORENSIC_FRONTEND_AUDIT.md`](INDEPENDENT_FORENSIC_FRONTEND_AUDIT.md) (`F-01`–`F-27`)\
+**Baseline HEAD:** `c9f9fa22` (`main`)\
+**Closure Head:** `bd74c658` + this report commit (`docs/audit`)\
 **Execution Scope:** **Wave 11B ONLY** — All 4 P1 blockers (`F-01`–`F-04`), targeted critical P2 security/multi-tenant/ergonomic/UI defects (`F-05`–`F-08`, `F-11`, `F-12`, `F-15`, `F-17`–`F-20`), `F-25`, Vite bundle budget (`<= 135,000` bytes), PHPUnit Arch/Unit/Feature gates, and runtime Playwright E2E + Axe Accessibility verification against isolated `yovel_pos_test`.
 
 ---

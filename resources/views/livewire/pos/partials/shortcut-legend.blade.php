@@ -22,4 +22,3 @@
         @endforeach
     </div>
 @endif
-

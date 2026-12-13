@@ -1,8 +1,8 @@
 # APEIRON POS — WAVE 11 PERFORMANCE, 1.54M-ROW QUERY PROFILING & TIER-1 FUNCTIONAL INTEGRITY AUDIT PLAN
 
-**Target Baseline:** `main` (`70f8ce63`, tag `v0.10c-wave10c-closure`)  
-**Audit Date:** 2026-12-02  
-**Live Dataset:** Local MariaDB `13.1.2-MariaDB` (`point_of_sales`) — Read-Only Rollback-Isolated Profiling (`0` mutations)  
+**Target Baseline:** `main` (`70f8ce63`, tag `v0.10c-wave10c-closure`)\
+**Audit Date:** 2026-12-02\
+**Live Dataset:** Local MariaDB `13.1.2-MariaDB` (`point_of_sales`) — Read-Only Rollback-Isolated Profiling (`0` mutations)\
 **Target SLAs (Global Tier-1 SaaS ERP/POS):**
 - Page-to-Page Navigation TTFB: **< 200 ms** (p95 **< 350 ms**) on 1.54M-row dataset
 - SQL Queries per Page Load: **≤ 15** queries (0 `N+1`, 0 full-table scans)
@@ -326,4 +326,3 @@ Measured via `EXPLAIN` and `SHOW INDEX` on `point_of_sales`:
 | `GET /reports/sales` | `2.62 – 2.85 s`, `29 q` | **`< 180 ms`**, `≤ 12 q` | `EXPLAIN` (`payments` index) + Kernel trace |
 | Core ERP Tables (`/customers`, `/orders`, `/products`, `/discounts`, `/finance/journal-entries`, `/hr/schedules`) | `310 – 615 ms`, `21–58 q` | **`< 180 ms`**, `≤ 15 q`, `0` filesorts | Kernel trace across T3 & T4 |
 | Mandatory CI Quality Gates (`yovel_pos_test`) | Baseline green | **100% green**, 0 ratchet increases | `./vendor/bin/phpunit`, `./vendor/bin/phpstan analyse --memory-limit=1G`, `./vendor/bin/pint --test` |
-

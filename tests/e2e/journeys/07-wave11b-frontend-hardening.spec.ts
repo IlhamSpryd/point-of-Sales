@@ -341,4 +341,3 @@ test.describe('Journey 07 — Wave 11B Frontend Hardening Runtime Verification',
         assertCleanConsole();
     });
 });
-
