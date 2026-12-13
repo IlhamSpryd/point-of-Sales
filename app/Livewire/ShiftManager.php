@@ -174,6 +174,7 @@ class ShiftManager extends Component
 
     public function closeShift(?string $pin = null)
     {
+        $this->resetErrorBag('closeShift');
         $this->loadActiveShift();
 
         if (! $this->activeShift) {
@@ -216,7 +217,7 @@ class ShiftManager extends Component
                 $closedShift = $shiftService->closeShift((int) $user->id, (int) $this->closing_balance, $this->notes);
             }
         } catch (\DomainException $e) {
-            $this->dispatch('toast', message: $e->getMessage(), type: 'error');
+            $this->addError('closeShift', $e->getMessage());
 
             return;
         }

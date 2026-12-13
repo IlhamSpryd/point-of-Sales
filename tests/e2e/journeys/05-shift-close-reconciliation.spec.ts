@@ -87,7 +87,8 @@ test.describe('Journey 05 — Shift Lifecycle, Cash Reconciliation Variance & EO
             await c2Page.getByRole('button', { name: 'Confirm Close Shift' }).click();
 
             // Must remain on close-shift modal while UnknownTimeout attempt exists on this shift
-            await expect(c2Page.getByText(/UnknownTimeout/i)).toBeVisible({ timeout: 10000 });
+            await expect(closeForm).toBeVisible();
+            await expect(closeForm.getByRole('alert')).toContainText(/UnknownTimeout/i, { timeout: 10000 });
 
             // Resolve shift timeout, confirm close shift succeeds, then attach a fresh UnknownTimeout on today's store to verify EOD blocker
             resolvePaymentAttemptStatus(timeoutAttemptId, 'failed');

@@ -2,8 +2,17 @@
     openCloseModal: false,
     expectedCash: {{ (int) ($expectedCash ?? 0) }},
     countedCash: 0,
-    get discrepancy() {
-        return (parseInt(this.countedCash) || 0) - this.expectedCash;
+    syncCashDisplays() {
+        const counted = parseInt(this.countedCash) || 0;
+        const countedEl = document.getElementById('close-shift-counted-cash');
+        if (countedEl) countedEl.textContent = 'Rp ' + counted.toLocaleString('id-ID');
+        const delta = counted - this.expectedCash;
+        const deltaEl = document.getElementById('close-shift-cash-discrepancy');
+        if (deltaEl) {
+            deltaEl.textContent = (delta >= 0 ? '+Rp ' : '-Rp ') + Math.abs(delta).toLocaleString('id-ID');
+            deltaEl.classList.toggle('text-success', delta === 0);
+            deltaEl.classList.toggle('text-destructive', delta !== 0);
+        }
     }
 }"
     @shift-closed.window="openCloseModal = false; countedCash = 0;"
@@ -116,7 +125,7 @@
                         class="px-3.5 py-2 rounded-xl border border-border bg-card text-xs font-bold text-foreground hover:bg-secondary active:scale-95 transition-all shadow-sm flex items-center gap-1.5">
                         <span class="material-symbols-rounded text-[20px]">swap_horiz</span> Handover
                     </button>
-                    <button type="button" x-on:click="expectedCash = {{ (int) ($expectedCash ?? 0) }}; openCloseModal = true; window.erpMotion?.pulseHighlight($el)"
+                    <button type="button" x-on:click="expectedCash = {{ (int) ($expectedCash ?? 0) }}; openCloseModal = true; syncCashDisplays(); window.erpMotion?.pulseHighlight($el)"
                         class="px-4 py-2 rounded-xl bg-foreground text-background text-xs font-bold hover:opacity-90 active:scale-95 transition-all shadow-sm flex items-center gap-1.5">
                         <span class="material-symbols-rounded text-[20px]">lock</span> Close Shift
                     </button>
@@ -455,6 +464,14 @@
             </x-slot:header>
 
             <form id="close-shift-form" wire:submit.prevent="closeShift" class="space-y-4">
+                @error('closeShift')
+                    <p role="alert" class="rounded-lg border border-destructive-border bg-destructive-muted p-3 text-sm text-destructive">{{ $message }}</p>
+                @enderror
+
+                @php
+                    $cashDiscrepancy = (int) $closing_balance - (int) $expectedCash;
+                @endphp
+
                 {{-- Cash Reconciliation Live --}}
                 <div class="p-3.5 bg-muted rounded-xl border border-border space-y-1.5 text-xs">
                     <div class="flex justify-between text-muted-foreground">
@@ -463,11 +480,11 @@
                     </div>
                     <div class="flex justify-between text-muted-foreground">
                         <span>Counted Physical Cash:</span>
-                        <span class="font-sans font-bold text-foreground" x-text="'Rp ' + (parseInt(countedCash) || 0).toLocaleString('id-ID')"></span>
+                        <span class="font-sans font-bold text-foreground" id="close-shift-counted-cash">Rp {{ number_format((int) $closing_balance, 0, ',', '.') }}</span>
                     </div>
                     <div class="flex justify-between pt-1.5 border-t border-border font-bold">
                         <span>Cash Discrepancy:</span>
-                        <span class="font-sans" :class="discrepancy === 0 ? 'text-success' : 'text-destructive'" x-text="(discrepancy >= 0 ? '+Rp ' : '-Rp ') + Math.abs(discrepancy).toLocaleString('id-ID')"></span>
+                        <span class="font-sans {{ $cashDiscrepancy === 0 ? 'text-success' : 'text-destructive' }}" id="close-shift-cash-discrepancy">{{ $cashDiscrepancy >= 0 ? '+Rp ' : '-Rp ' }}{{ number_format(abs($cashDiscrepancy), 0, ',', '.') }}</span>
                     </div>
                     @if(($offlineVarianceOrdersCount ?? 0) > 0 || ($offlineCashVariance ?? 0) !== 0)
                         <div class="flex justify-between pt-1.5 border-t border-border font-semibold text-destructive">
@@ -480,7 +497,7 @@
                 {{-- Total Physical Cash --}}
                 <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1">Counted Physical Cash in Drawer</label>
-                    <input type="number" wire:model="closing_balance" x-model="countedCash" required min="0" class="w-full px-3.5 py-2.5 bg-background border border-border rounded-xl font-sans font-bold text-sm text-foreground focus:ring-1 focus:ring-ring outline-none" placeholder="0">
+                    <input type="number" wire:model="closing_balance" x-on:input="countedCash = parseInt($event.target.value) || 0; syncCashDisplays()" required min="0" class="w-full px-3.5 py-2.5 bg-background border border-border rounded-xl font-sans font-bold text-sm text-foreground focus:ring-1 focus:ring-ring outline-none" placeholder="0">
                 </div>
 
                 {{-- Active Cashier PIN --}}
@@ -503,7 +520,7 @@
                         Cancel
                     </button>
                     <button type="submit" form="close-shift-form" wire:loading.attr="disabled"
-                        x-on:click="openCloseModal = false; window.erpMotion?.pulseHighlight($el)"
+                        x-on:click="window.erpMotion?.pulseHighlight($el)"
                         class="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 shadow-sm active:scale-95 transition-all disabled:opacity-50">
                         Confirm Close Shift
                     </button>
