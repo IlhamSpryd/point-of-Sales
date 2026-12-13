@@ -104,8 +104,11 @@ function erpChart(...args) {
     return {
         chartOptions: args[0]?.options || {},
         loading: true,
+        chartError: false,
 
         init() {
+            this.loading = true;
+            this.chartError = false;
             import('./components/erpChart')
                 .then(({ default: factory }) => {
                     if (destroyed) return;
@@ -116,8 +119,15 @@ function erpChart(...args) {
                     }
                 })
                 .catch((err) => {
+                    if (destroyed) return;
+                    this.loading = false;
+                    this.chartError = true;
                     console.error('[erpChart] Dynamic component import failed:', err);
                 });
+        },
+
+        retryChart() {
+            this.init();
         },
 
         destroy() {
