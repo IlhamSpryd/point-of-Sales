@@ -251,7 +251,14 @@ class NavigationGovernanceTest extends TestCase
             'devices.show',
             'devices.edit',
             'retail.shelf-labels.print-batch',
-            'hr.index',
+            'workforce.index', // Landing redirect to the canonical employees page.
+            'hr.index', // Legacy compatibility prefix mirrors the canonical Workforce routes.
+            'hr.employees.index',
+            'hr.schedules.index',
+            'hr.attendance.index',
+            'hr.leaves.index',
+            'hr.commissions.index',
+            'hr.payroll.index',
         ];
 
         $discoveredStaffPages = [];
