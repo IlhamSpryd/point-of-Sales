@@ -109,6 +109,7 @@ class AbilityRegistry
         $this->register(new Ability('finance.view', 'finance', Scope::COMPANY, false, 'View financial journals and accounts'));
         $this->register(new Ability('finance.entry', 'finance', Scope::COMPANY, false, 'Create manual journal entries'));
         $this->register(new Ability('finance.journal.post', 'finance', Scope::COMPANY, false, 'Post financial journal entries'));
+        $this->register(new Ability('finance.ap_payment.approve', 'finance', Scope::COMPANY, false, 'Approve accounts payable disbursements'));
         $this->register(new Ability('finance.close_period', 'finance', Scope::COMPANY, true, 'Close accounting period'));
         $this->register(new Ability('finance.reports', 'finance', Scope::COMPANY, false, 'Generate financial statements'));
         $this->register(new Ability('finance.reconcile', 'finance', Scope::COMPANY, false, 'Reconcile bank accounts'));

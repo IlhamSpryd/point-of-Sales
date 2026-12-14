@@ -210,7 +210,7 @@ class PostingEngineService implements PostingEngineContract
         });
     }
 
-    public function postManualJournal(ManualJournalDto $dto, TenantActorInterface $actor): JournalEntry
+    public function postManualJournal(ManualJournalDto $dto, TenantActorInterface $actor, ?string $checkerPin = null): JournalEntry
     {
         // Validasi: Jurnal manual dilarang memposting ke akun kontrol (AR, AP, Persediaan) kecuali tipe OPENING_BALANCE
         $isOpeningBalance = ($dto->journalType === 'OPENING_BALANCE');
@@ -231,25 +231,7 @@ class PostingEngineService implements PostingEngineContract
             }
         }
 
-        $type = match ($dto->journalType) {
-            'OPENING_BALANCE' => JournalTypeEnum::OPENING_BALANCE,
-            'GENERAL' => JournalTypeEnum::GENERAL,
-            default => JournalTypeEnum::MANUAL_ADJUSTMENT,
-        };
-
-        return $this->journalEntryService->createAndPostJournal(
-            tenantId: $dto->tenantId,
-            storeId: $dto->storeId,
-            postingDate: $dto->postingDate,
-            idempotencyKey: $dto->idempotencyKey,
-            lines: $dto->lines,
-            sourceModule: 'FINANCE',
-            sourceType: 'MANUAL',
-            journalType: $type,
-            notes: $dto->notes,
-            currencyCode: $dto->currencyCode,
-            actor: $actor
-        );
+        return $this->journalEntryService->postManualJournal($dto, $actor, $checkerPin);
     }
 
     public function reverseJournal(JournalEntry $original, string $reason, TenantActorInterface $actor, ?string $reversalDate = null): JournalEntry

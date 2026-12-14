@@ -168,6 +168,18 @@
                         </div>
                     </div>
 
+                    @if ($this->requiresJournalChecker())
+                        <div>
+                            <label for="journal-checker-pin" class="block text-sm font-semibold text-foreground">PIN penyetuju</label>
+                            <input id="journal-checker-pin" type="password" wire:model="checkerPin" inputmode="numeric" maxlength="6"
+                                   autocomplete="off" aria-describedby="journal-checker-hint"
+                                   class="min-h-[44px] rounded-lg border border-border bg-background px-3 text-foreground">
+                            <p id="journal-checker-hint" class="text-sm text-muted-foreground">Kosongkan hanya jika Anda satu-satunya penyetuju aktif.</p>
+                            @error('checkerPin') <p role="alert" class="text-sm text-destructive">{{ $message }}</p> @enderror
+                            @error('supervisor_pin') <p role="alert" class="text-sm text-destructive">{{ $message }}</p> @enderror
+                        </div>
+                    @endif
+
                     <!-- Journal Lines Editor Table -->
                     <div class="space-y-2 pt-2">
                         <div class="flex items-center justify-between">

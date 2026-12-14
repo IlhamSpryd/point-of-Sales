@@ -56,12 +56,12 @@ class TypedConfigRegistryTest extends TestCase
     public function test_typed_config_service_returns_defaults(): void
     {
         $this->assertFalse($this->service->get('pos.allow_negative_stock'));
-        $this->assertSame(15, $this->service->get('pos.auto_lock_minutes'));
+        $this->assertSame(5, $this->service->get('pos.auto_lock_minutes'));
         $this->assertTrue($this->service->get('pos.require_shift_open'));
         $this->assertSame('11.00', $this->service->get('tax.default_ppn_rate'));
-        $this->assertSame(30, $this->service->get('pricing.reservation_ttl_minutes'));
-        $this->assertTrue($this->service->get('finance.enforce_maker_checker'));
-        $this->assertSame('MOVING_AVERAGE', $this->service->get('inventory.default_costing_method'));
+        $this->assertSame(15, $this->service->get('pricing.reservation_ttl_minutes'));
+        $this->assertFalse($this->service->get('finance.enforce_maker_checker'));
+        $this->assertSame('weighted_average', $this->service->get('inventory.default_costing_method'));
     }
 
     public function test_type_casting_and_validation(): void

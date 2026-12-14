@@ -46,6 +46,9 @@ interface TaxIntegrationGatewayInterface
         string $direction = 'outbound'
     ): string;
 
+    /** @return list<array{reference: string, tax_base: string, vat: string}> */
+    public function digunggungRows(int $tenantId, int $taxPeriodMonth, int $taxPeriodYear): array;
+
     /**
      * Menghubungkan atau mensimulasikan sinkronisasi faktur pajak ke API CoreTax PJAP berlisensi.
      *

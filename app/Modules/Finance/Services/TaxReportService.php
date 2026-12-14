@@ -21,6 +21,12 @@ class TaxReportService
         return $this->gateway->exportCsv($tenantId, $month, $year, 'outbound');
     }
 
+    /** @return list<array{reference: string, tax_base: string, vat: string}> */
+    public function generateMonthlyDigunggungRows(int $tenantId, int $month, int $year): array
+    {
+        return $this->gateway->digunggungRows($tenantId, $month, $year);
+    }
+
     /**
      * Mengalokasikan dan menetapkan NSFP resmi pada CustomerInvoice.
      */

@@ -140,7 +140,7 @@ class PromotionEngineService
                 'cart_uuid' => $cartUuid,
                 'reserved_amount' => $reservedAmount,
                 'status' => PromotionReservation::STATUS_RESERVED,
-                'expires_at' => now()->addMinutes(PromotionReservationService::RESERVATION_LIFETIME_MINUTES),
+                'expires_at' => now()->addMinutes(PromotionReservationService::lifetimeMinutes($tenantId)),
             ]);
 
             return (int) $reservation->id;

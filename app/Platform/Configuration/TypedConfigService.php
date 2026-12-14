@@ -6,7 +6,9 @@ namespace App\Platform\Configuration;
 
 use App\Core\Context\TenantContext;
 use App\Platform\Authorization\Scope;
+use DomainException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * High-performance typed configuration access service with scope resolution and caching (EXT-02, ADR-112).
@@ -39,6 +41,11 @@ class TypedConfigService
             Scope::SELF => null,
         };
 
+        if ($key === 'inventory.default_costing_method' && $resolvedScopeId !== null && app()->bound('db')) {
+            return DB::table('settings')->where('tenant_id', $resolvedScopeId)->where('key', $key)->value('value')
+                ?? $definition->default;
+        }
+
         $overrideKey = $this->buildCacheKey($key, $resolvedScope, $resolvedScopeId);
         if (array_key_exists($overrideKey, $this->runtimeOverrides)) {
             return $definition->castValue($this->runtimeOverrides[$overrideKey]);
@@ -70,6 +77,16 @@ class TypedConfigService
             Scope::SELF => null,
         };
 
+        if ($key === 'inventory.default_costing_method') {
+            if ($resolvedScope !== Scope::TENANT || $resolvedScopeId !== $this->tenantContext->requireTenantId()) {
+                throw new DomainException('Inventory costing must be configured for the active tenant.');
+            }
+
+            $this->setInventoryCostingMethod($resolvedScopeId, (string) $castValue);
+
+            return;
+        }
+
         $cacheKey = $this->buildCacheKey($key, $resolvedScope, $resolvedScopeId);
         $this->runtimeOverrides[$cacheKey] = $castValue;
 
@@ -84,6 +101,37 @@ class TypedConfigService
     public function validate(string $key, mixed $value): mixed
     {
         return TypedConfigRegistry::get($key)->castValue($value);
+    }
+
+    public function reservationLifetimeMinutes(int $tenantId): int
+    {
+        return max(1, (int) $this->get('pricing.reservation_ttl_minutes', $tenantId));
+    }
+
+    private function setInventoryCostingMethod(int $tenantId, string $method): void
+    {
+        DB::transaction(function () use ($tenantId, $method): void {
+            DB::table('tenants')->where('id', $tenantId)->lockForUpdate()->firstOrFail();
+            $current = $this->get('inventory.default_costing_method', $tenantId);
+            if ($current === $method) {
+                return;
+            }
+
+            foreach (['stock_movements', 'ingredient_stock_movements'] as $table) {
+                if (DB::table($table)->where('tenant_id', $tenantId)->sharedLock()->first(['id']) !== null) {
+                    throw new DomainException('Inventory costing cannot change after posting without formal revaluation.');
+                }
+            }
+
+            if ($method !== 'weighted_average') {
+                throw new DomainException('The inventory ledger does not support the requested costing method.');
+            }
+
+            DB::table('settings')->updateOrInsert(
+                ['tenant_id' => $tenantId, 'key' => 'inventory.default_costing_method'],
+                ['value' => $method, 'type' => 'string', 'created_at' => now(), 'updated_at' => now()],
+            );
+        });
     }
 
     /**

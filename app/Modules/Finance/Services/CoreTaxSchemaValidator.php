@@ -56,6 +56,15 @@ class CoreTaxSchemaValidator
         return (bool) preg_match('/^\d{3}\.\d{3}-\d{2}\.\d{8}$/', trim($serialNumber));
     }
 
+    public function isIdentifiedCoreTaxBuyer(?string $taxId): bool
+    {
+        if ($taxId === null || preg_match('/^(?:\d{15,16}|\d{2}\.\d{3}\.\d{3}\.\d-\d{3}\.\d{3})$/D', trim($taxId)) !== 1) {
+            return false;
+        }
+
+        return ltrim((string) preg_replace('/\D/', '', $taxId), '0') !== '';
+    }
+
     /**
      * Validasi menyeluruh dokumen faktur pajak sebelum diserialisasi ke XML/JSON atau dikirim ke CoreTax DJP.
      *
@@ -64,6 +73,13 @@ class CoreTaxSchemaValidator
     public function validateDocument(TaxInvoiceDocumentDto $document): array
     {
         $errors = [];
+
+        if (in_array($document->taxTreatment, ['pbjt', 'non_pkp'], true)) {
+            $errors['tax_treatment'][] = 'This tax treatment is outside the CoreTax VAT export.';
+        }
+        if ($document->buyerType === 'retail' && ! $this->isIdentifiedCoreTaxBuyer($document->counterpartyTaxId)) {
+            $errors['counterparty_tax_id'][] = 'Unidentified retail sales must be reported as Faktur Pajak Digunggung.';
+        }
 
         // 1. Validasi Identitas Dokumen
         if ($document->tenantId <= 0) {
@@ -74,7 +90,9 @@ class CoreTaxSchemaValidator
             $errors['invoice_number'][] = 'Invoice number cannot be empty.';
         }
 
-        if ($document->taxInvoiceSerialNumber !== null && ! $this->isValidTaxInvoiceSerialNumber($document->taxInvoiceSerialNumber)) {
+        if ($document->taxInvoiceSerialNumber !== null && ! ($document->transactionType === '04'
+            ? preg_match('/^\d{17}$/D', $document->taxInvoiceSerialNumber) === 1
+            : $this->isValidTaxInvoiceSerialNumber($document->taxInvoiceSerialNumber))) {
             $errors['tax_invoice_serial_number'][] = "Tax invoice serial number '{$document->taxInvoiceSerialNumber}' has an invalid DJP format.";
         }
 
@@ -91,6 +109,9 @@ class CoreTaxSchemaValidator
         }
 
         // 2. Validasi Lawan Transaksi (Pembeli)
+        if ($document->buyerType === 'b2b' && ! $this->isIdentifiedCoreTaxBuyer($document->counterpartyTaxId)) {
+            $errors['counterparty_tax_id'][] = 'A valid buyer NPWP/NIK is required for a CoreTax B2B invoice.';
+        }
         if (trim($document->counterpartyName) === '') {
             $errors['counterparty_name'][] = 'Counterparty name cannot be empty.';
         }

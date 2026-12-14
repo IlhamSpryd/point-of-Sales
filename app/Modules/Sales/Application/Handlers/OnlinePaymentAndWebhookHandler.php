@@ -15,11 +15,13 @@ use App\Enums\PaymentStatusEnum;
 use App\Modules\Finance\Services\FinancialOutboxDispatcherService;
 use App\Modules\Integration\Contracts\PaymentGatewayInterface;
 use App\Modules\Sales\Application\Services\PosTableAndCustomerSyncService;
+use App\Modules\Sales\Domain\StateMachines\PaymentAttemptStateMachine;
 use App\Modules\Sales\Models\CashDrawerMovement;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Payment;
 use App\Modules\Sales\Models\PaymentAttempt;
 use App\Modules\Sales\Models\Shift;
+use App\Platform\Configuration\TypedConfigService;
 use App\Platform\Money\Money;
 use DomainException;
 use Illuminate\Support\Facades\Auth;
@@ -67,13 +69,9 @@ class OnlinePaymentAndWebhookHandler
                 return $order;
             }
 
-            $newStatus = match (true) {
-                in_array($transactionStatus, ['capture', 'settlement'], true) && $fraudStatus !== 'challenge' => OrderStatus::Paid,
-                $transactionStatus === 'deny' => OrderStatus::Failed,
-                $transactionStatus === 'cancel' => OrderStatus::Cancelled,
-                $transactionStatus === 'expire' => OrderStatus::Expired,
-                default => null,
-            };
+            $newStatus = in_array($transactionStatus, ['capture', 'settlement'], true) && $fraudStatus !== 'challenge'
+                ? OrderStatus::Paid
+                : $this->gatewayFailureStatus($transactionStatus);
 
             if ($newStatus !== null) {
                 if ($newStatus === OrderStatus::Paid && $order->order_status !== OrderStatus::Paid) {
@@ -111,36 +109,58 @@ class OnlinePaymentAndWebhookHandler
 
                     app(FinancialOutboxDispatcherService::class)->dispatchPosOrderPaid($order);
                 } else {
-                    $order->forceFill([
-                        'order_status' => $newStatus,
-                        'order_lifecycle_status' => OrderLifecycleStatus::Cancelled->value,
-                        'payment_status' => OrderPaymentStatus::Unpaid->value,
-                    ])->save();
-
-                    if (in_array($newStatus, [OrderStatus::Failed, OrderStatus::Cancelled, OrderStatus::Expired], true)) {
-                        $this->voidHandler->restoreStockForOrder($order);
-                        $this->tableSyncService->syncTableStatusOnOrderFinalized($order);
-
-                        if ($order->discount_id) {
-                            \App\Modules\Pricing\Models\DiscountRedemption::where('order_id', $order->id)
-                                ->where('status', \App\Modules\Pricing\Models\DiscountRedemption::STATUS_APPLIED)
-                                ->update([
-                                    'status' => \App\Modules\Pricing\Models\DiscountRedemption::STATUS_VOIDED_REVERSED,
-                                    'reversed_at' => now(),
-                                ]);
-                        }
-
-                        try {
-                            app(\App\Modules\Pricing\Services\VoucherService::class)->restoreVoucherForOrder($order->id);
-                        } catch (\Throwable $e) {
-                            Log::warning("[VOUCHER] Gagal restore voucher untuk order #{$order->id}: ".$e->getMessage());
-                        }
-                    }
+                    $this->applyGatewayFailure($order, $newStatus);
                 }
             }
 
             return $order;
         }, attempts: 3);
+    }
+
+    private function gatewayFailureStatus(string $transactionStatus): ?OrderStatus
+    {
+        return match ($transactionStatus) {
+            'deny' => OrderStatus::Failed,
+            'cancel' => OrderStatus::Cancelled,
+            'expire' => OrderStatus::Expired,
+            default => null,
+        };
+    }
+
+    private function applyGatewayFailure(Order $order, OrderStatus $status): void
+    {
+        if ($order->payments()->whereIn('status', [PaymentStatusEnum::Captured, 'settled'])->exists()
+            || $order->paymentAttempts()->whereIn('status', [
+                PaymentAttemptStatus::Initiated, PaymentAttemptStatus::PendingProvider,
+                PaymentAttemptStatus::UnknownTimeout, PaymentAttemptStatus::Succeeded,
+            ])->exists()) {
+            return;
+        }
+        if ($status === OrderStatus::Expired) {
+            app(\App\Modules\Sales\Services\SalesOrderCreditExposure::class)->releaseBeforeGatewayExpiry($order);
+        }
+        $order->forceFill([
+            'order_status' => $status,
+            'order_lifecycle_status' => OrderLifecycleStatus::Cancelled->value,
+            'payment_status' => OrderPaymentStatus::Unpaid->value,
+        ])->save();
+        $this->voidHandler->restoreStockForOrder($order);
+        $this->tableSyncService->syncTableStatusOnOrderFinalized($order);
+
+        if ($order->discount_id) {
+            \App\Modules\Pricing\Models\DiscountRedemption::where('order_id', $order->id)
+                ->where('status', \App\Modules\Pricing\Models\DiscountRedemption::STATUS_APPLIED)
+                ->update([
+                    'status' => \App\Modules\Pricing\Models\DiscountRedemption::STATUS_VOIDED_REVERSED,
+                    'reversed_at' => now(),
+                ]);
+        }
+
+        try {
+            app(\App\Modules\Pricing\Services\VoucherService::class)->restoreVoucherForOrder($order->id);
+        } catch (\Throwable $e) {
+            Log::warning("[VOUCHER] Gagal restore voucher untuk order #{$order->id}: ".$e->getMessage());
+        }
     }
 
     public function initiatePaymentAttempt(
@@ -199,6 +219,10 @@ class OnlinePaymentAndWebhookHandler
         ) {
             $lockedOrder = Order::withoutGlobalScopes()->where('id', $order->id)->lockForUpdate()->firstOrFail(); // @tenant-bypass: cross_tenant_reconciliation
 
+            if ($lockedOrder->order_status->isFinal()) {
+                throw ValidationException::withMessages(['order' => 'A final order cannot start another payment attempt.']);
+            }
+
             $remaining = $lockedOrder->getRemainingBalance();
             if ($numAmount > $remaining) {
                 throw ValidationException::withMessages([
@@ -244,9 +268,7 @@ class OnlinePaymentAndWebhookHandler
                     return Payment::withoutGlobalScopes()->findOrFail($lockedAttempt->payment_id); // @tenant-bypass: cross_tenant_reconciliation
                 }
 
-                if (in_array($lockedAttempt->status, [PaymentAttemptStatus::Expired, PaymentAttemptStatus::Cancelled], true)) {
-                    throw new DomainException("Payment attempt #{$lockedAttempt->id} has expired or was cancelled.");
-                }
+                PaymentAttemptStateMachine::assertTransition($lockedAttempt->status, PaymentAttemptStatus::Succeeded);
 
                 $tendered = isset($providerMeta['amount_tendered']) ? (int) $providerMeta['amount_tendered'] : (int) $lockedAttempt->amount;
                 $change = isset($providerMeta['change_amount']) ? (int) $providerMeta['change_amount'] : 0;
@@ -408,12 +430,11 @@ class OnlinePaymentAndWebhookHandler
                 $lockedOrder = Order::withoutGlobalScopes()->where('id', $order->id)->lockForUpdate()->firstOrFail(); // @tenant-bypass: cross_tenant_reconciliation
 
                 if ($lockedOrder->order_status->isFinal()) {
-                    if ($attempt && $attempt->status !== PaymentAttemptStatus::Succeeded) {
-                        $attempt->status = PaymentAttemptStatus::Succeeded;
-                        $attempt->save();
-                    }
-
                     return;
+                }
+
+                if ($attempt) {
+                    $attempt = $lockedOrder->paymentAttempts()->lockForUpdate()->findOrFail($attempt->id);
                 }
 
                 $expectedAmount = $attempt ? (int) $attempt->amount : (int) $lockedOrder->order_amount;
@@ -444,25 +465,22 @@ class OnlinePaymentAndWebhookHandler
                             grossAmount: $grossAmount
                         );
                     }
-                } elseif (in_array($transactionStatus, ['expire', 'cancel', 'deny'], true)) {
+                } elseif (($failureStatus = $this->gatewayFailureStatus($transactionStatus)) !== null) {
                     if ($attempt) {
-                        $attempt->status = match ($transactionStatus) {
+                        $nextStatus = match ($transactionStatus) {
                             'expire' => PaymentAttemptStatus::Expired,
                             'cancel' => PaymentAttemptStatus::Cancelled,
                             default => PaymentAttemptStatus::Failed,
                         };
+                        if (! PaymentAttemptStateMachine::canTransition($attempt->status, $nextStatus)) {
+                            return;
+                        }
+                        $attempt->status = $nextStatus;
                         $attempt->raw_response_meta = $verifiedPayload;
                         $attempt->save();
                     }
 
-                    if (! $attempt || $lockedOrder->paymentAttempts()->where('status', PaymentAttemptStatus::Succeeded)->doesntExist()) {
-                        $this->updateStatusFromMidtransNotification(
-                            orderCode: $lockedOrder->order_code,
-                            transactionStatus: $transactionStatus,
-                            fraudStatus: $fraudStatus,
-                            grossAmount: $grossAmount
-                        );
-                    }
+                    $this->applyGatewayFailure($lockedOrder, $failureStatus);
                 }
             }, attempts: 3);
         });
@@ -523,7 +541,7 @@ class OnlinePaymentAndWebhookHandler
             ],
             'expiry' => [
                 'unit' => 'minutes',
-                'duration' => 30,
+                'duration' => app(TypedConfigService::class)->reservationLifetimeMinutes((int) $order->tenant_id),
             ],
         ];
 

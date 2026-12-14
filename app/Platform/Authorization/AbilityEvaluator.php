@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Authorization;
 
+use App\Core\Contracts\TenantActorInterface;
 use App\Modules\Organization\Models\User;
 
 class AbilityEvaluator
@@ -18,10 +19,10 @@ class AbilityEvaluator
      *
      * @param  array{tenant_id?: int|null, company_id?: int|null, store_id?: int|null, approval_id?: int|null, user_id?: int|null}  $context
      */
-    public function can(User $user, string $abilityName, array $context = []): bool
+    public function can(TenantActorInterface $user, string $abilityName, array $context = []): bool
     {
         // 1. Fail closed on inactive user
-        if (! $user->is_active) {
+        if (! $user instanceof User || ! $user->is_active) {
             return false;
         }
 

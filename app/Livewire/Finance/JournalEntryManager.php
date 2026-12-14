@@ -53,6 +53,8 @@ class JournalEntryManager extends Component
 
     public string $notes = '';
 
+    public string $checkerPin = '';
+
     public string $journalType = 'MANUAL_ADJUSTMENT';
 
     /**
@@ -233,12 +235,20 @@ class JournalEntryManager extends Component
         );
 
         try {
-            $journal = $postingEngine->postManualJournal($dto, $actor);
+            $this->validate(['checkerPin' => ['nullable', 'regex:/^\d{4,6}$/D']]);
+            $journal = $postingEngine->postManualJournal($dto, $actor, $this->checkerPin);
             session()->flash('success', "Journal {$journal->journal_number} posted to General Ledger successfully.");
             $this->showWorkbenchModal = false;
         } catch (DomainException $e) {
             $this->addError('lines', $e->getMessage());
+        } finally {
+            $this->reset('checkerPin');
         }
+    }
+
+    public function requiresJournalChecker(): bool
+    {
+        return app(\App\Platform\Workflow\MakerCheckerGuard::class)->isEnforcedFor(app(TenantContext::class)->requireTenantId());
     }
 
     public function viewJournal(int $id): void

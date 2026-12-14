@@ -129,10 +129,21 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         $year = (int) $date->format('Y');
         $month = (int) $date->format('m');
 
-        $cleanTaxId = $this->resolveTaxId((string) ($snapshot['customer_tax_id'] ?? ''));
+        $buyerType = $snapshot['buyer_type'] ?? null;
+        $taxTreatment = $snapshot['tax_treatment'] ?? null;
+        $usesCoreTaxRules = $buyerType !== null || $taxTreatment !== null;
+        $buyerTaxId = (string) ($snapshot['customer_tax_id'] ?? '');
+        if ($buyerType === 'b2b' && ! $this->validator->isIdentifiedCoreTaxBuyer($buyerTaxId)) {
+            throw new \DomainException('A valid buyer NPWP/NIK is required for a CoreTax B2B invoice.');
+        }
+        $cleanTaxId = $usesCoreTaxRules
+            ? ($this->validator->isIdentifiedCoreTaxBuyer($buyerTaxId) ? preg_replace('/\D/', '', $buyerTaxId) : null)
+            : $this->resolveTaxId($buyerTaxId);
 
         $serialNumber = $snapshot['tax_invoice_serial_number'] ?? null;
-        if (empty($serialNumber)) {
+        if ($usesCoreTaxRules) {
+            $serialNumber = is_string($serialNumber) && preg_match('/^\d{17}$/D', $serialNumber) === 1 ? $serialNumber : null;
+        } elseif (empty($serialNumber)) {
             $serialNumber = $this->generateTaxInvoiceSerialNumber((int) $snapshot['tenant_id'], $year);
             if ($invoice instanceof InvoiceReaderInterface) {
                 $invoice->setTaxInvoiceSerialNumber($serialNumber);
@@ -198,7 +209,7 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
             invoiceDate: $date->format('d/m/Y'),
             taxPeriodMonth: $month,
             taxPeriodYear: $year,
-            transactionType: '01',
+            transactionType: $usesCoreTaxRules ? '04' : '01',
             isReplacement: false,
             counterpartyName: (string) (($snapshot['customer_name'] ?? null) ?: 'Konsumen Akhir'),
             counterpartyTaxId: $cleanTaxId,
@@ -207,7 +218,10 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
             ppnAmount: $ppnAmount,
             ppnbmAmount: '0.00',
             reference: (string) $snapshot['invoice_number'],
-            items: $items
+            items: $items,
+            buyerType: $buyerType,
+            taxTreatment: $taxTreatment,
+            buyerNitku: isset($snapshot['buyer_nitku']) ? (string) $snapshot['buyer_nitku'] : null,
         );
     }
 
@@ -240,6 +254,9 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
         $rows[] = 'OF;KODE_OBJEK;NAMA;HARGA_SATUAN;JUMLAH_BARANG;HARGA_TOTAL;DISKON;DPP;PPN;TARIF_PPNBM;PPNBM';
 
         foreach ($invoices as $invoice) {
+            if ($this->isOutsideIndividualVatExport($invoice)) {
+                continue;
+            }
             $doc = $this->buildDocumentFromCustomerInvoice($invoice);
 
             // Baris FK (Faktur Pajak Keluaran)
@@ -320,10 +337,49 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
 
         $documents = [];
         foreach ($invoices as $invoice) {
+            if ($this->isOutsideIndividualVatExport($invoice)) {
+                continue;
+            }
+            if (isset($sellerInfo['nitku']) || empty($invoice['tax_invoice_serial_number'])) {
+                $invoice['buyer_type'] ??= 'retail';
+                if ($this->isOutsideIndividualVatExport($invoice)) {
+                    continue;
+                }
+            }
             $documents[] = $this->buildDocumentFromCustomerInvoice($invoice);
         }
 
         return $this->xmlGenerator->generateBatchXml($documents, $sellerInfo);
+    }
+
+    /** @return list<array{reference: string, tax_base: string, vat: string}> */
+    public function digunggungRows(int $tenantId, int $taxPeriodMonth, int $taxPeriodYear): array
+    {
+        $rows = [];
+        foreach ($this->readTaxPeriodInvoices($tenantId, $taxPeriodMonth, $taxPeriodYear) as $invoice) {
+            if (($invoice['buyer_type'] ?? null) !== 'retail' || in_array($invoice['tax_treatment'] ?? null, ['pbjt', 'non_pkp'], true)
+                || $this->validator->isIdentifiedCoreTaxBuyer((string) ($invoice['customer_tax_id'] ?? ''))) {
+                continue;
+            }
+            $document = $this->buildDocumentFromCustomerInvoice($invoice);
+            $rows[] = ['reference' => $document->reference, 'tax_base' => $document->dppAmount, 'vat' => $document->ppnAmount];
+        }
+        $reader = app(\App\Modules\Sales\Contracts\InvoiceExportReaderInterface::class);
+        foreach ($reader->readRetailVatReceipts($tenantId, $taxPeriodMonth, $taxPeriodYear) as $receipt) {
+            if (! $this->validator->isIdentifiedCoreTaxBuyer($receipt['buyer_tax_id'])) {
+                $rows[] = ['reference' => $receipt['reference'], 'tax_base' => $receipt['tax_base'], 'vat' => $receipt['vat']];
+            }
+        }
+
+        return $rows;
+    }
+
+    /** @param array<string, mixed> $invoice */
+    private function isOutsideIndividualVatExport(array $invoice): bool
+    {
+        return in_array($invoice['tax_treatment'] ?? null, ['pbjt', 'non_pkp'], true)
+            || (($invoice['buyer_type'] ?? null) === 'retail'
+                && ! $this->validator->isIdentifiedCoreTaxBuyer((string) ($invoice['customer_tax_id'] ?? '')));
     }
 
     /**
@@ -341,6 +397,9 @@ class CoreTaxDjpGateway implements TaxIntegrationGatewayInterface
 
         $payloads = [];
         foreach ($invoices as $invoice) {
+            if ($this->isOutsideIndividualVatExport($invoice)) {
+                continue;
+            }
             $doc = $this->buildDocumentFromCustomerInvoice($invoice);
             $payloads[] = $this->jsonGenerator->generatePayload($doc, $sellerInfo);
         }

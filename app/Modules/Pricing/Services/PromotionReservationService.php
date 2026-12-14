@@ -21,7 +21,10 @@ use RuntimeException;
  */
 class PromotionReservationService
 {
-    public const RESERVATION_LIFETIME_MINUTES = 15;
+    public static function lifetimeMinutes(int $tenantId): int
+    {
+        return app(\App\Platform\Configuration\TypedConfigService::class)->reservationLifetimeMinutes($tenantId);
+    }
 
     /**
      * Reservasi kuota voucher secara atomik dengan masa berlaku 15 menit.
@@ -113,7 +116,7 @@ class PromotionReservationService
                 'cart_uuid' => $cartUuid,
                 'reserved_amount' => $reservedAmount,
                 'status' => 'RESERVED',
-                'expires_at' => Carbon::now()->addMinutes(self::RESERVATION_LIFETIME_MINUTES),
+                'expires_at' => Carbon::now()->addMinutes(self::lifetimeMinutes($tenantId)),
             ]);
 
             return $reservation;

@@ -101,21 +101,29 @@ class ApPaymentService
      */
     public function approve(ApPayment $payment, User $actor): ApPayment
     {
-        if (! in_array($payment->status, [ApPaymentStatusEnum::DRAFT, ApPaymentStatusEnum::PENDING_APPROVAL], true)) {
-            throw new DomainException("Payment with status {$payment->status->value} cannot be approved.");
-        }
+        return DB::transaction(function () use ($payment, $actor): ApPayment {
+            $locked = ApPayment::query()->where('tenant_id', $actor->tenant_id)->lockForUpdate()->findOrFail($payment->id);
+            if (! in_array($locked->status, [ApPaymentStatusEnum::DRAFT, ApPaymentStatusEnum::PENDING_APPROVAL], true)) {
+                throw new DomainException("Payment with status {$locked->status->value} cannot be approved.");
+            }
+            if ($locked->approved_by_user_id === $actor->id) {
+                return $locked;
+            }
 
-        // Kontrol Separation of Duties (SoD) FIN-M7-10
-        if ($payment->created_by_user_id === $actor->id && ! $actor->is_admin) {
-            throw new DomainException('FIN-M7-10: Payment draft creator cannot approve their own payment (Segregation of Duties).');
-        }
+            $guard = app(\App\Platform\Workflow\MakerCheckerGuard::class);
+            if ($guard->isEnforcedFor($locked->tenant_id)) {
+                $guard->assertFinancialApproval($locked->tenant_id, $locked->store_id, $locked->created_by_user_id, $actor->id, 'finance.ap_payment.approve', 'ap_payment', $locked->id);
+            } elseif ($locked->created_by_user_id === $actor->id && ! $actor->is_admin) {
+                throw new DomainException('FIN-M7-10: Payment draft creator cannot approve their own payment (Segregation of Duties).');
+            }
 
-        $payment->status = ApPaymentStatusEnum::PENDING_APPROVAL;
-        $payment->approved_by_user_id = $actor->id;
-        $payment->approved_at = now();
-        $payment->save();
+            $locked->status = ApPaymentStatusEnum::PENDING_APPROVAL;
+            $locked->approved_by_user_id = $actor->id;
+            $locked->approved_at = now();
+            $locked->save();
 
-        return $payment;
+            return $locked;
+        });
     }
 
     /**
@@ -145,6 +153,14 @@ class ApPaymentService
 
             if ($lockedPayment->isVoided()) {
                 throw new DomainException('Voided payments cannot be posted.');
+            }
+
+            $guard = app(\App\Platform\Workflow\MakerCheckerGuard::class);
+            if ($guard->isEnforcedFor($tenantId)) {
+                if ($lockedPayment->approved_by_user_id === null) {
+                    throw new DomainException('The AP payment needs a recorded maker and approval before posting.');
+                }
+                $guard->assertFinancialApproval($tenantId, $lockedPayment->store_id, $lockedPayment->created_by_user_id, $lockedPayment->approved_by_user_id, 'finance.ap_payment.approve', 'ap_payment', $lockedPayment->id, auditOverride: false);
             }
 
             // 1. Fetch and sort invoice IDs deterministically (id ASC) to prevent deadlocks

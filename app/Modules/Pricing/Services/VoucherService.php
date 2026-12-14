@@ -175,7 +175,7 @@ class VoucherService
     }
 
     /**
-     * Fase 1: Memesan (reserve) kuota voucher dengan batas waktu TTL 15 menit (PromotionReservationService::RESERVATION_LIFETIME_MINUTES).
+     * Fase 1: Memesan kuota voucher selama TTL reservasi tenant.
      */
     public function reserveVoucher(
         string $code,
@@ -210,7 +210,7 @@ class VoucherService
 
             if ($existing) {
                 $existing->update([
-                    'expires_at' => now()->addMinutes(PromotionReservationService::RESERVATION_LIFETIME_MINUTES),
+                    'expires_at' => now()->addMinutes(PromotionReservationService::lifetimeMinutes($tenantId)),
                     'reserved_amount' => $reservedAmount > 0 ? $reservedAmount : $existing->reserved_amount,
                 ]);
 
@@ -254,7 +254,7 @@ class VoucherService
                 'cart_uuid' => $cartUuid,
                 'reserved_amount' => $reservedAmount,
                 'status' => PromotionReservation::STATUS_RESERVED,
-                'expires_at' => now()->addMinutes(PromotionReservationService::RESERVATION_LIFETIME_MINUTES),
+                'expires_at' => now()->addMinutes(PromotionReservationService::lifetimeMinutes($tenantId)),
             ]);
         });
     }

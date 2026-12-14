@@ -34,7 +34,7 @@ class TypedConfigRegistry
             key: 'pos.allow_negative_stock',
             type: 'bool',
             default: false,
-            scope: Scope::BRANCH,
+            scope: Scope::TENANT,
             ownerModule: 'Sales',
             description: 'Mengizinkan penjualan saat stok fisik 0 atau negatif'
         ));
@@ -42,7 +42,7 @@ class TypedConfigRegistry
         self::register(new ConfigDefinition(
             key: 'pos.auto_lock_minutes',
             type: 'int',
-            default: 15,
+            default: 5,
             scope: Scope::BRANCH,
             ownerModule: 'Sales',
             description: 'Batas waktu idle sebelum POS terkunci otomatis'
@@ -69,7 +69,7 @@ class TypedConfigRegistry
         self::register(new ConfigDefinition(
             key: 'pricing.reservation_ttl_minutes',
             type: 'int',
-            default: 30,
+            default: 15,
             scope: Scope::TENANT,
             ownerModule: 'Pricing',
             description: 'Masa kedaluwarsa reservasi diskon keranjang belanja'
@@ -78,7 +78,7 @@ class TypedConfigRegistry
         self::register(new ConfigDefinition(
             key: 'finance.enforce_maker_checker',
             type: 'bool',
-            default: true,
+            default: false,
             scope: Scope::TENANT,
             ownerModule: 'Finance',
             description: 'Wajibkan pemisahan tugas (SoD) antara pemohon dan penyetuju'
@@ -87,10 +87,10 @@ class TypedConfigRegistry
         self::register(new ConfigDefinition(
             key: 'inventory.default_costing_method',
             type: 'string',
-            default: 'MOVING_AVERAGE',
-            scope: Scope::COMPANY,
+            default: 'weighted_average',
+            scope: Scope::TENANT,
             ownerModule: 'Inventory',
-            description: 'Metode valuasi biaya persediaan (FIFO / MOVING_AVERAGE)'
+            description: 'Metode valuasi biaya persediaan sebelum posting pertama'
         ));
 
         self::$initialized = true;

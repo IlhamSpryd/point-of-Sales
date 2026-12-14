@@ -26,6 +26,9 @@ class TaxInvoiceDocumentDto
         public string $ppnAmount,
         public string $ppnbmAmount = '0.00',
         public string $reference = '',
-        public array $items = []
+        public array $items = [],
+        public ?string $buyerType = null,
+        public ?string $taxTreatment = null,
+        public ?string $buyerNitku = null,
     ) {}
 }

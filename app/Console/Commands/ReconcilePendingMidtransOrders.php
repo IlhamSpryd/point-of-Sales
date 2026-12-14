@@ -10,7 +10,6 @@ use App\Modules\Organization\Models\Setting;
 use App\Modules\Sales\Application\Handlers\OnlinePaymentAndWebhookHandler;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\PaymentAttempt;
-use App\Modules\Sales\Services\TransactionService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Midtrans\Config;
@@ -22,7 +21,6 @@ class ReconcilePendingMidtransOrders extends Command
     protected $description = 'Rekonsiliasi status pesanan Midtrans yang pending (stale) menggunakan PaymentAttempt provider_order_id dan kredensial per-tenant.';
 
     public function handle(
-        TransactionService $service,
         OnlinePaymentAndWebhookHandler $onlineHandler,
         PaymentGatewayInterface $paymentGateway,
         TenantContext $tenantContext,
@@ -48,7 +46,7 @@ class ReconcilePendingMidtransOrders extends Command
         $reconciledCount = 0;
 
         foreach ($stale as $order) {
-            $tenantContext->runAs((int) $order->tenant_id, $order->store_id !== null ? (int) $order->store_id : null, function () use ($order, $service, $onlineHandler, $paymentGateway, &$reconciledCount) {
+            $tenantContext->runAs((int) $order->tenant_id, $order->store_id !== null ? (int) $order->store_id : null, function () use ($order, $onlineHandler, $paymentGateway, &$reconciledCount) {
                 $tenantKey = Setting::get('midtrans_server_key', '');
                 $serverKey = is_string($tenantKey) && $tenantKey !== '' ? $tenantKey : (string) config('services.midtrans.server_key', '');
                 $tenantProd = Setting::get('midtrans_is_production', null);
@@ -107,12 +105,11 @@ class ReconcilePendingMidtransOrders extends Command
                             ->exists();
 
                         if (str_contains($e->getMessage(), '404') && $order->created_at <= now()->subHours(2) && ! $hasSucceededOrOtherPending) {
-                            $service->updateStatusFromMidtransNotification(
-                                orderCode: $order->order_code,
-                                transactionStatus: 'expire',
-                                fraudStatus: null,
-                                grossAmount: (int) $order->order_amount,
-                            );
+                            $onlineHandler->handleMidtransWebhook([
+                                'order_id' => $providerOrderId,
+                                'transaction_status' => 'expire',
+                                'gross_amount' => (string) ($attempt instanceof PaymentAttempt ? $attempt->amount : $order->order_amount),
+                            ]);
                             $reconciledCount++;
                         } else {
                             Log::warning('[RECONCILE-MIDTRANS] Skip/Error for provider order '.$providerOrderId.': '.$e->getMessage());

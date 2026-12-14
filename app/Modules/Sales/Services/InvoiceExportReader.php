@@ -7,7 +7,9 @@ namespace App\Modules\Sales\Services;
 use App\Core\Context\TenantContext;
 use App\Modules\Sales\Contracts\InvoiceExportReaderInterface;
 use App\Modules\Sales\DataTransferObjects\InvoiceSnapshotDto;
+use App\Modules\Sales\Enums\CustomerInvoiceStatusEnum;
 use App\Modules\Sales\Models\CustomerInvoice;
+use App\Modules\Sales\Models\Order;
 
 /**
  * Sales-owned implementation of the tax e-Faktur export read contract (ADR-111).
@@ -15,6 +17,30 @@ use App\Modules\Sales\Models\CustomerInvoice;
 class InvoiceExportReader implements InvoiceExportReaderInterface
 {
     public function __construct(private readonly TenantContext $tenantContext) {}
+
+    public function readRetailVatReceipts(int $tenantId, int $taxPeriodMonth, int $taxPeriodYear): array
+    {
+        return $this->tenantContext->runAs($tenantId, null, fn (): array => Order::allStores()
+            ->where('orders.tenant_id', $tenantId)
+            ->where('orders.tax_treatment', 'ppn')
+            ->whereIn('orders.order_status', ['paid', 'completed'])
+            ->whereYear('orders.order_date', $taxPeriodYear)
+            ->whereMonth('orders.order_date', $taxPeriodMonth)
+            ->whereNull('orders.sales_order_id')
+            ->whereDoesntHave('customer', fn ($query) => $query->where('customer_type', 'COMPANY'))
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('customer_invoices')
+                ->whereColumn('customer_invoices.tenant_id', 'orders.tenant_id')
+                ->whereColumn('customer_invoices.order_id', 'orders.id')
+                ->whereIn('customer_invoices.status', self::REPORTABLE_INVOICE_STATUSES))
+            ->with('customer')
+            ->get()
+            ->map(fn (Order $order): array => [
+                'reference' => $order->order_code,
+                'tax_base' => (string) $order->dpp_amount,
+                'vat' => (string) $order->tax_amount,
+                'buyer_tax_id' => $order->customer?->tax_id,
+            ])->all());
+    }
 
     public function readInvoicesForTaxPeriod(int $tenantId, int $taxPeriodMonth, int $taxPeriodYear): array
     {
@@ -25,8 +51,8 @@ class InvoiceExportReader implements InvoiceExportReaderInterface
                 ->where('tenant_id', $tenantId)
                 ->whereYear('invoice_date', $taxPeriodYear)
                 ->whereMonth('invoice_date', $taxPeriodMonth)
-                ->whereNotIn('status', ['void', 'cancelled'])
-                ->with(['customer.addresses', 'lines'])
+                ->whereIn('status', self::REPORTABLE_INVOICE_STATUSES)
+                ->with(['customer.addresses', 'lines', 'order'])
                 ->get()
         );
 
@@ -55,12 +81,22 @@ class InvoiceExportReader implements InvoiceExportReaderInterface
                 subtotal: (string) $invoice->subtotal,
                 taxAmount: (string) $invoice->tax_amount,
                 totalAmount: (string) $invoice->total_amount,
-                customerTaxId: $customer?->tax_id !== null ? (string) $customer->tax_id : null,
+                customerTaxId: $invoice->getCustomerTaxId(),
                 customerName: $customer?->name !== null ? (string) $customer->name : null,
                 customerAddress: $addressText !== '' ? $addressText : null,
-            ))->toExportArray($invoice->taxExportLines());
+            ))->toExportArray($invoice->taxExportLines()) + [
+                'buyer_type' => $invoice->sales_order_id !== null || $customer?->isCompany() ? 'b2b' : ($invoice->order_id !== null ? 'retail' : null),
+                'buyer_nitku' => $invoice->customer_snapshot_json['nitku'] ?? null,
+                'tax_treatment' => $invoice->order?->tax_treatment,
+            ];
         }
 
         return $snapshots;
     }
+
+    private const REPORTABLE_INVOICE_STATUSES = [
+        CustomerInvoiceStatusEnum::POSTED,
+        CustomerInvoiceStatusEnum::PARTIALLY_PAID,
+        CustomerInvoiceStatusEnum::PAID,
+    ];
 }

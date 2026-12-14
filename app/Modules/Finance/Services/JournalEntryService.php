@@ -52,11 +52,12 @@ class JournalEntryService
         string $currencyCode = 'IDR',
         ?TenantActorInterface $actor = null,
         ?int $companyId = null,
+        ?int $approvedById = null,
     ): JournalEntry {
         return $this->tenantContext->runAs($tenantId, $storeId, function () use (
             $tenantId, $storeId, $postingDate, $idempotencyKey, $lines,
             $sourceModule, $sourceType, $sourceId, $sourceNumber, $journalType,
-            $postingRuleVersionId, $reversalOfJournalId, $notes, $currencyCode, $actor, $companyId
+            $postingRuleVersionId, $reversalOfJournalId, $notes, $currencyCode, $actor, $companyId, $approvedById
         ): JournalEntry {
             // 1. Cek Idempotency: Jika idempotency_key sudah diposting, kembalikan record existing (no-op idempoten)
             $existing = JournalEntry::where('tenant_id', $tenantId)
@@ -134,7 +135,7 @@ class JournalEntryService
                 $tenantId, $storeId, $period, $dateStr, $idempotencyKey, $lines,
                 $sourceModule, $sourceType, $sourceId, $sourceNumber, $journalType,
                 $postingRuleVersionId, $reversalOfJournalId, $notes, $currencyCode,
-                $actor, $totalDebit, $totalCredit, $uniqueAccountIds, $accounts, $companyId
+                $actor, $totalDebit, $totalCredit, $uniqueAccountIds, $accounts, $companyId, $approvedById
             ) {
                 // Urutan Kunci Kanonis: ORDER BY account_id ASC
                 sort($uniqueAccountIds, SORT_NUMERIC);
@@ -175,7 +176,8 @@ class JournalEntryService
                     'total_credit' => $totalCredit,
                     'notes' => $notes,
                     'created_by_user_id' => $actor?->getId(),
-                    'posted_by_user_id' => $actor?->getId(),
+                    'approved_by_user_id' => $approvedById,
+                    'posted_by_user_id' => $approvedById ?? $actor?->getId(),
                     'posted_at' => now(),
                 ]);
 
@@ -280,7 +282,7 @@ class JournalEntryService
     /**
      * Memposting jurnal manual dari DTO.
      */
-    public function postManualJournal(ManualJournalDto $dto, ?TenantActorInterface $actor = null): JournalEntry
+    public function postManualJournal(ManualJournalDto $dto, ?TenantActorInterface $actor = null, ?string $checkerPin = null): JournalEntry
     {
         $journalType = match ($dto->journalType) {
             'OPENING_BALANCE' => JournalTypeEnum::OPENING_BALANCE,
@@ -288,21 +290,41 @@ class JournalEntryService
             default => JournalTypeEnum::MANUAL_ADJUSTMENT,
         };
 
-        return $this->createAndPostJournal(
-            tenantId: $dto->tenantId,
-            storeId: $dto->storeId,
-            postingDate: $dto->postingDate,
-            idempotencyKey: $dto->idempotencyKey,
-            lines: $dto->lines,
-            sourceModule: 'FINANCE',
-            sourceType: 'MANUAL',
-            sourceId: null,
-            sourceNumber: null,
-            journalType: $journalType,
-            notes: $dto->notes,
-            currencyCode: $dto->currencyCode,
-            actor: $actor
-        );
+        return $this->tenantContext->runAs($dto->tenantId, $dto->storeId, fn () => DB::transaction(function () use ($dto, $actor, $checkerPin, $journalType): JournalEntry {
+            $guard = app(\App\Platform\Workflow\MakerCheckerGuard::class);
+            $approvedBy = null;
+            if ($guard->isEnforcedFor($dto->tenantId)) {
+                if ($actor === null || $actor->getTenantId() !== $dto->tenantId) {
+                    throw new DomainException('An authenticated journal maker is required.');
+                }
+                $existing = JournalEntry::query()->where('tenant_id', $dto->tenantId)->where('idempotency_key', $dto->idempotencyKey)->lockForUpdate()->first();
+                if ($existing !== null) {
+                    if ($existing->created_by_user_id !== $actor->getId() || $existing->source_type !== 'MANUAL') {
+                        throw new DomainException('The idempotency key belongs to a different journal.');
+                    }
+
+                    return $existing;
+                }
+                $approvedBy = blank($checkerPin) ? $actor->getId() : app(\App\Modules\Organization\Contracts\OrganizationLookupInterface::class)
+                    ->resolveSupervisorApproverUserId($actor->getId(), $dto->tenantId, (string) $checkerPin, ['finance.journal.post'], $dto->storeId);
+                $guard->assertFinancialApproval($dto->tenantId, $dto->storeId, $actor->getId(), $approvedBy, 'finance.journal.post', 'manual_journal');
+            }
+
+            return $this->createAndPostJournal(
+                tenantId: $dto->tenantId,
+                storeId: $dto->storeId,
+                postingDate: $dto->postingDate,
+                idempotencyKey: $dto->idempotencyKey,
+                lines: $dto->lines,
+                sourceModule: 'FINANCE',
+                sourceType: 'MANUAL',
+                journalType: $journalType,
+                notes: $dto->notes,
+                currencyCode: $dto->currencyCode,
+                actor: $actor,
+                approvedById: $approvedBy,
+            );
+        }));
     }
 
     /**

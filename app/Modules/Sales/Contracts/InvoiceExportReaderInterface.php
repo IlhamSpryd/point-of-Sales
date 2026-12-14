@@ -12,6 +12,9 @@ namespace App\Modules\Sales\Contracts;
  */
 interface InvoiceExportReaderInterface
 {
+    /** @return list<array{reference: string, tax_base: string, vat: string, buyer_tax_id: ?string}> */
+    public function readRetailVatReceipts(int $tenantId, int $taxPeriodMonth, int $taxPeriodYear): array;
+
     /**
      * Read the exportable tax invoices of one tenant for the given monthly tax period.
      *
