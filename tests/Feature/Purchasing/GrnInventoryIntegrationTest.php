@@ -278,7 +278,7 @@ class GrnInventoryIntegrationTest extends TestCase
         $this->assertEquals($this->store->id, $movement->store_id);
         $this->assertEquals($this->ingredient->id, $movement->ingredient_id);
         $this->assertEquals('goods_receipt', $movement->type);
-        $this->assertEquals('25.7500', (string) $movement->quantity);
+        $this->assertSame('25.750000', (string) $movement->quantity);
         $this->assertEquals('14500.0000', (string) $movement->unit_cost);
 
         // 3. Asersi saldo di ingredient_stock_balances

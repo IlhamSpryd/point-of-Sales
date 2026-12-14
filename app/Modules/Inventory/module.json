@@ -16,6 +16,8 @@
         "stock_adjustment_items",
         "product_lots",
         "product_lot_movements",
+        "ingredient_lots",
+        "ingredient_lot_allocations",
         "modifiers",
         "modifier_groups"
     ],

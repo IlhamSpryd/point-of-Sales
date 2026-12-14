@@ -184,6 +184,19 @@ class PosInventoryLedgerDelegationTest extends TestCase
             $teaLeaves->id => ['quantity_required' => 10.0000, 'tenant_id' => $this->tenant->id],
         ]);
 
+        $lotIds = [];
+        foreach ([['later', 3, '480.000000'], ['earlier', 1, '20.000000']] as [$number, $days, $quantity]) {
+            $lotIds[$number] = DB::table('ingredient_lots')->insertGetId([
+                'tenant_id' => $this->tenant->id,
+                'store_id' => $this->store->id,
+                'ingredient_id' => $teaLeaves->id,
+                'lot_number' => $number,
+                'quantity' => $quantity,
+                'remaining_quantity' => $quantity,
+                'expires_at' => now()->addDays($days)->toDateTimeString(),
+            ]);
+        }
+
         DB::table('store_product_assortments')->updateOrInsert(
             ['tenant_id' => $this->tenant->id, 'store_id' => $this->store->id, 'product_id' => $tea->id],
             ['is_available' => true, 'allowed_channels' => json_encode(['pos']), 'updated_at' => now()]
@@ -229,6 +242,8 @@ class PosInventoryLedgerDelegationTest extends TestCase
 
         // 3. Assert legacy mirror was updated
         $this->assertEqualsWithDelta(470.0, (float) $teaLeaves->fresh()->current_stock, 0.001);
+        $this->assertDatabaseHas('ingredient_lots', ['id' => $lotIds['earlier'], 'remaining_quantity' => '0.000000']);
+        $this->assertDatabaseHas('ingredient_lots', ['id' => $lotIds['later'], 'remaining_quantity' => '470.000000']);
 
         // 4. Void order and verify BOM restoration
         $service->voidOrder($order, 'Wrong table order', $this->cashier->id);
@@ -243,5 +258,7 @@ class PosInventoryLedgerDelegationTest extends TestCase
         ]);
 
         $this->assertEqualsWithDelta(500.0, (float) $teaLeaves->fresh()->current_stock, 0.001);
+        $this->assertDatabaseHas('ingredient_lots', ['id' => $lotIds['earlier'], 'remaining_quantity' => '20.000000']);
+        $this->assertDatabaseHas('ingredient_lots', ['id' => $lotIds['later'], 'remaining_quantity' => '480.000000']);
     }
 }

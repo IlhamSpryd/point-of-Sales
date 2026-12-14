@@ -28,6 +28,7 @@ class Company extends Model
         'legal_name',
         'npwp',
         'tax_address',
+        'is_pkp',
         'is_active',
         'is_default',
     ];
@@ -37,6 +38,7 @@ class Company extends Model
         return [
             'is_active' => 'boolean',
             'is_default' => 'boolean',
+            'is_pkp' => 'boolean',
         ];
     }
 

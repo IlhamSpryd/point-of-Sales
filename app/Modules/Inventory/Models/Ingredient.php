@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\DB;
  * @property numeric-string $current_stock
  * @property numeric-string $reorder_level
  * @property numeric-string $cost_per_unit
+ * @property int|null $prep_shelf_life_days
  * @property bool $is_active
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -43,6 +44,7 @@ class Ingredient extends Model
         'unit',
         'current_stock',
         'cost_per_unit',
+        'prep_shelf_life_days',
         'reorder_level',
         'is_active',
         'tenant_id',
@@ -52,6 +54,7 @@ class Ingredient extends Model
         'cost_per_unit' => 'decimal:4',
         'current_stock' => 'decimal:4',
         'reorder_level' => 'decimal:4',
+        'prep_shelf_life_days' => 'integer',
     ];
 
     protected static function booted(): void

@@ -31,7 +31,7 @@ return new class extends Migration
             $table->unique(['tenant_id', 'event_code'], 'uq_posting_rules_event');
             $table->index(['tenant_id', 'source_domain', 'is_active'], 'idx_posting_rules_domain');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_posting_rules_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -61,7 +61,7 @@ return new class extends Migration
             $table->unique(['tenant_id', 'posting_rule_id', 'version_number'], 'uq_prv_version');
             $table->index(['tenant_id', 'posting_rule_id', 'effective_from', 'effective_to', 'status'], 'idx_prv_effective');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_prv_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -98,7 +98,7 @@ return new class extends Migration
             $table->unique(['tenant_id', 'posting_rule_version_id', 'line_sequence'], 'uq_prl_line');
             $table->index(['tenant_id', 'account_id'], 'idx_prl_account');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_prl_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -143,7 +143,7 @@ return new class extends Migration
             $table->index(['status', 'next_retry_at', 'id'], 'idx_feo_worker_poll');
             $table->index(['tenant_id', 'source_module', 'source_type', 'source_id'], 'idx_feo_source');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_feo_tenant')
                     ->references('id')
                     ->on('tenants')

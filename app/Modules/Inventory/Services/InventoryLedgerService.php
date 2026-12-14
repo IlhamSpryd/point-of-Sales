@@ -12,6 +12,7 @@ use App\Modules\Inventory\Models\Ingredient;
 use App\Modules\Inventory\Models\IngredientStockBalance;
 use App\Modules\Inventory\Models\StockBalance;
 use App\Platform\Audit\AuditLoggerInterface;
+use App\Platform\Configuration\TypedConfigService;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -43,7 +44,8 @@ class InventoryLedgerService
     /**
      * Catat satu mutasi pergerakan stok dan sinkronisasi saldo.
      *
-     * @return array{movement: object{id: int}, balance: object|null, previous_quantity: string, new_quantity: string}
+     * @param  array{order_id: int, lot_number: string, expires_at: ?string}|null  $prepLot
+     * @return array{movement: object{id: int}, balance: object|null, previous_quantity: string, new_quantity: string, earliest_lot_expiry: ?string}
      */
     public function recordMovement(
         int $tenantId,
@@ -61,7 +63,9 @@ class InventoryLedgerService
         ?int $storageLocationId = null, // Forward-compatible parameter (OD-01)
         ?int $variantId = null,
         ?int $warehouseId = null,
-        bool $allowNegative = false
+        ?bool $allowNegative = null,
+        ?int $restoresIngredientMovementId = null,
+        ?array $prepLot = null,
     ): array {
         $movementItem = [
             'store_id' => $storeId,
@@ -79,6 +83,8 @@ class InventoryLedgerService
             'storage_location_id' => $storageLocationId,
             'variant_id' => $variantId,
             'allow_negative' => $allowNegative,
+            'restores_ingredient_movement_id' => $restoresIngredientMovementId,
+            'prep_lot' => $prepLot,
         ];
 
         $results = $this->recordBatchMovements($tenantId, [$movementItem]);
@@ -106,9 +112,11 @@ class InventoryLedgerService
      *     reference_id?: ?int,
      *     warehouse_id?: ?int,
      *     storage_location_id?: ?int,
-     *     allow_negative?: bool
+     *     allow_negative?: ?bool,
+     *     restores_ingredient_movement_id?: ?int,
+     *     prep_lot?: array{order_id: int, lot_number: string, expires_at: ?string}|null
      * }>  $movements
-     * @return array<int, array{movement: object{id: int}, balance: object|null, previous_quantity: string, new_quantity: string}>
+     * @return array<int, array{movement: object{id: int}, balance: object|null, previous_quantity: string, new_quantity: string, earliest_lot_expiry: ?string}>
      *
      * @throws ValidationException|DomainException
      */
@@ -135,6 +143,7 @@ class InventoryLedgerService
                         'balance' => $balance,
                         'previous_quantity' => (string) ($balance->quantity ?? 0),
                         'new_quantity' => (string) ($balance->quantity ?? 0),
+                        'earliest_lot_expiry' => null,
                     ];
 
                     continue;
@@ -161,21 +170,28 @@ class InventoryLedgerService
         }
 
         return DB::transaction(function () use ($tenantId, $pendingEntries, $resultsByIndex, $deferredDuplicates) {
+            DB::table('tenants')->where('id', $tenantId)->sharedLock()->firstOrFail();
+            if (app(TypedConfigService::class)->get('inventory.default_costing_method', $tenantId) !== 'weighted_average') {
+                throw new DomainException('The inventory ledger does not support the configured costing method.');
+            }
+
             // 2. Kumpulkan target unik untuk penguncian kanonik (INV-M4-07)
             $uniqueTargets = [];
             foreach ($pendingEntries as $entry) {
                 $m = $entry['item'];
                 $key = "{$m['store_id']}_{$m['item_type']}_{$m['item_id']}";
+                $allowNegative = $m['allow_negative']
+                    ?? (bool) app(TypedConfigService::class)->get('pos.allow_negative_stock', $tenantId);
                 if (! isset($uniqueTargets[$key])) {
                     $uniqueTargets[$key] = [
                         'store_id' => (int) $m['store_id'],
                         'item_type' => $m['item_type'],
                         'item_id' => (int) $m['item_id'],
                         'net_delta' => '0',
-                        'allow_negative' => ! empty($m['allow_negative']),
+                        'allow_negative' => false,
                     ];
                 }
-                if (! empty($m['allow_negative'])) {
+                if ($allowNegative) {
                     $uniqueTargets[$key]['allow_negative'] = true;
                 }
                 $uniqueTargets[$key]['net_delta'] = bcadd(
@@ -294,6 +310,23 @@ class InventoryLedgerService
                     warehouseId: $m['warehouse_id'] ?? null
                 );
 
+                $earliestLotExpiry = null;
+                if ($itemType === 'ingredient') {
+                    $lotService = app(IngredientLotService::class);
+                    if (bccomp($delta, '0', 6) < 0 && in_array($rawType, ['adjustment_out', 'sale_deduction'], true)) {
+                        $earliestLotExpiry = $lotService->consume(
+                            $tenantId, $storeId, $itemId, $movementId, bcsub('0', $delta, 6), $previousQty,
+                        );
+                    } elseif ($rawType === 'restore_compensation' && isset($m['restores_ingredient_movement_id'])) {
+                        $lotService->restore($tenantId, $storeId, $itemId, $m['restores_ingredient_movement_id'], $movementId);
+                    } elseif ($rawType === 'adjustment_in' && isset($m['prep_lot'])) {
+                        $lot = $m['prep_lot'];
+                        $lotService->createPrepOutput(
+                            $tenantId, $storeId, $itemId, $lot['order_id'], $lot['lot_number'], $delta, $movementUnitCost, $lot['expires_at'],
+                        );
+                    }
+                }
+
                 // 8. Perbarui baris proyeksi balance
                 $this->updateBalanceRow(
                     tenantId: $tenantId,
@@ -331,6 +364,7 @@ class InventoryLedgerService
                     'balance' => $currentBalance,
                     'previous_quantity' => $previousQty,
                     'new_quantity' => $newQty,
+                    'earliest_lot_expiry' => $earliestLotExpiry,
                 ];
 
                 $storesToFlushCache[$storeId] = true;

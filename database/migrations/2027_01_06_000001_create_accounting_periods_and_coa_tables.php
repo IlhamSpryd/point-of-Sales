@@ -36,7 +36,7 @@ return new class extends Migration
             $table->unique(['tenant_id', 'start_date', 'end_date'], 'uq_acc_periods_dates');
             $table->index(['tenant_id', 'status', 'start_date', 'end_date'], 'idx_acc_periods_lookup');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_acc_periods_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -81,7 +81,7 @@ return new class extends Migration
             $table->index(['tenant_id', 'account_type', 'is_active', 'is_postable'], 'idx_coa_type_active');
             $table->index(['tenant_id', 'parent_id'], 'idx_coa_parent');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_coa_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -121,7 +121,7 @@ return new class extends Migration
             $table->unique(['tenant_id', 'id'], 'uq_pcc_tenant_id');
             $table->unique(['tenant_id', 'accounting_period_id', 'gate_code'], 'uq_pcc_period_gate');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_pcc_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -154,7 +154,7 @@ return new class extends Migration
             $table->unique(['tenant_id', 'id'], 'uq_pcl_tenant_id');
             $table->index(['tenant_id', 'accounting_period_id', 'created_at'], 'idx_pcl_period');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_pcl_tenant')
                     ->references('id')
                     ->on('tenants')

@@ -50,7 +50,7 @@ return new class extends Migration
             $table->index(['tenant_id', 'source_module', 'source_type', 'source_id'], 'idx_je_source');
             $table->index(['tenant_id', 'store_id', 'posting_date'], 'idx_je_store_date');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_je_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -120,7 +120,7 @@ return new class extends Migration
             $table->index(['tenant_id', 'store_id', 'account_id'], 'idx_jl_store_account');
             $table->index(['tenant_id', 'customer_id', 'supplier_id'], 'idx_jl_subledger_partner');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_jl_tenant')
                     ->references('id')
                     ->on('tenants')
@@ -174,7 +174,7 @@ return new class extends Migration
             $table->unique(['tenant_id', 'accounting_period_id', 'account_id', 'store_scope_key'], 'uq_apb_scope');
             $table->index(['tenant_id', 'accounting_period_id', 'store_id'], 'idx_apb_period_store');
 
-            if ($driver === 'mysql') {
+            if (in_array($driver, ['mysql', 'mariadb'], true)) {
                 $table->foreign('tenant_id', 'fk_apb_tenant')
                     ->references('id')
                     ->on('tenants')

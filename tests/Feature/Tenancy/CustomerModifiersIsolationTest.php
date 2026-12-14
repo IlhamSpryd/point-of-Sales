@@ -54,7 +54,7 @@ class CustomerModifiersIsolationTest extends TestCase
                 'store_id' => $this->storeA->id,
                 'table_name' => 'Meja A',
                 'table_code' => 'TBL-A',
-                'secure_token' => 'token-a',
+                'secure_token' => 'a26d8fc9-ead3-4f9a-b1ad-bf5cb7543801',
                 'capacity' => 4,
                 'is_active' => true,
             ]);
@@ -78,7 +78,7 @@ class CustomerModifiersIsolationTest extends TestCase
                 'store_id' => $this->storeB->id,
                 'table_name' => 'Meja B',
                 'table_code' => 'TBL-B',
-                'secure_token' => 'token-b',
+                'secure_token' => 'a26d8fc9-ead3-4f9a-b1ad-bf5cb7543802',
                 'capacity' => 2,
                 'is_active' => true,
             ]);

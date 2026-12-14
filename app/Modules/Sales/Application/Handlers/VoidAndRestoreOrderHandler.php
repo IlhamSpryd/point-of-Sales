@@ -390,14 +390,15 @@ class VoidAndRestoreOrderHandler
                     storeId: (int) $orderStoreId,
                     itemType: 'ingredient',
                     itemId: (int) $ingredient->id,
-                    quantityDelta: abs((float) $deduction->quantity),
+                    quantityDelta: bcsub('0', (string) $deduction->quantity, 6),
                     type: IngredientStockMovementTypeEnum::RestoreCompensation,
                     unitCost: $ingredient->cost_per_unit ? (float) $ingredient->cost_per_unit : null,
                     reason: "Automatic ingredient compensation: order {$order->order_code} transitioned to {$order->order_status->value}.",
                     idempotencyKey: $idempotencyKey,
                     orderId: (int) $order->id,
                     orderItemId: (int) $deduction->order_item_id,
-                    userId: $userId
+                    userId: $userId,
+                    restoresIngredientMovementId: $deduction->id,
                 );
             }
         }

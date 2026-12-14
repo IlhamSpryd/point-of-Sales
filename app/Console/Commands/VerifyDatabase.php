@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Modules\Finance\Database\FinanceForeignKeys;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -30,6 +31,21 @@ class VerifyDatabase extends Command
     public function handle()
     {
         $this->info('Running Database Verification Suite...');
+
+        if (in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            ['missing' => $missing, 'mismatched' => $mismatched] = FinanceForeignKeys::inspect();
+            foreach ($missing as $table => $keys) {
+                foreach (array_keys($keys) as $name) {
+                    $this->error("Missing Finance foreign key: {$table}.{$name}");
+                }
+            }
+            foreach ($mismatched as $name) {
+                $this->error("Unexpected Finance foreign key definition: {$name}");
+            }
+            if ($missing !== [] || $mismatched !== []) {
+                return self::FAILURE;
+            }
+        }
 
         $path = base_path('database/sql/verify');
         if (! File::exists($path)) {

@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Sales\Domain\Services;
 
 use App\Core\Context\TenantContext;
+use App\Core\Contracts\StoreFiscalProfileReader;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Inventory\Models\Modifier;
 use App\Modules\Organization\Models\Setting;
 use App\Modules\Pricing\Services\CatalogPriceResolverService;
+use App\Platform\Configuration\TypedConfigService;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -19,13 +21,15 @@ class OrderTotalsCalculatorService
     /**
      * Calculate order tax, service charge, and rounded total using BCMath / Money value semantics.
      *
-     * @return array{tax_amount: int, total_amount: int, dpp_amount: int, service_charge_amount: int, rounding_adjustment: int}
+     * @return array{tax_amount: int, total_amount: int, dpp_amount: int, service_charge_amount: int, rounding_adjustment: int, tax_treatment: ?string}
      */
     public function calculateOrderTotals(
         string|int|float $subtotalAmount,
         string|int|float $discountAmount = 0,
         string|int|float $serviceChargeAmount = 0,
-        ?bool $taxInclusive = null
+        ?bool $taxInclusive = null,
+        ?int $storeId = null,
+        bool $tableService = false,
     ): array {
         $subtotalStr = bcadd((string) $subtotalAmount, '0', 4);
         $discountStr = bcadd((string) $discountAmount, '0', 4);
@@ -52,24 +56,24 @@ class OrderTotalsCalculatorService
         $scAmountInt = (int) self::roundHalfUp($scAmountStr, 0);
 
         // 2. Tax Calculation
-        $taxRateStr = $tenantId !== null
-            ? (string) Setting::get('tax_rate', (string) config('pos.tax_rate', '0.11'))
-            : (string) config('pos.tax_rate', '0.11');
+        [$taxTreatment, $taxRateStr] = $this->resolveTax($tenantId, $storeId, $tableService);
 
         $isTaxInclusive = $taxInclusive ?? ($tenantId !== null ? (bool) Setting::get('tax_inclusive', false) : false);
+        $amountBeforeTax = bcadd($dppStr, (string) $scAmountInt, 4);
+        $taxBase = $taxTreatment === 'pbjt' ? $amountBeforeTax : $dppStr;
 
         if ($isTaxInclusive) {
-            // In inclusive mode: DPP includes tax: dppExTax = dpp / (1 + tax_rate)
             $divisor = bcadd('1', $taxRateStr, 6);
-            $dppExTax = bccomp($divisor, '0', 6) > 0 ? bcdiv($dppStr, $divisor, 4) : $dppStr;
-            $taxAmountRaw = bcsub($dppStr, $dppExTax, 4);
+            $dppExTax = bccomp($divisor, '0', 6) > 0 ? bcdiv($taxBase, $divisor, 4) : $taxBase;
+            $taxAmountRaw = bcsub($taxBase, $dppExTax, 4);
             $taxAmountInt = (int) self::roundHalfUp($taxAmountRaw, 0);
-            $unroundedTotal = (int) self::roundHalfUp(bcadd($dppStr, (string) $scAmountInt, 4), 0);
+            $unroundedTotal = (int) self::roundHalfUp($amountBeforeTax, 0);
+            $reportedBase = $taxTreatment === null ? $dppStr : $dppExTax;
         } else {
-            // Standar F&B / PB1: Tax = DPP * tax_rate
-            $taxAmountRaw = bcmul($dppStr, $taxRateStr, 4);
+            $taxAmountRaw = bcmul($taxBase, $taxRateStr, 4);
             $taxAmountInt = (int) self::roundHalfUp($taxAmountRaw, 0);
-            $unroundedTotal = (int) self::roundHalfUp(bcadd(bcadd($dppStr, (string) $scAmountInt, 4), (string) $taxAmountInt, 4), 0);
+            $unroundedTotal = (int) self::roundHalfUp(bcadd($amountBeforeTax, (string) $taxAmountInt, 4), 0);
+            $reportedBase = $taxBase;
         }
 
         // 3. Cash Rounding
@@ -85,7 +89,8 @@ class OrderTotalsCalculatorService
             return [
                 'tax_amount' => $taxAmountInt,
                 'total_amount' => $unroundedTotal,
-                'dpp_amount' => (int) self::roundHalfUp($dppStr, 0),
+                'dpp_amount' => (int) self::roundHalfUp($reportedBase, 0),
+                'tax_treatment' => $taxTreatment,
                 'service_charge_amount' => $scAmountInt,
                 'rounding_adjustment' => 0,
             ];
@@ -103,10 +108,35 @@ class OrderTotalsCalculatorService
         return [
             'tax_amount' => $taxAmountInt,
             'total_amount' => $roundedTotal,
-            'dpp_amount' => (int) self::roundHalfUp($dppStr, 0),
+            'dpp_amount' => (int) self::roundHalfUp($reportedBase, 0),
+            'tax_treatment' => $taxTreatment,
             'service_charge_amount' => $scAmountInt,
             'rounding_adjustment' => $roundingAdjustment,
         ];
+    }
+
+    /** @return array{?string, string} */
+    private function resolveTax(?int $tenantId, ?int $storeId, bool $tableService): array
+    {
+        $context = app(TenantContext::class);
+        $storeId ??= $context->getStoreId();
+        $profile = $tenantId === null ? ['company_id' => null, 'fnb' => false, 'pkp' => null]
+            : app(StoreFiscalProfileReader::class)->read($tenantId, $storeId, $context->getCompanyId());
+        if ($tableService && $profile['fnb']) {
+            return ['pbjt', '0.10'];
+        }
+
+        if ($profile['pkp'] === false) {
+            return ['non_pkp', '0.00'];
+        }
+
+        $ppnRate = (string) app(TypedConfigService::class)->get('tax.default_ppn_rate', $profile['company_id']);
+        $rate = bcdiv($ppnRate, '100', 6);
+        if ($profile['pkp'] === true) {
+            return ['ppn', $rate];
+        }
+
+        return [null, $tenantId === null ? $rate : (string) Setting::get('tax_rate', $rate)];
     }
 
     /**

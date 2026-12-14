@@ -44,6 +44,8 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property numeric-string $dpp_amount
+ * @property ?string $tax_treatment
+ * @property mixed $expired_credit_released_at
  * @property numeric-string $rounding_adjustment
  * @property int $user_id
  * @property int|null $shift_id

@@ -38,7 +38,7 @@ class ManufacturingOrderService
         ?int $userId = null
     ): ManufacturingOrder {
         $qtyStr = (string) $plannedQuantity;
-        if (bccomp($qtyStr, '0', 4) <= 0) {
+        if (bccomp($qtyStr, '0', 6) <= 0) {
             throw new InvalidArgumentException('Planned quantity must be greater than zero.');
         }
 
@@ -81,7 +81,7 @@ class ManufacturingOrderService
         ?int $userId = null
     ): ManufacturingOrder {
         $qtyStr = (string) $plannedQuantity;
-        if (bccomp($qtyStr, '0', 4) <= 0) {
+        if (bccomp($qtyStr, '0', 6) <= 0) {
             throw new InvalidArgumentException('Planned quantity must be greater than zero.');
         }
 
@@ -139,8 +139,8 @@ class ManufacturingOrderService
                 throw new RuntimeException("Cannot complete an already {$order->status} manufacturing order.");
             }
 
-            $actualProduced = (string) ($producedQuantity ?? $order->planned_quantity);
-            if (bccomp($actualProduced, '0', 4) <= 0) {
+            $actualProduced = bcadd((string) ($producedQuantity ?? $order->planned_quantity), '0', 6);
+            if (bccomp($actualProduced, '0', 6) <= 0) {
                 throw new InvalidArgumentException('Produced quantity must be greater than zero.');
             }
 
@@ -152,18 +152,30 @@ class ManufacturingOrderService
                 $prepIngredientId = (int) $order->destination_ingredient_id;
                 $recipeItems = IngredientRecipe::where('tenant_id', $order->tenant_id)
                     ->where('parent_ingredient_id', $prepIngredientId)
-                    ->with('componentIngredient')
+                    ->orderBy('component_ingredient_id')
                     ->get();
 
                 if ($recipeItems->isEmpty()) {
                     throw new RuntimeException("Resep bahan olahan (IngredientRecipe) untuk bahan baku #{$prepIngredientId} belum dikonfigurasi.");
                 }
 
+                $ingredientIds = $recipeItems->pluck('component_ingredient_id')->push($prepIngredientId);
+                $ingredients = Ingredient::where('tenant_id', $order->tenant_id)
+                    ->whereIn('id', $ingredientIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+                $parentIngredient = $ingredients->get($prepIngredientId)
+                    ?? throw new RuntimeException('Prep output ingredient is no longer available.');
+
+                $earliestExpiry = null;
                 foreach ($recipeItems as $recipeItem) {
                     $itemQty = (string) ($recipeItem->quantity_required ?? '1.0000');
-                    $requiredQty = bcmul($itemQty, $actualProduced, 4);
+                    $requiredQty = bcmul($itemQty, $actualProduced, 6);
 
-                    $compIngredient = $recipeItem->componentIngredient;
+                    $compIngredient = $ingredients->get($recipeItem->component_ingredient_id)
+                        ?? throw new RuntimeException('A prep recipe component is no longer available.');
                     $unitCost = (float) $compIngredient->cost_per_unit;
                     $lineCost = bcmul($requiredQty, (string) $unitCost, 4);
                     $totalMaterialCost = bcadd($totalMaterialCost, $lineCost, 4);
@@ -178,23 +190,29 @@ class ManufacturingOrderService
                         'total_cost' => (float) $lineCost,
                     ];
 
-                    $this->inventoryLedgerService->recordMovement(
+                    $movement = $this->inventoryLedgerService->recordMovement(
                         tenantId: $order->tenant_id,
                         storeId: $order->store_id,
                         itemType: 'ingredient',
                         itemId: (int) $recipeItem->component_ingredient_id,
-                        quantityDelta: bcsub('0', $requiredQty, 4),
+                        quantityDelta: bcsub('0', $requiredQty, 6),
                         type: IngredientStockMovementTypeEnum::AdjustmentOut,
                         unitCost: $unitCost,
                         reason: "Kitchen prep consumption MO #{$order->order_number}",
                         idempotencyKey: "mo-prep-ing-{$order->id}-{$recipeItem->component_ingredient_id}",
                         userId: $order->created_by
                     );
+                    $expiry = $movement['earliest_lot_expiry'];
+                    if ($expiry !== null && ($earliestExpiry === null || $expiry < $earliestExpiry)) {
+                        $earliestExpiry = $expiry;
+                    }
                 }
 
                 // Tambahkan stok bahan olahan (parent ingredient) melalui InventoryLedgerService
-                $parentIngredient = Ingredient::where('id', $prepIngredientId)->first();
-                $unitCostPrep = (float) bcdiv($totalMaterialCost, $actualProduced, 4);
+                $unitCostPrep = bcdiv($totalMaterialCost, $actualProduced, 4);
+                $hasMaterialCost = bccomp($unitCostPrep, '0', 4) > 0;
+                $shelfLifeDays = $parentIngredient->prep_shelf_life_days;
+                $expiry = $earliestExpiry ?? ($shelfLifeDays === null ? null : now()->addDays($shelfLifeDays)->toDateTimeString());
 
                 $this->inventoryLedgerService->recordMovement(
                     tenantId: $order->tenant_id,
@@ -203,18 +221,18 @@ class ManufacturingOrderService
                     itemId: $prepIngredientId,
                     quantityDelta: $actualProduced,
                     type: IngredientStockMovementTypeEnum::AdjustmentIn,
-                    unitCost: $unitCostPrep > 0 ? $unitCostPrep : null,
+                    unitCost: $hasMaterialCost ? $unitCostPrep : null,
                     reason: "Kitchen prep output MO #{$order->order_number}",
                     idempotencyKey: "mo-prep-output-{$order->id}",
-                    userId: $order->created_by
+                    userId: $order->created_by,
+                    prepLot: ['order_id' => $order->id, 'lot_number' => $order->order_number, 'expires_at' => $expiry],
                 );
 
-                if ($unitCostPrep > 0 && $parentIngredient instanceof Ingredient) {
-                    $parentIngredient->cost_per_unit = (string) $unitCostPrep;
+                if ($hasMaterialCost) {
+                    $parentIngredient->cost_per_unit = $unitCostPrep;
                     $parentIngredient->save();
                 }
 
-                $parentName = $parentIngredient instanceof Ingredient ? $parentIngredient->name : "#{$prepIngredientId}";
                 $this->financialOutboxDispatcher->recordOutboxEvent(
                     tenantId: $order->tenant_id,
                     storeId: $order->store_id,
@@ -229,10 +247,10 @@ class ManufacturingOrderService
                         'order_number' => $order->order_number,
                         'destination_type' => 'ingredient',
                         'destination_ingredient_id' => $prepIngredientId,
-                        'ingredient_name' => $parentName,
+                        'ingredient_name' => $parentIngredient->name,
                         'produced_quantity' => (float) $actualProduced,
                         'total_material_cost' => (float) $totalMaterialCost,
-                        'unit_material_cost' => $unitCostPrep,
+                        'unit_material_cost' => (float) $unitCostPrep,
                         'currency' => 'IDR',
                         'ingredients_consumed' => $consumedSummary,
                     ]

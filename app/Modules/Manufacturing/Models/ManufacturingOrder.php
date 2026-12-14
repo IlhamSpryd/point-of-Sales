@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Manufacturing\Models;
 
+use App\Casts\LegacyQuantityCast;
 use App\Core\Scopes\TenantScope;
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
@@ -64,8 +65,8 @@ class ManufacturingOrder extends Model
     protected function casts(): array
     {
         return [
-            'planned_quantity' => 'decimal:4',
-            'produced_quantity' => 'decimal:4',
+            'planned_quantity' => LegacyQuantityCast::class,
+            'produced_quantity' => LegacyQuantityCast::class,
             'planned_start_date' => 'date',
             'completed_at' => 'datetime',
         ];

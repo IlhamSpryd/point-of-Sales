@@ -81,7 +81,7 @@ class TenantScopedUniqueTest extends TestCase
             DB::table('tables')->insert([
                 'tenant_id' => $tid, 'store_id' => $tid === $this->tenantA->id ? $this->storeA->id : $this->storeB->id,
                 'table_name' => 'M-01', 'table_code' => 'TC-'.$tid, 'capacity' => 2, 'area' => 'Main', 'is_active' => 1,
-                'secure_token' => 'tok-'.$tid, 'operational_status' => 'available',
+                'secure_token' => (string) \Illuminate\Support\Str::uuid(), 'operational_status' => 'available',
             ]);
         }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Inventory\Models;
 
+use App\Casts\LegacyQuantityCast;
 use App\Core\Traits\AssignsStore;
 use App\Core\Traits\AssignsTenant;
 use App\Core\Traits\ScopedToStore;
@@ -54,7 +55,7 @@ class IngredientStockMovement extends Model
 
     protected $casts = [
         'type' => IngredientStockMovementTypeEnum::class,
-        'quantity' => 'decimal:4',
+        'quantity' => LegacyQuantityCast::class,
         'unit_cost' => 'decimal:4',
         'balance_after' => 'decimal:4',
     ];

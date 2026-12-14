@@ -4,12 +4,30 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Tenancy;
 
+use App\Modules\Finance\Database\FinanceForeignKeys;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class TenantSchemaInvariantTest extends TestCase
 {
     protected bool $optOutFromDefaultTenant = true;
+
+    public function test_mysql_family_drivers_install_the_same_composite_foreign_key_count(): void
+    {
+        $driver = DB::connection()->getDriverName();
+        $this->assertContains($driver, ['mysql', 'mariadb']);
+
+        $keys = DB::table('information_schema.KEY_COLUMN_USAGE')
+            ->where('TABLE_SCHEMA', DB::connection()->getDatabaseName())
+            ->whereColumn('REFERENCED_TABLE_SCHEMA', 'TABLE_SCHEMA')
+            ->select('TABLE_NAME', 'CONSTRAINT_NAME')
+            ->groupBy('TABLE_NAME', 'CONSTRAINT_NAME')
+            ->havingRaw('COUNT(*) > 1')
+            ->get();
+
+        $this->assertCount(556, $keys, "Composite foreign key parity is broken on the {$driver} driver.");
+        $this->assertSame(['missing' => [], 'mismatched' => []], FinanceForeignKeys::inspect());
+    }
 
     public function test_tenant_owned_tables_enforce_non_null_indexed_and_composite_tenant_keys(): void
     {
