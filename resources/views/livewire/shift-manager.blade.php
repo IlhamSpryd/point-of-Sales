@@ -507,6 +507,14 @@
                     @error('cashierPin') <span class="text-xs text-destructive mt-1 block">{{ $message }}</span> @enderror
                 </div>
 
+                <div>
+                    <label for="close-shift-supervisor-pin" class="block text-xs font-bold text-muted-foreground mb-1">Supervisor PIN (required when variance exceeds tolerance)</label>
+                    <input id="close-shift-supervisor-pin" type="password" wire:model="closeSupervisorPin" inputmode="numeric" maxlength="6" autocomplete="off"
+                        class="min-h-[44px] w-full px-3.5 py-2.5 bg-background border border-border rounded-xl text-sm text-foreground focus:ring-1 focus:ring-ring outline-none">
+                    @error('closeSupervisorPin') <span role="alert" class="text-xs text-destructive mt-1 block">{{ $message }}</span> @enderror
+                    @error('supervisor_pin') <span role="alert" class="text-xs text-destructive mt-1 block">{{ $message }}</span> @enderror
+                </div>
+
                 {{-- Discrepancy Notes --}}
                 <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1">Notes / Discrepancy Explanation</label>

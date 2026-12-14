@@ -71,6 +71,15 @@ class ShiftCloseAccountingTest extends TestCase
             'pin_hash' => '123456',
         ]);
 
+        $supervisorRole = Role::create(['tenant_id' => $this->tenant->id, 'name' => 'Supervisor']);
+        $supervisor = User::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'role_id' => $supervisorRole->id,
+            'pin_hash' => '654321',
+            'is_active' => true,
+        ]);
+        $supervisor->stores()->attach($this->store->id, ['tenant_id' => $this->tenant->id]);
+
         $this->device = Device::create([
             'tenant_id' => $this->tenant->id,
             'store_id' => $this->store->id,
@@ -100,7 +109,8 @@ class ShiftCloseAccountingTest extends TestCase
             $this->device->id,
             $this->cashier->id,
             550000,
-            '123456'
+            '123456',
+            supervisorPin: '654321',
         );
 
         $this->assertNotNull($closedShift);
@@ -152,7 +162,8 @@ class ShiftCloseAccountingTest extends TestCase
             $this->device->id,
             $this->cashier->id,
             480000,
-            '123456'
+            '123456',
+            supervisorPin: '654321',
         );
 
         $this->assertNotNull($closedShift);

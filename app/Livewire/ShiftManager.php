@@ -43,6 +43,8 @@ class ShiftManager extends Component
 
     public string $supervisorPin = '';
 
+    public string $closeSupervisorPin = '';
+
     protected function allowsSuspendedTenantAccess(): bool
     {
         $refererPath = trim((string) parse_url((string) request()->headers->get('referer', ''), PHP_URL_PATH), '/');
@@ -200,9 +202,11 @@ class ShiftManager extends Component
         $this->validate([
             'closing_balance' => 'required|integer|min:0',
             'notes' => 'nullable|string|max:1000',
+            'closeSupervisorPin' => 'nullable|digits:6',
         ]);
 
         $shiftService = app(ShiftService::class);
+        $supervisorPin = filled($this->closeSupervisorPin) ? $this->closeSupervisorPin : null;
 
         try {
             if ($this->activeShift->device_id !== null && ! empty($pinToVerify)) {
@@ -211,15 +215,20 @@ class ShiftManager extends Component
                     $this->activeShift->device_id,
                     (int) $user->id,
                     (int) $this->closing_balance,
-                    $pinToVerify
+                    $pinToVerify,
+                    supervisorPin: $supervisorPin,
                 );
             } else {
-                $closedShift = $shiftService->closeShift((int) $user->id, (int) $this->closing_balance, $this->notes);
+                $closedShift = $shiftService->closeShiftForCashier(
+                    (int) $user->id, (int) $this->closing_balance, $this->notes, $supervisorPin,
+                );
             }
         } catch (\DomainException $e) {
             $this->addError('closeShift', $e->getMessage());
 
             return;
+        } finally {
+            $this->closeSupervisorPin = '';
         }
 
         $this->loadActiveShift();

@@ -12,6 +12,7 @@ use App\Core\Traits\ScopedToStore;
 use App\Core\Traits\ScopedToTenant;
 use App\Modules\Customers\Models\Customer;
 use App\Modules\Sales\Contracts\InvoiceReaderInterface;
+use App\Modules\Sales\Domain\StateMachines\CustomerInvoiceStateMachine;
 use App\Modules\Sales\Enums\CustomerInvoiceStatusEnum;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -208,7 +209,7 @@ class CustomerInvoice extends Model implements InvoiceReaderInterface
 
     public function canBeVoided(): bool
     {
-        return $this->status === CustomerInvoiceStatusEnum::POSTED
+        return CustomerInvoiceStateMachine::canTransition($this->status, CustomerInvoiceStatusEnum::VOIDED, allowReplay: false)
             && bccomp((string) $this->paid_amount, '0.00', 2) === 0
             && bccomp((string) $this->credit_applied_amount, '0.00', 2) === 0;
     }
@@ -263,7 +264,9 @@ class CustomerInvoice extends Model implements InvoiceReaderInterface
     {
         $snapshot = $this->customer_snapshot_json;
 
-        return $this->customer->tax_id ?? (is_array($snapshot) && isset($snapshot['tax_id']) ? (string) $snapshot['tax_id'] : null);
+        return is_array($snapshot) && array_key_exists('tax_id', $snapshot)
+            ? ($snapshot['tax_id'] === null ? null : (string) $snapshot['tax_id'])
+            : $this->customer?->tax_id;
     }
 
     public function getCustomerName(): ?string
@@ -288,7 +291,7 @@ class CustomerInvoice extends Model implements InvoiceReaderInterface
      */
     public function toExportArray(?array $lines = null): array
     {
-        $this->loadMissing('customer');
+        $this->loadMissing(['customer', 'order']);
 
         return [
             'id' => (int) $this->id,
@@ -303,6 +306,9 @@ class CustomerInvoice extends Model implements InvoiceReaderInterface
             'customer_name' => $this->getCustomerName(),
             'customer_tax_id' => $this->getCustomerTaxId(),
             'customer_address' => $this->getCustomerAddress(),
+            'buyer_type' => $this->sales_order_id !== null || $this->customer?->isCompany() ? 'b2b' : ($this->order_id !== null ? 'retail' : null),
+            'buyer_nitku' => $this->customer_snapshot_json['nitku'] ?? null,
+            'tax_treatment' => $this->order?->tax_treatment,
             'lines' => $lines ?? $this->taxExportLines(),
         ];
     }

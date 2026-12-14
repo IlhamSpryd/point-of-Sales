@@ -171,6 +171,9 @@
 
     {{-- Operational Context Banner (Shift Warning) --}}
     @include('livewire.pos.partials.operational-banner')
+    @if ($autoLockMinutes > 0)
+        @include('livewire.pos.partials.terminal-idle-lock')
+    @endif
 
     <!-- Main Structure: Left (Header + Product Catalog & Discovery) & Right (Full-Height Order Cart) -->
     <div class="flex flex-row w-full h-full p-3 lg:p-4 gap-3 lg:gap-4 overflow-hidden bg-background min-h-0">

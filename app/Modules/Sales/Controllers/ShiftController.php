@@ -76,13 +76,19 @@ class ShiftController extends Controller
         $validated = $request->validate([
             'closing_balance' => 'required|integer|min:0',
             'notes' => 'nullable|string|max:500',
+            'supervisor_pin' => 'nullable|digits:6',
         ]);
 
-        $closed = $this->shiftService->closeShift(
-            (int) Auth::id(),
-            (int) $validated['closing_balance'],
-            $validated['notes'] ?? null
-        );
+        try {
+            $closed = $this->shiftService->closeShiftForCashier(
+                (int) Auth::id(),
+                (int) $validated['closing_balance'],
+                $validated['notes'] ?? null,
+                $validated['supervisor_pin'] ?? null,
+            );
+        } catch (\DomainException $exception) {
+            return response()->json(['success' => false, 'message' => $exception->getMessage()], 422);
+        }
 
         if (! $closed) {
             return response()->json([

@@ -14,6 +14,7 @@ use App\Enums\PurchaseRequestStatusEnum;
 use App\Enums\SupplierStatusEnum;
 use App\Modules\Organization\Models\Setting;
 use App\Modules\Organization\Models\User;
+use App\Modules\Purchasing\Domain\StateMachines\PurchaseOrderStateMachine;
 use App\Modules\Purchasing\Models\PurchaseOrder;
 use App\Modules\Purchasing\Models\PurchaseOrderLine;
 use App\Modules\Purchasing\Models\PurchaseOrderLinePrAllocation;
@@ -474,23 +475,23 @@ class PurchaseOrderService
      */
     public function submitPurchaseOrder(PurchaseOrder $po, User $actor): PurchaseOrder
     {
-        if (! $po->isDraft()) {
-            throw ValidationException::withMessages([
-                'status' => ['PO can only be submitted for approval from Draft status.'],
-            ]);
-        }
-
         return DB::transaction(function () use ($po, $actor) {
+            $po = $this->lockPurchaseOrder($po);
+            if (! $po->isDraft()) {
+                throw ValidationException::withMessages([
+                    'status' => ['PO can only be submitted for approval from Draft status.'],
+                ]);
+            }
             $approvalReq = $this->approvalService->initiateApproval($po, $actor);
+            $nextStatus = $approvalReq === null ? PurchaseOrderStatusEnum::Approved : PurchaseOrderStatusEnum::PendingApproval;
+            PurchaseOrderStateMachine::assertTransition($po->status, $nextStatus);
 
             if ($approvalReq === null) {
                 // Auto-approved karena tidak ada aturan atau nilai di bawah ambang
-                $po->status = PurchaseOrderStatusEnum::Approved;
                 $po->approved_at = now();
                 $po->approved_by_user_id = $actor->id;
-            } else {
-                $po->status = PurchaseOrderStatusEnum::PendingApproval;
             }
+            $po->status = $nextStatus;
             $po->save();
 
             $this->auditTrailService->log(
@@ -514,20 +515,20 @@ class PurchaseOrderService
      */
     public function releasePurchaseOrder(PurchaseOrder $po, User $actor): PurchaseOrder
     {
-        if (! $po->canBeReleased()) {
-            throw ValidationException::withMessages([
-                'status' => ['PO must be in Approved status to be Released.'],
-            ]);
-        }
-
-        // Pemasok harus tetap active
-        if ($po->supplier->status !== SupplierStatusEnum::Active) {
-            throw ValidationException::withMessages([
-                'supplier_id' => ['PO cannot be released because supplier is currently inactive.'],
-            ]);
-        }
-
         return DB::transaction(function () use ($po, $actor) {
+            $po = $this->lockPurchaseOrder($po);
+            if (! $po->canBeReleased()) {
+                throw ValidationException::withMessages([
+                    'status' => ['PO must be in Approved status to be Released.'],
+                ]);
+            }
+            PurchaseOrderStateMachine::assertTransition($po->status, PurchaseOrderStatusEnum::Released);
+
+            if ($po->supplier->status !== SupplierStatusEnum::Active) {
+                throw ValidationException::withMessages([
+                    'supplier_id' => ['PO cannot be released because supplier is currently inactive.'],
+                ]);
+            }
             $po->status = PurchaseOrderStatusEnum::Released;
             $po->released_at = now();
             $po->released_by_user_id = $actor->id;
@@ -573,11 +574,11 @@ class PurchaseOrderService
         }
 
         return DB::transaction(function () use ($po, $newLinesData, $reason, $actor) {
-            /** @var PurchaseOrder $lockedPo */
-            $lockedPo = PurchaseOrder::query()
-                ->where('tenant_id', $po->tenant_id)
-                ->lockForUpdate()
-                ->findOrFail($po->id);
+            $lockedPo = $this->lockPurchaseOrder($po);
+            if (! $lockedPo->canBeAmended()) {
+                throw ValidationException::withMessages(['status' => ['Only Released POs can be amended.']]);
+            }
+            PurchaseOrderStateMachine::assertTransition($lockedPo->status, PurchaseOrderStatusEnum::Released);
 
             // Kunci baris PO terurut
             /** @var Collection<int, PurchaseOrderLine> $lockedLines */
@@ -724,13 +725,14 @@ class PurchaseOrderService
      */
     public function cancelPurchaseOrder(PurchaseOrder $po, User $actor, ?string $reason = null): PurchaseOrder
     {
-        if (! $po->canBeCancelled()) {
-            throw ValidationException::withMessages([
-                'status' => ['PO with receipt history or billed invoices cannot be cancelled.'],
-            ]);
-        }
-
         return DB::transaction(function () use ($po, $actor, $reason) {
+            $po = $this->lockPurchaseOrder($po);
+            if (! $po->canBeCancelled()) {
+                throw ValidationException::withMessages([
+                    'status' => ['PO with receipt history or billed invoices cannot be cancelled.'],
+                ]);
+            }
+            PurchaseOrderStateMachine::assertTransition($po->status, PurchaseOrderStatusEnum::Cancelled);
             $po->status = PurchaseOrderStatusEnum::Cancelled;
             $po->cancellation_reason = $reason;
             $po->save();
@@ -771,6 +773,16 @@ class PurchaseOrderService
 
             return $po;
         });
+    }
+
+    private function lockPurchaseOrder(PurchaseOrder $order): PurchaseOrder
+    {
+        $locked = PurchaseOrder::query()
+            ->where('tenant_id', $order->tenant_id)
+            ->lockForUpdate()
+            ->findOrFail($order->id);
+
+        return $order->setRawAttributes($locked->getAttributes(), true)->unsetRelations();
     }
 
     /**

@@ -285,6 +285,95 @@ class ShiftCashDiscrepancyAuthorizationTest extends TestCase
         $this->assertEquals($this->supervisorA->id, $closedShift->varianceApprover->id);
     }
 
+    public function test_same_tenant_supervisor_pin_from_another_store_cannot_approve_shift_variance(): void
+    {
+        $otherStore = Store::create([
+            'tenant_id' => $this->tenantA->id,
+            'name' => 'Store A Other Branch',
+            'code' => 'STR-A-OTHER',
+            'is_active' => true,
+        ]);
+        $this->supervisorA->stores()->sync([$otherStore->id => ['tenant_id' => $this->tenantA->id]]);
+
+        $shift = $this->shiftManagementService->openShift(
+            tenantId: $this->tenantA->id,
+            storeId: $this->storeA->id,
+            userId: $this->cashierA->id,
+            openingCash: 100000,
+            deviceId: $this->deviceA->id,
+            cashierPin: '111111'
+        );
+
+        $this->assertThrows(fn () => $this->shiftManagementService->closeShiftWithBlindCount(
+            tenantId: $this->tenantA->id,
+            storeId: $this->storeA->id,
+            shiftId: $shift->id,
+            userId: $this->cashierA->id,
+            countedCash: 70000,
+            notes: 'Cash shortage',
+            supervisorPin: '999999',
+            tolerance: 10000
+        ), ValidationException::class);
+
+        $this->assertDatabaseHas('shifts', [
+            'id' => $shift->id,
+            'tenant_id' => $this->tenantA->id,
+            'store_id' => $this->storeA->id,
+            'status' => 'open',
+            'closed_at' => null,
+            'variance_approved_by' => null,
+        ]);
+    }
+
+    public function test_legacy_shift_close_cannot_bypass_supervisor_approval_for_large_variance(): void
+    {
+        $shift = $this->shiftManagementService->openShift(
+            tenantId: $this->tenantA->id,
+            storeId: $this->storeA->id,
+            userId: $this->cashierA->id,
+            openingCash: 100000,
+            deviceId: $this->deviceA->id,
+            cashierPin: '111111'
+        );
+
+        $this->assertThrows(
+            fn () => $this->shiftService->closeShift($this->cashierA->id, 70000, 'Cash shortage'),
+            DomainException::class,
+        );
+
+        $this->assertDatabaseHas('shifts', [
+            'id' => $shift->id,
+            'tenant_id' => $this->tenantA->id,
+            'store_id' => $this->storeA->id,
+            'status' => 'open',
+            'closed_at' => null,
+            'variance_approved_by' => null,
+        ]);
+    }
+
+    public function test_terminal_close_requires_an_authorized_supervisor_pin_for_large_variance(): void
+    {
+        $shift = $this->shiftManagementService->openShift(
+            tenantId: $this->tenantA->id,
+            storeId: $this->storeA->id,
+            userId: $this->cashierA->id,
+            openingCash: 100000,
+            deviceId: $this->deviceA->id,
+            cashierPin: '111111'
+        );
+
+        $this->assertThrows(
+            fn () => $this->shiftService->closeShift($shift->id, $this->deviceA->id, $this->cashierA->id, 70000, '111111'),
+            DomainException::class,
+        );
+
+        $closedShift = $this->shiftService->closeShift(
+            $shift->id, $this->deviceA->id, $this->cashierA->id, 70000, '111111', supervisorPin: '999999',
+        );
+        $this->assertSame('closed', $closedShift?->status);
+        $this->assertSame($this->supervisorA->id, $closedShift->variance_approved_by);
+    }
+
     /**
      * DEC-005 / TR-005 Test 5:
      * Penutupan shift dengan selisih kas dalam batas toleransi dapat ditutup tanpa PIN supervisor.

@@ -10,6 +10,7 @@ use App\Enums\ApprovalStatusEnum;
 use App\Enums\PurchaseOrderStatusEnum;
 use App\Enums\PurchaseRequestStatusEnum;
 use App\Modules\Organization\Models\User;
+use App\Modules\Purchasing\Domain\StateMachines\PurchaseOrderStateMachine;
 use App\Modules\Purchasing\Models\PurchaseApprovalLog;
 use App\Modules\Purchasing\Models\PurchaseApprovalRequest;
 use App\Modules\Purchasing\Models\PurchaseApprovalRule;
@@ -304,6 +305,7 @@ class PurchaseApprovalService
                 $approvable->rejection_reason = $trimmedReason;
                 $approvable->save();
             } elseif ($approvable instanceof PurchaseOrder) {
+                PurchaseOrderStateMachine::assertTransition($approvable->status, PurchaseOrderStatusEnum::Rejected);
                 $approvable->status = PurchaseOrderStatusEnum::Rejected;
                 $approvable->cancellation_reason = $trimmedReason;
                 $approvable->save();
@@ -341,6 +343,7 @@ class PurchaseApprovalService
                 }
             }
         } elseif ($approvable instanceof PurchaseOrder) {
+            PurchaseOrderStateMachine::assertTransition($approvable->status, PurchaseOrderStatusEnum::Approved);
             $approvable->status = PurchaseOrderStatusEnum::Approved;
             $approvable->approved_at = now();
             $approvable->approved_by_user_id = $approver?->id;

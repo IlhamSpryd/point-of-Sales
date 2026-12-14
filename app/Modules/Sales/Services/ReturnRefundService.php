@@ -198,6 +198,9 @@ class ReturnRefundService
 
                     return $existingReturn;
                 }
+                app(\App\Platform\Workflow\MakerCheckerGuard::class)->assertFinancialApproval(
+                    $lockedOrder->tenant_id, $lockedOrder->store_id, $actorUserId, $approvedByUserId, 'sales.refund', 'refund_order', $lockedOrder->id,
+                );
                 if (! in_array($lockedOrder->order_status, [OrderStatus::Paid, OrderStatus::Completed], true)) {
                     throw new DomainException('Refund pembayaran hanya dapat dibuat untuk pesanan berstatus Paid atau Completed.');
                 }

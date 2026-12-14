@@ -13,6 +13,7 @@ use App\Modules\Customers\Models\CustomerCreditAccount;
 use App\Modules\Organization\Contracts\OrganizationLookupInterface;
 use App\Modules\Sales\Application\Handlers\Refund\RestockAndReverseRefundLedgerHandler;
 use App\Modules\Sales\Domain\Services\ReturnProportionCalculatorService;
+use App\Modules\Sales\Domain\StateMachines\CustomerInvoiceStateMachine;
 use App\Modules\Sales\Enums\ArLedgerEntryTypeEnum;
 use App\Modules\Sales\Enums\CreditNoteStatusEnum;
 use App\Modules\Sales\Enums\CustomerInvoiceStatusEnum;
@@ -113,6 +114,10 @@ final class SalesCreditNoteService
                         'application' => $application,
                     ];
                 }
+
+                app(\App\Platform\Workflow\MakerCheckerGuard::class)->assertFinancialApproval(
+                    $lockedOrder->tenant_id, $lockedOrder->store_id, $actorUserId, $approvedByUserId, 'sales.refund', 'credit_note_order', $lockedOrder->id,
+                );
 
                 $resolvedShiftId = $shiftId ?: ($order->shift_id
                     ?: Shift::allStores()->where('tenant_id', $order->tenant_id)->where('store_id', $order->store_id)->where('status', 'open')->value('id')
@@ -499,9 +504,9 @@ final class SalesCreditNoteService
             throw new DomainException('Aplikasi nota kredit retur berpajak memerlukan penanganan Finance untuk alokasi pajak ke jurnal piutang.');
         }
 
-        if (! in_array($lockedInvoice->status, [CustomerInvoiceStatusEnum::POSTED, CustomerInvoiceStatusEnum::PARTIALLY_PAID], true)) {
-            throw new DomainException("Invoice {$lockedInvoice->invoice_number} cannot receive credit note allocation. Current status: {$lockedInvoice->status->value}");
-        }
+        CustomerInvoiceStateMachine::assertTransition(
+            $lockedInvoice->status, CustomerInvoiceStatusEnum::PAID, "Invoice {$lockedInvoice->invoice_number} cannot receive credit note allocation.", allowReplay: false,
+        );
 
         if (in_array($lockedCreditNote->status, [CreditNoteStatusEnum::VOIDED, CreditNoteStatusEnum::APPLIED, CreditNoteStatusEnum::CONVERTED_TO_STORE_CREDIT], true)) {
             throw new DomainException("Credit note {$lockedCreditNote->credit_note_number} is inactive or already fully applied.");

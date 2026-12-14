@@ -98,7 +98,7 @@ trait ManagesPosPaymentAndSplitBill
     #[Computed]
     public function orderTotals(): array
     {
-        return app(TransactionService::class)->calculateOrderTotals($this->subtotal, $this->discountAmount);
+        return $this->posCheckoutTotals($this->subtotal, $this->discountAmount);
     }
 
     #[Computed]
@@ -190,6 +190,9 @@ trait ManagesPosPaymentAndSplitBill
     public function submitOrder(array $legs = [], ?string $idempotencyKey = null, bool $useMidtransGateway = false)
     {
         $this->authorize('create', Order::class);
+        if ($this->terminalIsLocked()) {
+            return $this->failCheckoutSubmission('Buka kunci terminal dengan PIN terlebih dahulu.');
+        }
 
         $authUser = Auth::user();
         if ($authUser?->role?->name === 'Waiter') {
@@ -212,7 +215,7 @@ trait ManagesPosPaymentAndSplitBill
             return $this->failCheckoutSubmission('Active branch has changed in your session. Please refresh the page before proceeding.');
         }
 
-        if (! $this->isTablesEnabled() || $this->orderType !== 'dine_in') {
+        if (! $this->tablesFeatureEnabled || $this->orderType !== 'dine_in') {
             $this->tableId = null;
         }
 
@@ -227,7 +230,7 @@ trait ManagesPosPaymentAndSplitBill
                 Table::where('is_active', true)->findOrFail($this->tableId);
             }
 
-            if (! $this->pendingOrderId && $this->orderType === 'dine_in' && $this->isTablesEnabled()) {
+            if (! $this->pendingOrderId && $this->orderType === 'dine_in' && $this->tablesFeatureEnabled) {
                 $rules['tableId'] = ['required'];
             }
 
@@ -325,6 +328,7 @@ trait ManagesPosPaymentAndSplitBill
                     'net_payout_amount' => $isOfd ? $this->estimatedOfdNetPayout() : (int) $this->totalAmount(),
                     'device_id' => $this->deviceId,
                     'shift_id' => $shiftId,
+                    'checkout_source' => 'pos_terminal',
                     'discount_id' => $this->selectedDiscountId,
                     'manual_discount_amount' => (int) $this->appliedManualDiscount,
                     'approval_id' => $this->manualDiscountApprovalId,

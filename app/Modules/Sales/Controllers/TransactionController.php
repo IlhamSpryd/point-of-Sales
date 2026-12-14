@@ -66,13 +66,16 @@ class TransactionController extends Controller
 
         $validated = $request->validated();
         $userId = Auth::id();
+        $actor = Auth::user();
+        if ($actor instanceof \App\Modules\Organization\Models\User && app(\App\Modules\Organization\Services\TerminalIdleLock::class)->isLocked($actor)) {
+            return response()->json(['message' => 'Buka kunci terminal dengan PIN terlebih dahulu.'], 423);
+        }
 
         $idempotencyKey = $validated['idempotency_key'] ?? null;
 
         try {
-            // Zero-Trust shift guard: every Cashier transaction must be bound
-            // to an active open shift to prevent unrecorded ghost sales.
             $validated['shift_id'] = $this->transactionService->resolveOpenShiftOrFail((int) $userId);
+            $validated['checkout_source'] = 'pos_terminal';
 
             // Guard against race conditions using Cache::lock
             if ($idempotencyKey) {

@@ -24,7 +24,6 @@ class EnforceEntitlement
     public function handle(Request $request, Closure $next, string $featureCode): Response
     {
         $tenantId = app(TenantContext::class)->requireTenantId();
-
         if (! $this->entitlementService->canAccessFeature($tenantId, $featureCode)) {
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([

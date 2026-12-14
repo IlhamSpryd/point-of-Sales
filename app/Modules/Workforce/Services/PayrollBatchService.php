@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Workforce\Services;
 
 use App\Modules\Organization\Models\Approval;
+use App\Modules\Workforce\Domain\StateMachines\PayrollBatchStateMachine;
 use App\Modules\Workforce\Enums\EmploymentStatusEnum;
 use App\Modules\Workforce\Enums\PayrollBatchStatusEnum;
 use App\Modules\Workforce\Models\Employee;
@@ -82,14 +83,13 @@ class PayrollBatchService
      */
     public function executeCalculation(PayrollBatch $batch): PayrollBatch
     {
-        if ($batch->status->isImmutable()) {
-            throw new DomainException("Batch [{$batch->batch_number}] telah terkunci (status: {$batch->status->value}) dan tidak dapat dihitung ulang.");
-        }
-
-        $batch->status = PayrollBatchStatusEnum::CALCULATING;
-        $batch->save();
-
         return DB::transaction(function () use ($batch) {
+            $locked = PayrollBatch::query()->where('tenant_id', $batch->tenant_id)->lockForUpdate()->findOrFail($batch->id);
+            $batch->setRawAttributes($locked->getAttributes(), true)->unsetRelations();
+            PayrollBatchStateMachine::assertTransition($batch->status, PayrollBatchStatusEnum::CALCULATING);
+            $batch->status = PayrollBatchStatusEnum::CALCULATING;
+            $batch->save();
+
             // Bersihkan data kalkulasi sebelumnya jika ada
             $existingRecordIds = PayrollRecord::where('payroll_batch_id', $batch->id)->pluck('id');
             if ($existingRecordIds->isNotEmpty()) {
@@ -199,6 +199,7 @@ class PayrollBatchService
             $batch->total_bpjs_employee = $totalBpjsEe;
             $batch->total_other_deductions = $totalOtherDeductions;
             $batch->total_net_amount = $totalNet;
+            PayrollBatchStateMachine::assertTransition($batch->status, PayrollBatchStatusEnum::CALCULATED);
             $batch->status = PayrollBatchStatusEnum::CALCULATED;
             $batch->save();
 
@@ -232,38 +233,35 @@ class PayrollBatchService
             ]);
         }
 
-        /** @var PayrollBatch $batch */
-        $batch = PayrollBatch::findOrFail($batchId);
+        return DB::transaction(function () use ($batchId, $approverUserId) {
+            $batch = PayrollBatch::query()->lockForUpdate()->findOrFail($batchId);
+            PayrollBatchStateMachine::assertTransition($batch->status, PayrollBatchStatusEnum::FINALIZED, allowReplay: false);
+            $batch->status = PayrollBatchStatusEnum::FINALIZED;
+            $batch->approved_by_user_id = $approverUserId;
+            $batch->finalized_at = now();
+            $batch->save();
 
-        if ($batch->status === PayrollBatchStatusEnum::FINALIZED) {
-            throw new DomainException("Batch [{$batch->batch_number}] sudah dalam status FINALIZED.");
-        }
+            // Kunci komisi penjualan yang masuk dalam batch menjadi PAID
+            \App\Modules\Workforce\Models\CommissionRecord::where('tenant_id', $batch->tenant_id)
+                ->whereNull('payroll_batch_id')
+                ->whereIn('status', [
+                    \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::APPROVED,
+                    \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::PENDING,
+                    \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::EARNED,
+                    \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::CLAWBACK,
+                ])
+                ->whereBetween('created_at', [
+                    $batch->period_start_date->startOfDay()->toDateTimeString(),
+                    $batch->period_end_date->endOfDay()->toDateTimeString(),
+                ])
+                ->update([
+                    'payroll_batch_id' => $batch->id,
+                    'status' => \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::PAID,
+                    'paid_at' => now(),
+                ]);
 
-        $batch->status = PayrollBatchStatusEnum::FINALIZED;
-        $batch->approved_by_user_id = $approverUserId;
-        $batch->finalized_at = now();
-        $batch->save();
-
-        // Kunci komisi penjualan yang masuk dalam batch menjadi PAID
-        \App\Modules\Workforce\Models\CommissionRecord::where('tenant_id', $batch->tenant_id)
-            ->whereNull('payroll_batch_id')
-            ->whereIn('status', [
-                \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::APPROVED,
-                \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::PENDING,
-                \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::EARNED,
-                \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::CLAWBACK,
-            ])
-            ->whereBetween('created_at', [
-                $batch->period_start_date->startOfDay()->toDateTimeString(),
-                $batch->period_end_date->endOfDay()->toDateTimeString(),
-            ])
-            ->update([
-                'payroll_batch_id' => $batch->id,
-                'status' => \App\Modules\Workforce\Enums\CommissionRecordStatusEnum::PAID,
-                'paid_at' => now(),
-            ]);
-
-        return $batch;
+            return $batch;
+        });
     }
 
     /**
@@ -273,9 +271,7 @@ class PayrollBatchService
     {
         return DB::transaction(function () use ($batch) {
             $locked = PayrollBatch::where('id', $batch->id)->lockForUpdate()->firstOrFail();
-            if ($locked->status === PayrollBatchStatusEnum::FINALIZED || $locked->status === PayrollBatchStatusEnum::PAID) {
-                throw new DomainException("Batch [{$locked->batch_number}] sudah difinalisasi dan tidak dapat dibatalkan.");
-            }
+            PayrollBatchStateMachine::assertTransition($locked->status, PayrollBatchStatusEnum::VOIDED);
             $locked->status = PayrollBatchStatusEnum::VOIDED;
             $locked->active_period_key = null;
             $locked->save();

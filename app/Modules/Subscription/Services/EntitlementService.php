@@ -68,6 +68,10 @@ class EntitlementService implements EntitlementGateInterface
      */
     public function canAccessFeature(int $tenantId, string $featureCode): bool
     {
+        if ($featureCode === 'tables') {
+            $featureCode = self::FEATURE_TABLE_MANAGEMENT;
+        }
+
         $attrKey = "apeiron.entitlement.t{$tenantId}.{$featureCode}";
         if ($this->canUseRequestCache() && request()->attributes->has($attrKey)) {
             return (bool) request()->attributes->get($attrKey);

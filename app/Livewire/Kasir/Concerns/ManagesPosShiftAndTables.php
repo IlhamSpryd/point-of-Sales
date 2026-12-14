@@ -10,7 +10,6 @@ use App\Modules\Sales\Models\ParkedCart;
 use App\Modules\Sales\Models\Shift;
 use App\Modules\Sales\Models\Table;
 use App\Modules\Sales\Services\CartService;
-use App\Modules\Subscription\Services\EntitlementService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
@@ -32,6 +31,9 @@ trait ManagesPosShiftAndTables
 
     #[Locked]
     public ?int $activeStoreId = null;
+
+    #[Locked]
+    public bool $tablesFeatureEnabled = false;
 
     #[Locked]
     public ?string $pendingOrderCode = null;
@@ -104,13 +106,7 @@ trait ManagesPosShiftAndTables
     #[Computed]
     public function isTablesEnabled(): bool
     {
-        $tenantId = app(TenantContext::class)->getTenantId();
-        $storeId = app(TenantContext::class)->getStoreId();
-        if (! $tenantId || ! $storeId) {
-            return false;
-        }
-
-        return app(EntitlementService::class)->isTablesEnabled($tenantId, $storeId);
+        return $this->tablesFeatureEnabled;
     }
 
     #[Computed]

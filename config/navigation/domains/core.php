@@ -90,7 +90,7 @@ return [
                     'abilities' => ['tables.view'],
                     'scope' => 'store',
                     'order' => 33,
-                    'entitlement' => 'table_management',
+                    'entitlement' => 'tables',
                     'verticals' => ['fnb'],
                     'aliases' => ['meja', 'table', 'table management', 'denah', 'qr', 'dine in'],
                 ],

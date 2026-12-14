@@ -12,7 +12,10 @@ use App\Livewire\Kasir\Concerns\ManagesPosPromotionsAndCustomer;
 use App\Livewire\Kasir\Concerns\ManagesPosShiftAndTables;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Services\MenuCacheService;
+use App\Modules\Organization\Models\User;
+use App\Modules\Organization\Services\TerminalIdleLock;
 use App\Modules\Sales\Models\Shift;
+use App\Modules\Subscription\Services\EntitlementService;
 use App\Support\Traits\RequiresActiveStoreContext;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -50,6 +53,9 @@ class CreateOrder extends Component
     #[Locked]
     public string $idempotencyKey;
 
+    #[Locked]
+    public int $autoLockMinutes = 0;
+
     protected function allowsSuspendedTenantAccess(): bool
     {
         return request()->is('*orders/*/pay*', '*kasir/shift/close*', '*tables/*/release*')
@@ -82,7 +88,11 @@ class CreateOrder extends Component
     public function mount(): void
     {
         $this->idempotencyKey = (string) Str::uuid();
-        $this->activeStoreId = app(TenantContext::class)->getStoreId();
+        $context = app(TenantContext::class);
+        $tenantId = $context->getTenantId();
+        $this->activeStoreId = $context->getStoreId();
+        $this->tablesFeatureEnabled = $tenantId !== null && $this->activeStoreId !== null
+            && app(EntitlementService::class)->isTablesEnabled($tenantId, $this->activeStoreId);
 
         $defaultChannel = 'dine_in';
         if ($this->activeStoreId) {
@@ -96,7 +106,8 @@ class CreateOrder extends Component
         $this->orderType = $defaultChannel;
 
         $user = Auth::user();
-        if ($user) {
+        if ($user instanceof User) {
+            $this->autoLockMinutes = app(TerminalIdleLock::class)->minutes($user);
             $activeShift = Shift::where(function ($q) use ($user) {
                 $q->where('active_cashier_id', $user->id)
                     ->orWhere(function ($sub) use ($user) {
@@ -109,6 +120,37 @@ class CreateOrder extends Component
                 $this->deviceId = $activeShift->device_id;
             }
         }
+    }
+
+    public function terminalIsLocked(): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User && app(TerminalIdleLock::class)->isLocked($user);
+    }
+
+    /** @return array{tax_amount: int, total_amount: int} */
+    protected function posCheckoutTotals(float|int|string $subtotal, float|int|string $discount): array
+    {
+        return app(\App\Modules\Sales\Services\TransactionService::class)->calculateOrderTotals(
+            $subtotal, $discount, storeId: $this->activeStoreId,
+            tableService: $this->orderType === 'dine_in' && $this->tableId !== null,
+        );
+    }
+
+    public function lockTerminal(): void
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+        app(TerminalIdleLock::class)->lock($user);
+    }
+
+    public function unlockTerminal(string $pin): bool
+    {
+        $user = Auth::user();
+        abort_unless($user instanceof User, 403);
+
+        return app(TerminalIdleLock::class)->unlock($user, $pin);
     }
 
     public function updatedOrderType(): void

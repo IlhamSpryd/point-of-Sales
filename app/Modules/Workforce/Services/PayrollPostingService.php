@@ -12,6 +12,7 @@ use App\Modules\Finance\Models\ChartOfAccount;
 use App\Modules\Finance\Models\JournalEntry;
 use App\Modules\Finance\Services\JournalEntryService;
 use App\Modules\Organization\Contracts\OrganizationLookupInterface;
+use App\Modules\Workforce\Domain\StateMachines\PayrollBatchStateMachine;
 use App\Modules\Workforce\Enums\PayrollBatchStatusEnum;
 use App\Modules\Workforce\Models\PayrollBatch;
 use App\Modules\Workforce\Models\PayrollRecord;
@@ -314,9 +315,9 @@ class PayrollPostingService
      */
     public function postPaymentJournal(PayrollBatch $batch, int $cashBankAccountId, ?int $userId = null): JournalEntry
     {
-        if ($batch->status !== PayrollBatchStatusEnum::FINALIZED && $batch->status !== PayrollBatchStatusEnum::PAID) {
-            throw new DomainException("Batch penggajian [{$batch->batch_number}] harus berstatus FINALIZED sebelum jurnal pembayaran dapat diposting.");
-        }
+        PayrollBatchStateMachine::assertTransition(
+            $batch->status, PayrollBatchStatusEnum::PAID, "Batch penggajian [{$batch->batch_number}] harus difinalisasi sebelum jurnal pembayaran.",
+        );
 
         return app(TenantContext::class)->runAs((int) $batch->tenant_id, null, function () use ($batch, $cashBankAccountId, $userId) {
             if ($batch->gl_payment_journal_id) {

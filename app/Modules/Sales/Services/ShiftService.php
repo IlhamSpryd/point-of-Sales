@@ -11,6 +11,7 @@ use App\Modules\Organization\Models\Device;
 use App\Modules\Organization\Models\User;
 use App\Modules\Organization\Services\CashierPinService;
 use App\Modules\Sales\Domain\Services\OrderPaymentTenderService;
+use App\Modules\Sales\Domain\StateMachines\RegisterShiftStateMachine;
 use App\Modules\Sales\Models\CashDrawerMovement;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Payment;
@@ -206,9 +207,7 @@ class ShiftService
             if (! $shift) {
                 throw new DomainException('Register shift not found.');
             }
-            if ($shift->status !== 'open') {
-                throw new DomainException('Register shift is not open for handover.');
-            }
+            RegisterShiftStateMachine::assertTransition($shift->status, 'handover_pending', 'Register shift is not open for handover.');
 
             $currentCashierId = $shift->active_cashier_id ?? $shift->user_id;
             if ((int) $currentCashierId !== (int) $fromUserId) {
@@ -307,9 +306,10 @@ class ShiftService
             }
 
             $shift = Shift::where('id', $handover->shift_id)->lockForUpdate()->first();
-            if (! $shift || $shift->status !== 'handover_pending') {
+            if (! $shift) {
                 throw new DomainException('Register shift status is not valid for handover acceptance.');
             }
+            RegisterShiftStateMachine::assertTransition($shift->status, 'open', 'Register shift status is not valid for handover acceptance.');
 
             $toUser = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($toUserId));
             if (! $toUser || ! $this->cashierPinService->verifyPin($toUser, $toPin, $shift)) {
@@ -386,6 +386,7 @@ class ShiftService
             if (! $shift) {
                 throw new DomainException('Register shift not found.');
             }
+            RegisterShiftStateMachine::assertTransition($shift->status, 'open', 'Only a pending handover can be cancelled.');
 
             $actor = $this->tenantContext->runAs((int) $shift->tenant_id, (int) $shift->store_id, fn () => User::find($actorUserId));
             $isSupervisor = $actor && $this->canAuthorizeSupervisor($actor, (int) $shift->store_id);
@@ -591,52 +592,12 @@ class ShiftService
         mixed $arg4 = null,
         mixed $arg5 = null,
         bool $isForceClose = false,
-        ?string $forceCloseReason = null
+        ?string $forceCloseReason = null,
+        ?string $supervisorPin = null,
     ): ?Shift {
         // Deteksi legacy signature: closeShift(int $userId, int $closingBalance, ?string $notes = null)
         if (func_num_args() <= 3) {
-            $userId = $shiftIdOrUserId;
-            $closingBalance = (int) $arg2;
-            $notes = $arg3;
-
-            return DB::transaction(function () use ($userId, $closingBalance, $notes) {
-                $shift = Shift::where(function ($q) use ($userId) {
-                    $q->where('active_cashier_id', $userId)
-                        ->orWhere(function ($sub) use ($userId) {
-                            $sub->whereNull('active_cashier_id')->where('user_id', $userId);
-                        });
-                })
-                    ->where('status', 'open')
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $shift) {
-                    return null;
-                }
-
-                app(OrderPaymentTenderService::class)->assertShiftHasNoUnresolvedTimeouts($shift);
-
-                $summary = $this->getCashSummary($shift);
-
-                $shift->update([
-                    'closing_balance' => $closingBalance,
-                    'expected_cash' => $summary['expected_cash'],
-                    'cash_difference' => $closingBalance - $summary['expected_cash'],
-                    'notes' => $notes,
-                    'status' => 'closed',
-                    'closed_at' => now(),
-                    'closed_by_user_id' => $userId,
-                    'close_type' => 'normal',
-                ]);
-
-                try {
-                    app(FinancialOutboxDispatcherService::class)->dispatchShiftClosed($shift);
-                } catch (\Throwable $e) {
-                    Log::warning("[FINANCE OUTBOX] Gagal dispatch outbox shift #{$shift->id}: ".$e->getMessage());
-                }
-
-                return $shift;
-            });
+            return $this->closeShiftForCashier($shiftIdOrUserId, (int) $arg2, $arg3);
         }
 
         // New signature: closeShift(int $shiftId, int $deviceId, int $actorUserId, int|string $countedCash, string $pin, bool $isForceClose = false, ?string $forceCloseReason = null)
@@ -646,15 +607,13 @@ class ShiftService
         $countedCash = (int) $arg4;
         $pin = (string) $arg5;
 
-        return DB::transaction(function () use ($shiftId, $actorUserId, $countedCash, $pin, $isForceClose, $forceCloseReason) {
+        return DB::transaction(function () use ($shiftId, $actorUserId, $countedCash, $pin, $isForceClose, $forceCloseReason, $supervisorPin) {
             $shift = Shift::where('id', $shiftId)->lockForUpdate()->first();
             if (! $shift) {
                 throw new DomainException('Register shift not found.');
             }
 
-            if ($shift->status === 'closed') {
-                throw new DomainException('Register shift has already been closed.');
-            }
+            RegisterShiftStateMachine::assertTransition($shift->status, 'closed', 'Register shift has already been closed.');
 
             // FINDING-CON-01 / R-002: Guard order in-flight. Lock baris order
             // aktif di bawah shift ini agar checkout yang sedang berjalan
@@ -711,6 +670,9 @@ class ShiftService
             $summary = $this->getCashSummary($shift);
             $expectedCash = $summary['expected_cash'];
             $cashDifference = $countedCash - $expectedCash;
+            $varianceApprover = $isForceClose
+                ? ($cashDifference !== 0 ? $actorUserId : null)
+                : app(ShiftManagementService::class)->authorizeCashVariance($shift, $cashDifference, $supervisorPin);
 
             $updatePayload = [
                 'closing_balance' => $countedCash,
@@ -724,9 +686,9 @@ class ShiftService
                 'close_reason' => $closeReason,
             ];
 
-            if ($cashDifference !== 0 && $isForceClose) {
-                $updatePayload['variance_approved_by'] = $actorUserId;
-                $updatePayload['variance_reason'] = filled($forceCloseReason) ? $forceCloseReason : 'Force closed with discrepancy by supervisor';
+            if ($varianceApprover !== null) {
+                $updatePayload['variance_approved_by'] = $varianceApprover;
+                $updatePayload['variance_reason'] = $closeReason ?? 'Physical cash discrepancy approved by supervisor';
             }
 
             $shift->update($updatePayload);
@@ -757,6 +719,25 @@ class ShiftService
 
             return $shift;
         });
+    }
+
+    public function closeShiftForCashier(int $userId, int $closingBalance, ?string $notes, ?string $supervisorPin = null): ?Shift
+    {
+        $tenantId = $this->tenantContext->getTenantId();
+        $storeId = $this->tenantContext->getStoreId();
+        if ($tenantId === null || $storeId === null) {
+            return null;
+        }
+
+        $management = app(ShiftManagementService::class);
+        $shift = $management->getActiveShift($tenantId, $storeId, $userId);
+        if ($shift === null) {
+            return null;
+        }
+
+        return $management->closeShiftWithBlindCount(
+            $tenantId, $storeId, $shift->id, $userId, $closingBalance, $notes, $supervisorPin,
+        )['shift'];
     }
 
     /**
@@ -812,7 +793,7 @@ class ShiftService
 
         // 3. Only after store ownership validation, evaluate role & supervisor permissions
         $roleName = $user->role?->name;
-        if (! in_array($roleName, ['Supervisor', 'Manager', 'Owner', 'Admin'], true) && ! (bool) $user->role?->is_admin) {
+        if (! in_array($roleName, ['Supervisor', 'Manager', 'Owner', 'Admin', 'Store Manager'], true) && ! (bool) $user->role?->is_admin) {
             return false;
         }
 

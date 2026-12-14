@@ -11,6 +11,7 @@ use App\Modules\Customers\Contracts\CustomerLookupInterface;
 use App\Modules\Customers\Models\CustomerCreditAccount;
 use App\Modules\Customers\Services\CustomerCreditService;
 use App\Modules\Finance\Models\ArReceipt;
+use App\Modules\Sales\Domain\StateMachines\CustomerInvoiceStateMachine;
 use App\Modules\Sales\Enums\ArLedgerEntryTypeEnum;
 use App\Modules\Sales\Enums\CustomerInvoiceStatusEnum;
 use App\Modules\Sales\Enums\SalesOrderInvoicingStatusEnum;
@@ -93,9 +94,9 @@ class AccountsReceivableService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedInvoice->status !== CustomerInvoiceStatusEnum::DRAFT) {
-                throw new DomainException("Only invoices with status DRAFT can be posted. Current status: {$lockedInvoice->status->value}");
-            }
+            CustomerInvoiceStateMachine::assertTransition(
+                $lockedInvoice->status, CustomerInvoiceStatusEnum::POSTED, 'Only draft invoices can be posted.', allowReplay: false,
+            );
 
             // 2. Kunci Customer Credit Account (Lock Order Step 2 A0/A8)
             $creditAccount = CustomerCreditAccount::query()
@@ -299,9 +300,9 @@ class AccountsReceivableService
                 /** @var CustomerInvoice $invoice */
                 $invoice = $invoices->get($invId);
 
-                if (! in_array($invoice->status, [CustomerInvoiceStatusEnum::POSTED, CustomerInvoiceStatusEnum::PARTIALLY_PAID], true)) {
-                    throw new DomainException("Invoice {$invoice->invoice_number} cannot receive payment allocation. Current status: {$invoice->status->value}");
-                }
+                CustomerInvoiceStateMachine::assertTransition(
+                    $invoice->status, CustomerInvoiceStatusEnum::PAID, "Invoice {$invoice->invoice_number} cannot receive payment allocation.", allowReplay: false,
+                );
 
                 // Anti-Over-Allocation: Alokasi tidak boleh melebihi balance_due
                 if (bccomp($allocAmount, (string) $invoice->balance_due, 2) > 0) {
@@ -492,9 +493,11 @@ class AccountsReceivableService
             // 3. Kembalikan balance invoice
             $invoice->paid_amount = bcsub((string) $invoice->paid_amount, $amount, 2);
             $invoice->balance_due = bcadd((string) $invoice->balance_due, $amount, 2);
-            $invoice->status = bccomp((string) $invoice->paid_amount, '0.00', 2) > 0
+            $nextStatus = bccomp((string) $invoice->paid_amount, '0.00', 2) > 0
                 ? CustomerInvoiceStatusEnum::PARTIALLY_PAID
                 : CustomerInvoiceStatusEnum::POSTED;
+            CustomerInvoiceStateMachine::assertTransition($invoice->status, $nextStatus);
+            $invoice->status = $nextStatus;
             $invoice->save();
 
             // 4. Kembalikan eksposur invoiced pada Customer Credit Account

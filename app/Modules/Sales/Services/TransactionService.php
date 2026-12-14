@@ -53,13 +53,17 @@ class TransactionService
         string|int|float $subtotalAmount,
         string|int|float $discountAmount = 0,
         string|int|float $serviceChargeAmount = 0,
-        ?bool $taxInclusive = null
+        ?bool $taxInclusive = null,
+        ?int $storeId = null,
+        bool $tableService = false,
     ): array {
         return $this->totalsCalculator->calculateOrderTotals(
             $subtotalAmount,
             $discountAmount,
             $serviceChargeAmount,
-            $taxInclusive
+            $taxInclusive,
+            $storeId,
+            $tableService,
         );
     }
 
@@ -76,7 +80,7 @@ class TransactionService
     /**
      * Zero-Trust shift guard.
      */
-    public function resolveOpenShiftOrFail(int $userId): int
+    public function resolveOpenShiftOrFail(int $userId): ?int
     {
         return $this->posSyncService->resolveOpenShiftOrFail($userId);
     }

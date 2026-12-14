@@ -154,12 +154,15 @@ class CheckoutOrderHandler
 
                 $activeShift = null;
                 $isOfflineRecon = (bool) ($data['offline_post_close_reconciliation'] ?? false);
+                if (! $isOfflineRecon && ($data['checkout_source'] ?? $data['origin_channel'] ?? null) === 'pos_terminal' && empty($data['shift_id'])) {
+                    $data['shift_id'] = $this->tableSyncService->resolveOpenShiftOrFail($userId, $activeStoreId);
+                }
                 if (! empty($data['shift_id'])) {
-                    $activeShift = Shift::allBranchesInTenant()->where('id', $data['shift_id'])->lockForUpdate()->first();
+                    $activeShift = Shift::allBranchesInTenant()->where('id', $data['shift_id'])->where('store_id', $activeStoreId)->lockForUpdate()->first();
                     if (! $isOfflineRecon && (! $activeShift || $activeShift->status !== 'open')) {
                         throw new ShiftClosedException('Your register shift was just closed. This transaction has been cancelled, please open a new shift before proceeding.');
                     }
-                    if (! $isOfflineRecon && $activeShift->user_id !== $userId) {
+                    if (! $isOfflineRecon && ($activeShift->active_cashier_id ?? $activeShift->user_id) !== $userId) {
                         throw ValidationException::withMessages(['shift_id' => 'Shift does not belong to current cashier.']);
                     }
                 }
@@ -299,7 +302,9 @@ class CheckoutOrderHandler
                 $calculatedTotals = $this->totalsCalculator->calculateOrderTotals(
                     $subtotalAmount,
                     $totalDiscount,
-                    $data['service_charge_amount'] ?? 0
+                    $data['service_charge_amount'] ?? 0,
+                    storeId: $activeStoreId,
+                    tableService: $orderType === OrderType::DineIn && $tableId !== null,
                 );
                 $taxAmount = $calculatedTotals['tax_amount'];
                 $totalAmount = $calculatedTotals['total_amount'];
@@ -354,6 +359,7 @@ class CheckoutOrderHandler
                     'dpp_amount' => $dppAmount,
                     'service_charge_amount' => $serviceChargeAmount,
                     'tax_amount' => $taxAmount,
+                    'tax_treatment' => $calculatedTotals['tax_treatment'],
                     'rounding_adjustment' => $roundingAdjustment,
                     'applied_promotions_summary' => ! empty($data['applied_promotions_summary']) ? json_encode($data['applied_promotions_summary']) : null,
                     'order_amount' => $totalAmount,

@@ -10,6 +10,7 @@ use App\Modules\Sales\Exceptions\ShiftClosedException;
 use App\Modules\Sales\Models\Order;
 use App\Modules\Sales\Models\Shift;
 use App\Modules\Sales\Models\Table;
+use App\Platform\Configuration\TypedConfigService;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -44,17 +45,21 @@ class PosTableAndCustomerSyncService
      *
      * @throws ValidationException|ShiftClosedException if user has no open shift.
      */
-    public function resolveOpenShiftOrFail(int $userId): int
+    public function resolveOpenShiftOrFail(int $userId, ?int $storeId = null): ?int
     {
-        $shiftId = Shift::where('user_id', $userId)
+        $storeId ??= app(TenantContext::class)->getStoreId();
+        $shiftId = Shift::query()
+            ->when($storeId !== null, fn ($query) => $query->where('store_id', $storeId))
+            ->where(fn ($query) => $query->where('active_cashier_id', $userId)
+                ->orWhere(fn ($legacy) => $legacy->whereNull('active_cashier_id')->where('user_id', $userId)))
             ->where('status', 'open')
             ->value('id');
 
-        if ($shiftId === null) {
+        if ($shiftId === null && app(TypedConfigService::class)->get('pos.require_shift_open', $storeId)) {
             throw new ShiftClosedException('You have not opened a register shift. Please open a shift before processing transactions.');
         }
 
-        return $shiftId;
+        return $shiftId === null ? null : (int) $shiftId;
     }
 
     /**

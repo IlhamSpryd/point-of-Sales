@@ -137,6 +137,29 @@ class LivewirePosAuthorizationEnforcementTest extends TestCase
         $this->assertEquals($initialOrdersCount, Order::count());
     }
 
+    public function test_locked_terminal_rejects_checkout_until_the_cashier_unlocks_with_their_pin(): void
+    {
+        $context = app(TenantContext::class);
+        $context->setTenantId($this->tenantA->id);
+        $context->setStoreId($this->storeA->id);
+        $this->actingAs($this->cashier);
+
+        $lockedResponse = ['ok' => false, 'message' => 'Buka kunci terminal dengan PIN terlebih dahulu.'];
+        $terminal = Livewire::test(CreateOrder::class)
+            ->assertSet('autoLockMinutes', 5)
+            ->assertSee('Terminal terkunci')
+            ->call('lockTerminal')
+            ->call('submitOrder')
+            ->assertReturned($lockedResponse)
+            ->call('unlockTerminal', '999999')
+            ->assertReturned(false)
+            ->call('submitOrder')
+            ->assertReturned($lockedResponse);
+
+        $terminal->call('unlockTerminal', '123456')->assertReturned(true);
+        $terminal->call('terminalIsLocked')->assertReturned(false);
+    }
+
     /**
      * AC-1.5: Void order pada OrderHistory memerlukan izin policy void
      * dan tantangan PIN Supervisor yang valid.

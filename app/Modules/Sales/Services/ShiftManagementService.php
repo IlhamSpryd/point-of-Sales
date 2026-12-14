@@ -23,6 +23,8 @@ use Illuminate\Validation\ValidationException;
 
 class ShiftManagementService
 {
+    public const DEFAULT_CASH_VARIANCE_TOLERANCE = 10000;
+
     public function __construct(
         protected AuditLoggerInterface $auditTrail,
         protected CashierPinService $cashierPinService,
@@ -270,17 +272,15 @@ class ShiftManagementService
         string|int|float $countedCash,
         ?string $notes = null,
         ?string $supervisorPin = null,
-        string|int|float $tolerance = 10000.00
+        string|int|float|null $tolerance = null
     ): array {
         $counted = (float) $countedCash;
         if ($counted < 0) {
             throw new DomainException('Physical cash count cannot be negative.');
         }
 
-        $toleranceAmount = (float) $tolerance;
-
         return app(TenantContext::class)->runAs($tenantId, $storeId, fn () => DB::transaction(function () use (
-            $tenantId, $storeId, $shiftId, $userId, $counted, $notes, $supervisorPin, $toleranceAmount
+            $tenantId, $storeId, $shiftId, $userId, $counted, $notes, $supervisorPin, $tolerance
         ) {
             $shift = Shift::allStores()
                 ->where('tenant_id', $tenantId)
@@ -303,43 +303,8 @@ class ShiftManagementService
             $summary = $this->getCashSummary($shift);
             $expectedCash = (float) $summary['expected_cash'];
             $discrepancy = $counted - $expectedCash;
-            $absDiscrepancy = abs($discrepancy);
-            $isWithinTolerance = $absDiscrepancy <= $toleranceAmount;
-
-            // Validasi toleransi selisih kas fisik
-            if (! $isWithinTolerance) {
-                if (empty($supervisorPin)) {
-                    throw new DomainException(
-                        'Physical cash discrepancy (Rp '.number_format($absDiscrepancy, 2, ',', '.').
-                        ') exceeds tolerance threshold (Rp '.number_format($toleranceAmount, 2, ',', '.').
-                        '). Supervisor PIN authorization is required to close this shift.'
-                    );
-                }
-
-                // Verifikasi PIN supervisor
-                $allSupervisors = User::query()
-                    ->where('tenant_id', $tenantId)
-                    ->whereHas('role', function ($q) {
-                        $q->whereIn('name', ['Supervisor', 'Manager', 'Admin', 'Owner', 'Store Manager']);
-                    })
-                    ->get();
-
-                $pinValid = false;
-                $approvedSupervisorId = null;
-                foreach ($allSupervisors as $candidate) {
-                    if ($this->cashierPinService->verifyPin($candidate, $supervisorPin, $shift)) {
-                        $pinValid = true;
-                        $approvedSupervisorId = $candidate->id;
-                        break;
-                    }
-                }
-
-                if (! $pinValid) {
-                    throw ValidationException::withMessages([
-                        'supervisor_pin' => 'Invalid supervisor PIN for cash discrepancy authorization.',
-                    ]);
-                }
-            }
+            $approvedSupervisorId = $this->authorizeCashVariance($shift, $discrepancy, $supervisorPin, $tolerance);
+            $isWithinTolerance = $approvedSupervisorId === null;
 
             $updatePayload = [
                 'closing_balance' => (int) round($counted),
@@ -352,7 +317,7 @@ class ShiftManagementService
                 'close_type' => 'normal',
             ];
 
-            if (! $isWithinTolerance && isset($approvedSupervisorId)) {
+            if ($approvedSupervisorId !== null) {
                 $updatePayload['variance_approved_by'] = $approvedSupervisorId;
                 $updatePayload['variance_reason'] = $notes ?: 'Physical cash discrepancy approved by supervisor';
             }
@@ -396,6 +361,40 @@ class ShiftManagementService
                 'offline_variance_orders_count' => $summary['offline_variance_orders_count'],
             ];
         }));
+    }
+
+    public function authorizeCashVariance(
+        Shift $shift,
+        int|float $difference,
+        ?string $supervisorPin,
+        string|int|float|null $tolerance = null,
+    ): ?int {
+        $limit = max(0, (float) ($tolerance ?? config('pos.shift_cash_variance_tolerance', self::DEFAULT_CASH_VARIANCE_TOLERANCE)));
+        if (abs($difference) <= $limit) {
+            return null;
+        }
+
+        if (blank($supervisorPin)) {
+            throw new DomainException('Physical cash discrepancy exceeds tolerance. Supervisor PIN authorization is required to close this shift.');
+        }
+
+        $shiftService = app(ShiftService::class);
+        $supervisors = User::query()
+            ->where('tenant_id', $shift->tenant_id)
+            ->where('is_active', true)
+            ->whereHas('role', fn ($query) => $query->whereIn('name', ['Supervisor', 'Manager', 'Admin', 'Owner', 'Store Manager']))
+            ->get();
+
+        foreach ($supervisors as $supervisor) {
+            if ($shiftService->canAuthorizeSupervisor($supervisor, $shift->store_id)
+                && $this->cashierPinService->verifyPin($supervisor, $supervisorPin, $shift)) {
+                return $supervisor->id;
+            }
+        }
+
+        throw ValidationException::withMessages([
+            'supervisor_pin' => 'Invalid supervisor PIN for cash discrepancy authorization.',
+        ]);
     }
 
     /**

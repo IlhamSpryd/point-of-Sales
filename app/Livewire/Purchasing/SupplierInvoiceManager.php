@@ -6,6 +6,7 @@ namespace App\Livewire\Purchasing;
 
 use App\Core\Context\TenantContext;
 use App\Livewire\Concerns\RequiresTenantContext;
+use App\Modules\Purchasing\Exceptions\SupplierInvoicePriceToleranceExceededException;
 use App\Modules\Purchasing\Models\GoodsReceivedNote;
 use App\Modules\Purchasing\Models\PurchaseOrder;
 use App\Modules\Purchasing\Models\Supplier;
@@ -272,13 +273,18 @@ class SupplierInvoiceManager extends Component
         }
 
         try {
-            $result = $service->performThreeWayMatching($inv, $plan, auth()->user());
+            $result = $service->performThreeWayMatching($inv, $plan, auth()->user(), rejectPriceVariance: true);
             session()->flash('message', "3-Way Matching completed with status: {$result->matching_status?->label()}.");
-            $this->showMatchModal = false;
-            $this->viewInvoice($inv->id);
+        } catch (SupplierInvoicePriceToleranceExceededException $e) {
+            session()->flash('error', $e->getMessage());
         } catch (\Throwable $e) {
             session()->flash('error', 'Unable to match invoice: '.$e->getMessage());
+
+            return;
         }
+
+        $this->showMatchModal = false;
+        $this->viewInvoice($inv->id);
     }
 
     public function confirmApproveVariance(): void

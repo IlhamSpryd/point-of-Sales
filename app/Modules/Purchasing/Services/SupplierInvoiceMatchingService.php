@@ -10,6 +10,7 @@ use App\Enums\InvoiceSettlementStatusEnum;
 use App\Enums\PoInvoicingStatusEnum;
 use App\Enums\SupplierInvoiceStatusEnum;
 use App\Modules\Organization\Models\Setting;
+use App\Modules\Purchasing\Exceptions\SupplierInvoicePriceToleranceExceededException;
 use App\Modules\Purchasing\Models\AccountingPayableOutbox;
 use App\Modules\Purchasing\Models\GoodsReceivedNoteLine;
 use App\Modules\Purchasing\Models\PurchaseOrder;
@@ -245,20 +246,21 @@ class SupplierInvoiceMatchingService
     public function performThreeWayMatching(
         SupplierInvoice $invoice,
         array $matchesPlan,
-        TenantActorInterface $actor
+        TenantActorInterface $actor,
+        bool $rejectPriceVariance = false,
     ): SupplierInvoice {
-        if ($invoice->isApprovedPayable() || $invoice->isCancelled()) {
-            throw new DomainException("Invoice with status {$invoice->status->value} cannot be re-matched.");
-        }
-
         $tenantId = (int) $invoice->tenant_id;
 
-        return DB::transaction(function () use ($invoice, $matchesPlan, $actor, $tenantId) {
+        $matchedInvoice = DB::transaction(function () use ($invoice, $matchesPlan, $actor, $tenantId) {
             /** @var SupplierInvoice $lockedInvoice */
             $lockedInvoice = SupplierInvoice::query()
                 ->where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($invoice->id);
+
+            if ($lockedInvoice->isApprovedPayable() || $lockedInvoice->isCancelled()) {
+                throw new DomainException("Invoice with status {$lockedInvoice->status->value} cannot be re-matched.");
+            }
 
             // Ambil toleransi harga tenant
             $settingPct = Setting::query()->where('tenant_id', $tenantId)->where('key', 'purchasing.match.price_tolerance_pct')->first();
@@ -323,13 +325,15 @@ class SupplierInvoiceMatchingService
                 $priceVarianceAmount = '0.00';
 
                 if (bccomp($priceDiff, '0', 4) > 0) {
-                    // Cek ambang toleransi
-                    $variancePct = bcmul(bcdiv($priceDiff, $poUnitPrice !== '0.0000' ? $poUnitPrice : '1.0000', 6), '100', 4);
-                    $diffAmount = bcmul(bc_num($priceDiff), bc_num($matchedQty), 2);
+                    // Cross-multiply before comparison to preserve sub-cent and fractional percentage variances.
+                    $priceBase = bccomp($poUnitPrice, '0', 4) === 0 ? '1.0000' : $poUnitPrice;
+                    $percentNumerator = bcmul($priceDiff, '100', 4);
+                    $maxNumerator = bcmul($priceBase, $tolerancePct, 8);
+                    $diffAmount = bcmul($priceDiff, $matchedQty, 8);
 
-                    if (bccomp(bc_num($variancePct), bc_num($tolerancePct), 4) > 0 && bccomp(bc_num($diffAmount), bc_num($toleranceAmt), 2) > 0) {
+                    if (bccomp($percentNumerator, $maxNumerator, 8) > 0 && bccomp($diffAmount, $toleranceAmt, 8) > 0) {
                         $hasPriceVariance = true;
-                        $priceVarianceAmount = $diffAmount;
+                        $priceVarianceAmount = bcadd($diffAmount, '0', 2);
                     }
                 }
 
@@ -389,6 +393,13 @@ class SupplierInvoiceMatchingService
 
             return $lockedInvoice->fresh(['lines.grnMatches', 'grnMatches']) ?? $lockedInvoice;
         });
+
+        // Keep the persisted hold available for authorized variance review.
+        if ($rejectPriceVariance && $matchedInvoice->grnMatches->whereIn('variance_status', ['price_variance', 'both'])->isNotEmpty()) {
+            throw new SupplierInvoicePriceToleranceExceededException;
+        }
+
+        return $matchedInvoice;
     }
 
     /**
@@ -400,10 +411,6 @@ class SupplierInvoiceMatchingService
         TenantActorInterface $actor,
         string $approvalNotes
     ): SupplierInvoice {
-        if (! $invoice->isVarianceHold()) {
-            throw new DomainException("Invoice #{$invoice->internal_invoice_number} is not in Variance Hold status.");
-        }
-
         if (trim($approvalNotes) === '') {
             throw ValidationException::withMessages([
                 'notes' => ['Variance approval justification notes are required.'],
@@ -418,6 +425,10 @@ class SupplierInvoiceMatchingService
                 ->where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($invoice->id);
+
+            if (! $lockedInvoice->isVarianceHold()) {
+                throw new DomainException("Invoice #{$lockedInvoice->internal_invoice_number} is not in Variance Hold status.");
+            }
 
             // Tandai seluruh match varians sebagai disetujui
             $lockedInvoice->grnMatches()->update([
@@ -456,18 +467,6 @@ class SupplierInvoiceMatchingService
      */
     public function approvePayable(SupplierInvoice $invoice, TenantActorInterface $actor): SupplierInvoice
     {
-        if ($invoice->isApprovedPayable()) {
-            throw new DomainException("Invoice #{$invoice->internal_invoice_number} is already in Approved Payable status.");
-        }
-
-        if ($invoice->isVarianceHold()) {
-            throw new DomainException('Invoices on Variance Hold cannot be approved to payable until variance is approved.');
-        }
-
-        if ($invoice->isCancelled()) {
-            throw new DomainException('Cancelled invoices cannot be approved.');
-        }
-
         $tenantId = (int) $invoice->tenant_id;
 
         return DB::transaction(function () use ($invoice, $actor, $tenantId) {
@@ -476,6 +475,18 @@ class SupplierInvoiceMatchingService
                 ->where('tenant_id', $tenantId)
                 ->lockForUpdate()
                 ->findOrFail($invoice->id);
+
+            if ($lockedInvoice->isApprovedPayable()) {
+                throw new DomainException("Invoice #{$lockedInvoice->internal_invoice_number} is already in Approved Payable status.");
+            }
+
+            if ($lockedInvoice->isVarianceHold()) {
+                throw new DomainException('Invoices on Variance Hold cannot be approved to payable until variance is approved.');
+            }
+
+            if ($lockedInvoice->isCancelled()) {
+                throw new DomainException('Cancelled invoices cannot be approved.');
+            }
 
             // Kunci baris PO terurut
             $poId = $lockedInvoice->purchase_order_id;

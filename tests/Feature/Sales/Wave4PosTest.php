@@ -252,6 +252,48 @@ class Wave4PosTest extends TestCase
         ]);
     }
 
+    public function test_same_cashier_can_have_open_register_shifts_at_different_stores(): void
+    {
+        $secondStore = Store::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'POS Second Store',
+            'code' => 'POS-02',
+            'is_active' => true,
+        ]);
+        $this->cashier->stores()->attach($secondStore->id, ['tenant_id' => $this->tenant->id]);
+
+        $secondDevice = app(TenantContext::class)->runAs($this->tenant->id, $secondStore->id, fn () => Device::create([
+            'tenant_id' => $this->tenant->id,
+            'store_id' => $secondStore->id,
+            'device_name' => 'Register POS 02',
+            'device_code' => 'REG-02',
+            'device_type' => 'pos_terminal',
+            'is_active' => true,
+            'status' => $this->device->status,
+        ]));
+
+        $firstShift = $this->shiftManagementService->openShift(
+            tenantId: $this->tenant->id,
+            storeId: $this->store->id,
+            userId: $this->cashier->id,
+            openingCash: 150000,
+            deviceId: $this->device->id,
+            cashierPin: '123456'
+        );
+        $secondShift = $this->shiftManagementService->openShift(
+            tenantId: $this->tenant->id,
+            storeId: $secondStore->id,
+            userId: $this->cashier->id,
+            openingCash: 200000,
+            deviceId: $secondDevice->id,
+            cashierPin: '123456'
+        );
+
+        $this->assertNotSame($firstShift->id, $secondShift->id);
+        $this->assertSame($firstShift->id, $this->shiftManagementService->getActiveShift($this->tenant->id, $this->store->id, $this->cashier->id)?->id);
+        $this->assertSame($secondShift->id, $this->shiftManagementService->getActiveShift($this->tenant->id, $secondStore->id, $this->cashier->id)?->id);
+    }
+
     /**
      * T-POS-03: Transaksi split-tender terbukti seimbang:
      * total tender pembayaran dikurangi kembalian sama persis dengan orders.total_amount / order_amount.

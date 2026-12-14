@@ -26,10 +26,11 @@ final class PurchaseOrderStateMachine
      * @var array<string, list<string>>
      */
     public const LEGAL_TRANSITIONS = [
-        'draft' => ['pending_approval', 'cancelled'],
+        'draft' => ['pending_approval', 'approved', 'cancelled'],
         'pending_approval' => ['approved', 'draft', 'rejected', 'cancelled'],
         'approved' => ['released', 'partially_received', 'received', 'cancelled'],
         'released' => ['partially_received', 'received', 'cancelled'],
+        'amended' => ['released', 'cancelled'],
         'partially_received' => ['received', 'closed'],
         'received' => ['closed'],
         'closed' => [],
