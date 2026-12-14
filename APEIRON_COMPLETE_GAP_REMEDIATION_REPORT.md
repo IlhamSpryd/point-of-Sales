@@ -7,9 +7,20 @@
 - **Remediation Completion Date:** 05 November 2026
 - **Canonical Documentation Root:** `/home/ilhamspryd/Projects/apeironSystem/docs/`
 - **Application Repository Root:** `/home/ilhamspryd/Projects/apeironSystem/point-of-Sales/`
-- **Release Gate Verdict:** **PASS — 100% CANONICAL COMPLIANCE ACHIEVED**
+- **Verdik audit historis (05 November 2026):** PASS untuk ruang lingkup `GAP-P0-01` sampai `GAP-P2-06`.
 
 ---
+
+## Pembaruan Step 4/5 — 15 Desember 2026
+
+- **GAP-001/020–022:** Koreksi sumber GL menjadi `journal_lines`. Backlog TR-003 mencatat bukti checkout tunai luring dan replay di fixture; TR-008 mencatat bahwa `order_items` dan `stock_movements` belum dipartisi pada skema yang diperiksa. Bagian 15 knowledge base membedakan penggunaan BCMath pada jalur yang diuji dari eliminasi seluruh penggunaan `float`.
+- **GAP-010:** Definisi fresh memasang 556 FK komposit pada kedua driver. Migrasi perbaikan Finance memulihkan 31 FK wajib (20 komposit) pada skema upgrade native `mariadb` (536→556), sedangkan skema `mysql` tetap 556. Verifier menolak 31 FK yang hilang dengan exit 1 sebelum perbaikan, lalu lulus 13/13 sesudahnya; verifier memeriksa nama, kolom, tabel referensi, dan aksi referensial. Kedua driver Laravel memakai server MariaDB privat; ini bukan bukti Oracle MySQL.
+- **GAP-013:** ADR-120 mencatat enam konfigurasi yang dipakai checkout, costing, approval, idle lock, reservasi, dan pajak. Rekonsiliasi Midtrans dan webhook memakai transisi yang sama. Setelah nominal percobaan pembayaran diverifikasi, nominal itu tidak dibandingkan ulang dengan nilai penuh pesanan. Rekap Digunggung dipisah dari ekspor PPN per pembeli. Fixture tidak membuktikan penerimaan XML oleh DJP atau respons Midtrans nyata.
+- **GAP-018/019:** Workforce memakai rute dan komponen kanonis dengan kompatibilitas `hr.*`. Endpoint settlement OFD mencocokkan capture internal, payout provider, kredit bank, dan jurnal GL pada fixture; replay idempoten. Refund, chargeback, dan alokasi parsial memerlukan rekonsiliasi terpisah.
+
+Gate kandidat final (15 Desember 2026, fixture privat via Unix socket): `TypedConfigUsageTest` 1/1, `tests/Arch` 57/1.105, `--testsuite=Arch,Unit` 310/4.574, `tests/Feature/Configuration` 13/65, Feature gabungan Manufacturing–Integration/Pricing/HR 606/4.257 tanpa failure/error/skip, `tests/Feature/Tenancy` 57/173 pada masing-masing driver dengan 556 FK komposit dan verifier 13/13, replay POS luring 9/76, `LivewirePosAuthorizationEnforcementTest` 5/26, PHPStan exit 0 dengan 0 diagnostik, dan Pint PASS 1947 file. Fresh `mysql` dan `mariadb` masing-masing 556 FK; upgrade `mysql` 556→556; upgrade `mariadb` 536→556 setelah verifier menolak 31 FK Finance dengan exit 1, lalu lulus 13/13. `git diff --check` bersih.
+
+Bagian selebihnya adalah hasil audit historis November. Angkanya tidak digunakan sebagai bukti kesiapan worktree Step 4/5.
 
 ## 1. Executive Summary
 
@@ -129,7 +140,7 @@ Implemented in [MetricRegistry.php](file:///home/ilhamspryd/Projects/apeironSyst
 
 ### 5.2 Net Sales General Ledger Reconciliation (`SalesAnalyticsService`)
 Updated [SalesAnalyticsService.php](file:///home/ilhamspryd/Projects/apeironSystem/point-of-Sales/app/Modules/Reports/Services/Analytics/SalesAnalyticsService.php) so that Net Sales reconciles directly with the General Ledger:
-- Queries `journal_entry_lines` joined with `journal_entries` (`status IN ('POSTED', 'REVERSED')`, excluding `DRAFT`/`VOID` and respecting open/closed fiscal period dates, `tenant_id`, and optional `store_id` filter) and `chart_of_accounts` (`account_type = 'REVENUE'` or account codes `4-10000`, `4101` Gross Revenue, `4201` Sales Discounts, `4202` Sales Returns).
+- Queries `journal_lines` joined with `journal_entries` (`status IN ('POSTED', 'REVERSED')`, excluding `DRAFT`/`VOID` and respecting open/closed fiscal period dates, `tenant_id`, and optional `store_id` filter) and `chart_of_accounts` (`account_type = 'REVENUE'` or account codes `4-10000`, `4101` Gross Revenue, `4201` Sales Discounts, `4202` Sales Returns).
 - Computes net credit balance ($\sum \text{credit\_amount} - \sum \text{debit\_amount}$) across revenue accounts so that:
   - Posted sales revenue credits increase Net Sales.
   - Reversal journals (`REVERSED` + reversal entry debits), sales returns (`4202` debits), and sales discounts (`4201` debits) accurately reduce Net Sales.

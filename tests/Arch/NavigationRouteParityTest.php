@@ -128,7 +128,14 @@ class NavigationRouteParityTest extends TestCase
         'devices.show',
         'devices.edit',
         'retail.shelf-labels.print-batch',
-        'hr.index',
+        'workforce.index',
+        'hr.index', // Compatibility route names render the corresponding Workforce endpoints.
+        'hr.employees.index',
+        'hr.schedules.index',
+        'hr.attendance.index',
+        'hr.leaves.index',
+        'hr.commissions.index',
+        'hr.payroll.index',
     ];
 
     public function test_every_named_get_route_is_either_registered_in_navigation_or_allowlisted(): void
@@ -174,6 +181,11 @@ class NavigationRouteParityTest extends TestCase
                 $registeredRoutes,
                 "Duplicate entry [{$allowlisted}] appears in both NavigationRegistry and NON_NAVIGABLE_GET_ROUTES."
             );
+            if (str_starts_with($allowlisted, 'hr.')) {
+                $canonical = $namedGetRoutes['workforce.'.substr($allowlisted, 3)];
+                $this->assertSame($canonical->gatherMiddleware(), $namedGetRoutes[$allowlisted]->gatherMiddleware());
+                $this->assertSame($canonical->getActionName(), $namedGetRoutes[$allowlisted]->getActionName());
+            }
         }
     }
 

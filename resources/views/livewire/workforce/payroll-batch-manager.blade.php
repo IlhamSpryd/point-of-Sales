@@ -1,14 +1,13 @@
 <div class="space-y-6" data-gsap="page-enter">
     <!-- Sub Navigasi Modular -->
-    @include('livewire.hr.partials.sub-nav')
+    @include('livewire.workforce.partials.sub-nav')
 
     <!-- Header & Action Halaman -->
     <x-erp.page-header
         title="Employee Payroll (Payroll Engine)"
         description="Deterministic payroll calculation pipeline, statutory tax (PPh 21 TER PMK 168/2023), BPJS contributions, and GL journal posting.">
         <x-slot:breadcrumbs>
-            <x-ui.breadcrumbs.item href="{{ route('hr.employees.index') }}">Dashboard</x-ui.breadcrumbs.item>
-            <x-ui.breadcrumbs.item href="{{ route('hr.employees.index') }}">HR & Payroll</x-ui.breadcrumbs.item>
+            <x-ui.breadcrumbs.item href="{{ route('workforce.employees.index') }}">Workforce</x-ui.breadcrumbs.item>
             <x-ui.breadcrumbs.item active>Payroll</x-ui.breadcrumbs.item>
         </x-slot:breadcrumbs>
 

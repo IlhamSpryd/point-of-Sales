@@ -87,6 +87,8 @@ class AppServiceProvider extends ServiceProvider
             \App\Modules\Sales\Services\InvoiceExportReader::class
         );
         $this->app->bind(\App\Core\Contracts\StoreFiscalProfileReader::class, \App\Modules\Organization\Services\StoreFiscalProfileService::class);
+        $this->app->bind(\App\Core\Contracts\OfdCaptureReader::class, \App\Modules\Sales\Services\OfdCaptureService::class);
+        $this->app->bind(\App\Core\Contracts\OfdSettlementPosting::class, \App\Modules\Finance\Services\OfdSettlementPostingService::class);
 
         $this->app->bind(
             \App\Modules\Subscription\Contracts\EntitlementGateInterface::class,

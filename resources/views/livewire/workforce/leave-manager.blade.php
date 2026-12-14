@@ -1,14 +1,13 @@
 <div class="space-y-6" data-gsap="page-enter">
     <!-- Sub Navigasi Modular -->
-    @include('livewire.hr.partials.sub-nav')
+    @include('livewire.workforce.partials.sub-nav')
 
     <!-- Header & Action Halaman -->
     <x-erp.page-header
         title="Leave Management"
         description="Manage annual leave, sick leave, time-off requests, and track employee leave balances.">
         <x-slot:breadcrumbs>
-            <x-ui.breadcrumbs.item href="{{ route('hr.employees.index') }}">Dashboard</x-ui.breadcrumbs.item>
-            <x-ui.breadcrumbs.item href="{{ route('hr.employees.index') }}">HR & Payroll</x-ui.breadcrumbs.item>
+            <x-ui.breadcrumbs.item href="{{ route('workforce.employees.index') }}">Workforce</x-ui.breadcrumbs.item>
             <x-ui.breadcrumbs.item active>Leave Management</x-ui.breadcrumbs.item>
         </x-slot:breadcrumbs>
 

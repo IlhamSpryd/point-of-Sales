@@ -1,14 +1,13 @@
 <div class="space-y-6" data-gsap="page-enter">
     <!-- Sub Navigasi Modular -->
-    @include('livewire.hr.partials.sub-nav')
+    @include('livewire.workforce.partials.sub-nav')
 
     <!-- Header & Action Halaman -->
     <x-erp.page-header
         title="Staff Attendance & Overtime Monitoring"
         description="Monitor employee clock-in/out times, punctuality, tardiness, and manual attendance adjustments.">
         <x-slot:breadcrumbs>
-            <x-ui.breadcrumbs.item href="{{ route('hr.employees.index') }}">Dashboard</x-ui.breadcrumbs.item>
-            <x-ui.breadcrumbs.item href="{{ route('hr.employees.index') }}">HR & Payroll</x-ui.breadcrumbs.item>
+            <x-ui.breadcrumbs.item href="{{ route('workforce.employees.index') }}">Workforce</x-ui.breadcrumbs.item>
             <x-ui.breadcrumbs.item active>Attendance & Overtime</x-ui.breadcrumbs.item>
         </x-slot:breadcrumbs>
     </x-erp.page-header>

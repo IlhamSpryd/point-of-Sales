@@ -81,7 +81,7 @@ return [
             'description' => 'Karyawan, presensi shift, lembur PP 35/2021 & payroll PPh 21 TER.',
             'icon' => 'badge',
             'badge' => 'Payroll',
-            'route' => 'hr.attendance.index',
+            'route' => 'workforce.attendance.index',
             'active_pattern' => ['hr.*'],
             'roles' => ['Owner', 'Manager', 'Admin'],
             'items' => [],

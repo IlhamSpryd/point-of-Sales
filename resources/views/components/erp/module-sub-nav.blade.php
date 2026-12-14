@@ -47,6 +47,7 @@
             'customers' => 'nav.sales.orders',
             'finance' => 'nav.finance.gl',
             'hr' => 'nav.workforce.people',
+            'workforce' => 'nav.workforce.people',
             'reports' => 'nav.analytics.reports',
             'organization' => 'nav.settings',
             'governance' => 'nav.settings',

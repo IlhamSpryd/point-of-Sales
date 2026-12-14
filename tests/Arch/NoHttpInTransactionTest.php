@@ -142,7 +142,7 @@ class NoHttpInTransactionTest extends TestCase
     public function test_payroll_approval_dispatches_async_gl_job(): void
     {
         $basePath = dirname(__DIR__, 2);
-        $filePath = $basePath.'/app/Livewire/HR/PayrollBatchManager.php';
+        $filePath = $basePath.'/app/Livewire/Workforce/PayrollBatchManager.php';
         $this->assertFileExists($filePath);
 
         $content = (string) file_get_contents($filePath);

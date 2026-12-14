@@ -69,7 +69,7 @@ class FinancialOutboxDispatcherService
                 }
             } else {
                 $job = ProcessFinancialOutboxJob::dispatch($outbox->id);
-                if ($eventType === 'sales.return.refunded') {
+                if (in_array($eventType, ['sales.return.refunded', 'ofd.payout.settled'], true)) {
                     $job->afterCommit();
                 }
             }
@@ -156,16 +156,9 @@ class FinancialOutboxDispatcherService
             $total = $toBc($order->getTotalAmount());
             $discount = $toBc($order->getDiscountAmount());
             $serviceCharge = $toBc($order->getServiceChargeAmount());
-            $roundingRaw = $order->getRoundingAdjustment();
-            $roundingVal = is_numeric($roundingRaw) ? (float) $roundingRaw : 0.0;
-
-            $roundingGainAmount = '0.00';
-            $roundingLossAmount = '0.00';
-            if ($roundingVal > 0) {
-                $roundingGainAmount = bcadd((string) $roundingVal, '0', 2);
-            } elseif ($roundingVal < 0) {
-                $roundingLossAmount = bcadd((string) abs($roundingVal), '0', 2);
-            }
+            $rounding = $toBc($order->getRoundingAdjustment());
+            $roundingGainAmount = bccomp($rounding, '0', 2) > 0 ? $rounding : '0.00';
+            $roundingLossAmount = bccomp($rounding, '0', 2) < 0 ? bcsub('0', $rounding, 2) : '0.00';
 
             $payload = [
                 'order_id' => $order->getId(),
@@ -412,15 +405,9 @@ class FinancialOutboxDispatcherService
         $total = $toBc($order->getTotalAmount());
         $discount = $toBc($order->getDiscountAmount());
         $serviceCharge = $toBc($order->getServiceChargeAmount());
-        $roundingRaw = $order->getRoundingAdjustment();
-        $roundingVal = is_numeric($roundingRaw) ? (float) $roundingRaw : 0.0;
-        $roundingGainAmount = '0.00';
-        $roundingLossAmount = '0.00';
-        if ($roundingVal > 0) {
-            $roundingGainAmount = bcadd((string) $roundingVal, '0', 2);
-        } elseif ($roundingVal < 0) {
-            $roundingLossAmount = bcadd((string) abs($roundingVal), '0', 2);
-        }
+        $rounding = $toBc($order->getRoundingAdjustment());
+        $roundingGainAmount = bccomp($rounding, '0', 2) > 0 ? $rounding : '0.00';
+        $roundingLossAmount = bccomp($rounding, '0', 2) < 0 ? bcsub('0', $rounding, 2) : '0.00';
 
         // 3. Tentukan accounting_date reversal (Koreksi #4)
         $resolvedDate = $accountingDate;
@@ -575,20 +562,24 @@ class FinancialOutboxDispatcherService
      * Dr 1110 Bank Utama = settled_amount
      * Cr 1125 Piutang Kliring OFD = settled_amount
      * (Menolkan saldo akun 1125 tepat Rp 0,00!)
+     *
+     * @param  array<string, mixed>  $settlement
      */
     public function dispatchOfdPayoutSettled(
         int $tenantId,
         int $storeId,
         string $payoutReference,
-        string|int|float $settledAmount
+        string|int|float $settledAmount,
+        array $settlement = [],
     ): FinancialEventOutbox {
         $amount = bcadd((string) $settledAmount, '0', 2);
+        $identity = (string) ($settlement['payout_key'] ?? $payoutReference);
 
         $payload = [
             'settled_amount' => $amount,
             'payout_reference' => $payoutReference,
-            'accounting_date' => now()->toDateString(),
-        ];
+            'accounting_date' => $settlement['accounting_date'] ?? now()->toDateString(),
+        ] + $settlement;
 
         return $this->recordOutboxEvent(
             tenantId: $tenantId,
@@ -596,9 +587,9 @@ class FinancialOutboxDispatcherService
             eventType: 'ofd.payout.settled',
             sourceModule: 'OFD',
             sourceType: 'PAYOUT',
-            sourceId: (int) crc32($payoutReference),
+            sourceId: (int) crc32($identity),
             sourceNumber: $payoutReference,
-            idempotencyKey: "ofd:payout:settled:{$tenantId}:{$payoutReference}",
+            idempotencyKey: "ofd:payout:settled:{$tenantId}:{$identity}",
             payload: $payload,
             occurredAt: now()
         );

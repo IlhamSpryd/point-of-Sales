@@ -12,6 +12,8 @@ use App\Modules\Organization\Controllers\DeviceController;
 use App\Modules\Sales\Controllers\MidtransNotificationController;
 use Illuminate\Support\Facades\Route;
 
+require __DIR__.'/integration.php';
+
 // throttle:120,1 sebelum verify.webhook -- pola identik
 // midtrans.notification, lapis pertahanan kedua terhadap flood, TIDAK
 // menggantikan verifikasi HMAC. | 2026-09-23

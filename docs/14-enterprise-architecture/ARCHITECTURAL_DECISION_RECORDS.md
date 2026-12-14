@@ -29,6 +29,7 @@ Ringkasan status:
 | ADR-117 | Git Hygiene: Tidak Ada Kredensial di Repo                           | **Accepted (wajib segera)**        |
 | ADR-118 | Dual-Vertical Architecture (F&B / Retail / Hybrid) & Self-Serve     | **Accepted (Implemented Wave 7A)** |
 | ADR-119 | OFD Omnichannel Integration (GrabFood/GoFood & Balanced PSAK GL)    | **Accepted (Implemented Wave 7C)** |
+| ADR-120 | Tier-1 Operational, Tax & Configuration Governance                | **Accepted**                       |
 
 ---
 
@@ -147,8 +148,8 @@ Ringkasan status:
 **Trade-offs:** lebih banyak class; sedikit indirection.
 **Affected Modules:** Sales (utama), Finance, Purchasing, Workforce.
 **Migration:** Gelombang 3: (1) characterization test checkout/void/refund, (2) ekstrak kalkulasi murni, (3) ekstrak handler satu per satu dgn rilis bertahap, (4) hapus sisa.
-**Consequences:** `NoGodClassTest` bisa diaktifkan tanpa allowlist.
-**Verification:** `TransactionService` tidak ada; semua handler < 400 baris; test checkout/void/refund p95 tetap sama.
+**Consequences:** `NoGodClassTest` membatasi handler baru hingga 400 baris. Handler lama yang sudah melampaui batas tunduk pada plafon per file di `OVERSIZED_HANDLERS_RATCHET`; plafon itu tidak boleh dinaikkan.
+**Verification:** Jalankan `tests/Arch/NoGodClassTest.php` untuk menegakkan batas umum dan ratchet aktif. Ukur latensi checkout/void/refund secara terpisah jika jalur transaksi berubah.
 
 ---
 
@@ -332,6 +333,43 @@ Ringkasan status:
 **Trade-offs:** Penambahan akun COA 1125, 4195, 5200 dan aturan posting ganda.
 **Affected Modules:** Integration, Finance, Sales.
 **Verification:** `tests/Feature/Integration/Wave7GrabFoodGoFoodOfdTest.php` membuktikan variance Rp 0,00 dan saldo 1125 lunas Rp 0,00.
+
+---
+
+## ADR-120: Tier-1 Operational, Tax & Configuration Governance
+
+**Status:** Accepted
+
+**Context:** Registri typed config harus menjadi sumber konfigurasi jalur produksi. Checkout, persetujuan keuangan, valuasi, dan dokumen pajak membutuhkan batas yang eksplisit agar perubahan konfigurasi tidak menafsir ulang transaksi historis.
+
+**Decision:**
+
+| Key | Default dan kontrak |
+|---|---|
+| `inventory.default_costing_method` | `weighted_average`, scope tenant. Perubahan metode diblokir jika tenant sudah memiliki pergerakan stok produk atau bahan terposting. Perubahan pasca-posting memerlukan program revaluasi formal; persediaan yang sudah terposting tidak dihitung ulang dari setting terbaru. |
+| `finance.enforce_maker_checker` | `false`, scope tenant. Bila aktif, AP payment, jurnal manual, refund, dan nota kredit memerlukan pembuat dan penyetuju yang berbeda. Penyetuju wajib aktif dan mempunyai ability yang relevan. Pengecualian berlaku bila penyetuju tersebut satu-satunya pengguna aktif tenant yang berwenang; tulis `SOLO_OWNER_OVERRIDE` melalui `ImmutableAuditWriter`. |
+| `pos.require_shift_open` | `true`, scope cabang. Checkout laci interaktif `pos_terminal` memerlukan shift terbuka kasir aktif pada cabang transaksi. `ofd_webhook`, `online`, `kiosk_cashless` dan replay offline yang sudah memiliki kontrak rekonsiliasi sendiri tidak memulai shift laci. Override stok negatif eksplisit tetap didahulukan; typed config hanya menjadi fallback untuk `null`. |
+| `tax.default_ppn_rate` | `11.00`, scope perusahaan, tarif efektif non-luxury untuk PKP; non-PKP `0.00`. PMK 131/2024 menggunakan kode CoreTax `04`, `OtherTaxBase = TaxBase × 11/12`, dan `VATRate = 12`. F&B dine-in dengan layanan meja dikenakan PBJT bawaan `10.00%` atas DPP yang mencakup service charge dan tidak dikirim sebagai XML PPN. |
+| `pos.auto_lock_minutes` | `5`, scope cabang. Penguncian idle dan pembukaan kunci dengan PIN hanya diaktifkan untuk kasir aktif yang memiliki PIN melalui `CashierPinService`. |
+| `pricing.reservation_ttl_minutes` | `15`, scope tenant. Masa reservasi selaras dengan expiry Midtrans; order belum dibayar yang kedaluwarsa melepaskan stok dan eksposur kredit terkait secara atomik dan idempoten. |
+
+Untuk XML B2B, NPWP/NIK kosong atau tidak valid harus ditolak. Faktur keluaran baru menggunakan struktur `TaxInvoiceBulk` dari [templat DJP](https://pajak.go.id/media/sample-faktur-pk-template-v-1-4-xml-9f784a6c) dengan NITKU penjual dan pembeli yang diberikan secara eksplisit. Penjualan retail tanpa identitas masuk rekap Faktur Pajak Digunggung, terpisah dari faktur keluaran per pembeli. Gunakan `RefDesc` sebagai rujukan internal sampai DJP memberikan NSFP 17 digit; jangan menghasilkan NSFP lokal untuk CoreTax. Riwayat nomor faktur yang sudah disimpan tetap dipertahankan.
+
+Adapter produksi saat ini memakai Midtrans Snap. TTL checkout dikirim melalui `expiry.unit` dan `expiry.duration`; `custom_expiry` adalah nama field pada Core API. Webhook terverifikasi dan rekonsiliasi terjadwal menggunakan transisi expiry yang sama. Pesanan dengan capture tercatat atau percobaan pembayaran lain yang belum selesai tidak melepaskan stok maupun kredit. Rekap Digunggung tersedia melalui `TaxReportService::generateMonthlyDigunggungRows()`; keluaran berupa rekap internal untuk masa pajak.
+
+**Alternatives:** Mengandalkan konstanta per layanan atau memilih tarif/saldo berdasarkan setting terbaru saat ekspor ditolak karena menghasilkan kontrak yang berbeda antarkanal dan merusak histori.
+
+**Rationale:** Gunakan snapshot transaksi dan konteks tenant/cabang/perusahaan untuk membatasi otorisasi, pencatatan stok, dan perlakuan pajak.
+
+**Trade-offs:** Aktivasi maker–checker membutuhkan kewenangan approval yang tertata. Pengisian status PKP dan klasifikasi layanan meja harus dilakukan eksplisit; nomor internal bukan bukti penerbitan DJP.
+
+**Affected Modules:** Inventory, Sales, Pricing, Customers, Organization, Finance, Integration, dan Platform Configuration.
+
+**Migration Strategy:** Pertahankan histori dan nilai legacy tanpa backfill berbasis asumsi. Berlakukan aturan baru pada transaksi dan persetujuan baru.
+
+**Consequences:** Tolak valuasi baru ketika konfigurasi tidak didukung, perubahan metode setelah posting, approval tak sah, dan ekspor B2B tanpa identitas valid.
+
+**Verification:** Jalankan `tests/Feature/Configuration/Tier1ConfigContractsTest.php` dan `tests/Arch/TypedConfigUsageTest.php` pada fixture MariaDB privat, bersama suite Finance, Sales, Pricing, dan Inventory.
 
 ---
 
