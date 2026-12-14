@@ -57,7 +57,7 @@ class UiUxPhase3BadgeAndIconAuditTest extends TestCase
 
     public function test_employee_manager_converts_employment_type_to_plain_text_and_status_to_dot(): void
     {
-        $path = resource_path('views/livewire/hr/employee-manager.blade.php');
+        $path = resource_path('views/livewire/workforce/employee-manager.blade.php');
         $this->assertFileExists($path);
         $content = File::get($path);
 

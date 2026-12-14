@@ -129,7 +129,7 @@ class Wave0VerificationTest extends TestCase
         $files = [
             resource_path('views/livewire/finance/journal-entry-manager.blade.php') => 'journal-row-',
             resource_path('views/livewire/customers/customer-manager.blade.php') => 'customer-row-',
-            resource_path('views/livewire/hr/employee-manager.blade.php') => 'employee-row-',
+            resource_path('views/livewire/workforce/employee-manager.blade.php') => 'employee-row-',
             resource_path('views/livewire/sales/sales-order-manager.blade.php') => 'so-row-',
             resource_path('views/livewire/purchasing/purchase-order-manager.blade.php') => 'po-row-',
             resource_path('views/livewire/kasir/order-history.blade.php') => 'order-',

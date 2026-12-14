@@ -222,7 +222,7 @@ class TransactionIntegrityTest extends TestCase
 
         // Now close shift with actual cash counted 160000
         $component->set('closing_balance', 160000);
-        $component->call('closeShift');
+        $component->call('closeShift')->assertHasNoErrors();
 
         $shift->refresh();
         $this->assertEquals('closed', $shift->status);

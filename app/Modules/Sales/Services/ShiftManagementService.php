@@ -12,7 +12,6 @@ use App\Modules\Organization\Services\CashierPinService;
 use App\Modules\Sales\Domain\Services\OrderPaymentTenderService;
 use App\Modules\Sales\Exceptions\ShiftClosedException;
 use App\Modules\Sales\Models\CashDrawerMovement;
-use App\Modules\Sales\Models\Payment;
 use App\Modules\Sales\Models\Shift;
 use App\Platform\Audit\AuditLoggerInterface;
 use DomainException;
@@ -438,36 +437,7 @@ class ShiftManagementService
      */
     public function getCashSummary(Shift $shift): array
     {
-        $openingBalance = (int) $shift->opening_balance;
-
-        // Total penerimaan kas dari pembayaran pesanan
-        $cashSales = (int) Payment::where('shift_id', $shift->id)
-            ->where('payment_method', 'cash')
-            ->whereIn('status', ['captured', 'completed'])
-            ->sum('amount');
-
-        // Total kas masuk eksternal laci kasir (di luar starting cash)
-        $cashIn = (int) CashDrawerMovement::where('shift_id', $shift->id)
-            ->where('type', 'cash_in')
-            ->where('category', '!=', 'starting_cash')
-            ->sum('amount');
-
-        // Total kas keluar laci kasir
-        $cashOut = (int) CashDrawerMovement::where('shift_id', $shift->id)
-            ->where('type', 'cash_out')
-            ->sum('amount');
-
-        $expectedCash = $openingBalance + $cashSales + $cashIn - $cashOut;
-        $offlineVariance = app(OrderPaymentTenderService::class)->summarizeShiftOfflineCashVariance($shift);
-
-        return [
-            'opening_balance' => $openingBalance,
-            'cash_sales' => $cashSales,
-            'cash_in' => $cashIn,
-            'cash_out' => $cashOut,
-            'expected_cash' => max(0, $expectedCash),
-            'offline_cash_variance' => $offlineVariance['offline_cash_variance'],
-            'offline_variance_orders_count' => $offlineVariance['offline_variance_orders_count'],
-        ];
+        return ['opening_balance' => (int) $shift->opening_balance]
+            + app(ShiftService::class)->getCashSummary($shift);
     }
 }

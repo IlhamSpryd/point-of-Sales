@@ -52,9 +52,9 @@ class UiUxZeroTableBadgePillAuditTest extends TestCase
             'livewire/finance/accounting-period-manager.blade.php',
             'livewire/finance/journal-entry-manager.blade.php',
             'livewire/finance/bank-reconciliation-workbench.blade.php',
-            'livewire/hr/attendance-monitor.blade.php',
-            'livewire/hr/leave-manager.blade.php',
-            'livewire/hr/payroll-batch-manager.blade.php',
+            'livewire/workforce/attendance-monitor.blade.php',
+            'livewire/workforce/leave-manager.blade.php',
+            'livewire/workforce/payroll-batch-manager.blade.php',
             'livewire/customers/customer-manager.blade.php',
             'livewire/customers/customer-group-manager.blade.php',
             'livewire/customers/customer-credit-manager.blade.php',
@@ -204,8 +204,8 @@ class UiUxZeroTableBadgePillAuditTest extends TestCase
             'livewire/sales/quotation-manager.blade.php',
             'livewire/purchasing/purchase-order-manager.blade.php',
             'livewire/inventory/goods-receipt-manager.blade.php',
-            'livewire/hr/attendance-monitor.blade.php',
-            'livewire/hr/payroll-batch-manager.blade.php',
+            'livewire/workforce/attendance-monitor.blade.php',
+            'livewire/workforce/payroll-batch-manager.blade.php',
         ];
 
         foreach ($viewsToCheck as $view) {

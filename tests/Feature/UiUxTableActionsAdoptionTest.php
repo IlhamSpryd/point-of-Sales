@@ -59,10 +59,10 @@ class UiUxTableActionsAdoptionTest extends TestCase
             'livewire/sales/sales-order-manager.blade.php',
 
             // Livewire HR
-            'livewire/hr/attendance-monitor.blade.php',
-            'livewire/hr/employee-manager.blade.php',
-            'livewire/hr/leave-manager.blade.php',
-            'livewire/hr/payroll-batch-manager.blade.php',
+            'livewire/workforce/attendance-monitor.blade.php',
+            'livewire/workforce/employee-manager.blade.php',
+            'livewire/workforce/leave-manager.blade.php',
+            'livewire/workforce/payroll-batch-manager.blade.php',
 
             // Livewire manufacturing
             'livewire/manufacturing/manufacturing-order-manager.blade.php',
