@@ -15,6 +15,7 @@ use App\Modules\Workforce\Services\LeaveService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -25,6 +26,7 @@ class LeaveManager extends Component
 
     public string $statusFilter = 'ALL';
 
+    #[Url(history: true)]
     public string $activeTab = 'REQUESTS'; // 'REQUESTS' or 'BALANCES'
 
     public function approve(int $requestId, LeaveService $leaveService): void

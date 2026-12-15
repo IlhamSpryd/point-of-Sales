@@ -297,6 +297,14 @@
                         <span class="material-symbols-rounded text-[16px]" aria-hidden="true">settings</span> Settings
                     </a>
                     @endif
+                    @if (Route::has('kds.index') && Gate::allows('kds.access'))
+                    <a href="{{ route('kds.index') }}" wire:navigate.hover
+                        @click="if (window.apeironPosCartDirty && !confirm('You have an active cart in POS. Leaving this page will cancel the current cart. Continue?')) { $event.preventDefault(); return false; } else if (window.apeironPosCartDirty) { window.apeironPosCartDirty = false; } if (sidebarMobileOpen) { sidebarMobileOpen = false; } openPopover = false;"
+                        role="menuitem"
+                        class="flex items-center gap-2.5 px-2.5 min-h-[44px] md:min-h-[36px] rounded-xl text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-all duration-150 motion-reduce:transition-none">
+                        <span class="material-symbols-rounded text-[16px]" aria-hidden="true">kitchen</span> Kitchen Display (KDS)
+                    </a>
+                    @endif
                     <form method="POST" action="{{ route('logout') }}"
                         @submit="if (window.apeironPosCartDirty && !confirm('You have an active cart in POS. Signing out will cancel the current cart. Continue?')) { $event.preventDefault(); return false; } else if (window.apeironPosCartDirty) { window.apeironPosCartDirty = false; }">
                         @csrf

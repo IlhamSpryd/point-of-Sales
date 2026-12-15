@@ -134,6 +134,17 @@ final class NavigationVisibilityResolver
         return in_array($activeVertical, $node->verticals, true);
     }
 
+    private function passesVerticalByKey(string $key): bool
+    {
+        $activeVertical = $this->activeVertical();
+
+        if ($activeVertical === 'hybrid') {
+            return true;
+        }
+
+        return in_array($activeVertical, [$key], true);
+    }
+
     public function activeVertical(): string
     {
         return $this->resolveActiveVertical();
@@ -684,6 +695,62 @@ final class NavigationVisibilityResolver
                     'kind' => 'page',
                 ];
             }
+        }
+
+        // ── Quick Actions (Cmd/Ctrl+K) — permission-gated operational shortcuts ──
+        $quickActions = [
+            [
+                'id' => 'quick.pos.terminal',
+                'label' => 'Buka Kasir / POS Terminal',
+                'route' => 'transaction.create',
+                'url' => Route::has('transaction.create') ? route('transaction.create') : null,
+                'group' => 'Aksi Cepat',
+                'icon' => 'point_of_sale',
+                'aliases' => ['kasir', 'pos', 'checkout', 'transaksi'],
+                'haystack' => 'buka kasir pos terminal checkout transaksi',
+                'kind' => 'quick_action',
+            ],
+            [
+                'id' => 'quick.kds.board',
+                'label' => 'Buka Kitchen Display (KDS)',
+                'route' => 'kds.index',
+                'url' => Route::has('kds.index') ? route('kds.index') : null,
+                'group' => 'Aksi Cepat',
+                'icon' => 'kitchen',
+                'aliases' => ['dapur', 'kds', 'kitchen', 'antrian masak', 'monitor dapur'],
+                'haystack' => 'buka kitchen display kds dapur antrian masak',
+                'kind' => 'quick_action',
+            ],
+            [
+                'id' => 'quick.shifts.index',
+                'label' => 'Buka Shift Kasir',
+                'route' => 'shifts.index',
+                'url' => Route::has('shifts.index') ? route('shifts.index') : null,
+                'group' => 'Aksi Cepat',
+                'icon' => 'event',
+                'aliases' => ['shift', 'kas', 'buka kasir', 'tutup kasir', 'laci kas'],
+                'haystack' => 'buka shift kasir buka tutup kasir laci kas',
+                'kind' => 'quick_action',
+            ],
+        ];
+
+        foreach ($quickActions as $qa) {
+            if ($qa['url'] === null) {
+                continue;
+            }
+            $abilityMap = [
+                'quick.pos.terminal' => 'orders.create',
+                'quick.kds.board' => 'kds.access',
+                'quick.shifts.index' => 'shifts.own',
+            ];
+            $ability = array_key_exists($qa['id'], $abilityMap) ? $abilityMap[$qa['id']] : null;
+            if ($ability !== null && ! Gate::forUser($user)->allows($ability)) {
+                continue;
+            }
+            if ($qa['id'] === 'quick.kds.board' && ! $this->passesVerticalByKey('fnb')) {
+                continue;
+            }
+            $items[] = $qa;
         }
 
         return $items;
