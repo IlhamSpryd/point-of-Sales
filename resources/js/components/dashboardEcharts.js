@@ -2,6 +2,8 @@
  * Apeiron Systems — Professional Apache ECharts Dashboard Suite
  * Dark/Light auto-reactive, click-to-drilldown, and per-chart filtering.
  */
+import { loadEcharts } from './erpChart.js';
+
 const activeDashboardCharts = new Set();
 
 if (typeof window !== 'undefined') {
@@ -129,8 +131,7 @@ export default function dashboardEcharts(config = {}) {
 
             setupInProgress = true;
             try {
-                const { loadEcharts: loadEchartsCore } = await import('./echartsLoader.js');
-                const echarts = await loadEchartsCore();
+                const echarts = await loadEcharts();
                 if (isDisposed || !container.isConnected) return;
 
                 chartInstance = echarts.init(container, null, {
