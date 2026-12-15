@@ -91,25 +91,25 @@
             <button
                 type="button"
                 wire:click="setStationFilter('all')"
-                class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'all' ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
+                class="min-h-[44px] min-w-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'all' ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
                 Semua Stasiun
             </button>
             <button
                 type="button"
                 wire:click="setStationFilter('kitchen')"
-                class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'kitchen' ? 'bg-warning text-on-warning shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
+                class="min-h-[44px] min-w-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'kitchen' ? 'bg-warning text-on-warning shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
                 Kitchen (Food)
             </button>
             <button
                 type="button"
                 wire:click="setStationFilter('bar')"
-                class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'bar' ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
+                class="min-h-[44px] min-w-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'bar' ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
                 Bar (Drinks)
             </button>
             <button
                 type="button"
                 wire:click="setStationFilter('dessert')"
-                class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'dessert' ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
+                class="min-h-[44px] min-w-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer {{ $stationFilter === 'dessert' ? 'bg-primary text-primary-foreground shadow-xs' : 'bg-muted text-muted-foreground hover:text-foreground' }}">
                 Dessert & Pastry
             </button>
         </div>

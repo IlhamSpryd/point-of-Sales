@@ -1,4 +1,4 @@
-import { loadEcharts } from './erpChart.js';
+import { loadEcharts } from './echartsLoader.js';
 
 /**
  * Apeiron Systems — Professional Apache ECharts Dashboard Suite
