@@ -185,7 +185,7 @@
             <td>
                 <div>Authorized By,</div>
                 <div class="sig-space"></div>
-                <div><strong>HR &amp; Payroll Manager</strong></div>
+                <div><strong>Workforce &amp; Payroll Manager</strong></div>
             </td>
             <td>
                 <div>Received By,</div>

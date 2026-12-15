@@ -165,7 +165,7 @@
                     </p>
                 </div>
 
-                <div class="relative z-10 flex items-center justify-between text-xs text-auth-hero-subtle pt-6 border-t border-white/15 shrink-0">
+                <div class="relative z-10 flex items-center justify-between text-xs text-auth-hero-subtle pt-6 border-t border-border/20 shrink-0">
                     <span>Enterprise Point of Sale</span>
                     <span>© {{ date('Y') }} Apeiron Systems</span>
                 </div>

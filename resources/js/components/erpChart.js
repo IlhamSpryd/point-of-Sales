@@ -12,6 +12,7 @@ export async function loadEcharts() {
     if (!echartsLoadPromise) {
         echartsLoadPromise = Promise.all([
             import('echarts/core'),
+            import('echarts/components'),
             import('echarts/lib/chart/line/install.js'),
             import('echarts/lib/chart/bar/install.js'),
             import('echarts/lib/chart/heatmap/install.js'),
@@ -21,8 +22,9 @@ export async function loadEcharts() {
             import('echarts/lib/component/legend/install.js'),
             import('echarts/lib/component/visualMap/install.js'),
             import('echarts/lib/renderer/installCanvasRenderer.js'),
-        ]).then(([core, line, bar, heatmap, title, tooltip, grid, legend, visualMap, canvas]) => {
+        ]).then(([core, aria, line, bar, heatmap, title, tooltip, grid, legend, visualMap, canvas]) => {
             core.use([
+                aria.AriaComponent,
                 line.install,
                 bar.install,
                 heatmap.install,
@@ -237,7 +239,9 @@ export default function erpChart({ chartId, options = {} } = {}) {
 
             merged.aria = {
                 enabled: true,
+                decal: { show: true },
                 ...(merged.aria || {}),
+                decal: (merged.aria?.decal ?? { show: true }),
             };
 
             merged.textStyle = {
@@ -346,6 +350,9 @@ export default function erpChart({ chartId, options = {} } = {}) {
                         };
                     }
 
+                    if (seriesCopy.type === 'line' && Array.isArray(seriesCopy.data) && seriesCopy.data.length > 0) {
+                        seriesCopy.sampling = seriesCopy.sampling ?? 'lttb';
+                    }
                     if (seriesCopy.type === 'line' && (seriesCopy.areaStyle || !s.hasOwnProperty('areaStyle'))) {
                         seriesCopy.areaStyle = {
                             color: {

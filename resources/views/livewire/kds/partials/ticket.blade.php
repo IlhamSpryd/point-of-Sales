@@ -101,7 +101,7 @@
                     :aria-busy="submitting ? 'true' : 'false'"
                     wire:loading.attr="disabled"
                     wire:target="claim({{ $item->id }})"
-                    class="mt-3.5 flex min-h-10 w-full items-center justify-center rounded-xl bg-primary text-xs font-bold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary/90 active:scale-[0.98] disabled:cursor-wait disabled:opacity-60">
+                    class="mt-3.5 flex min-h-[44px] min-w-[44px] w-full items-center justify-center rounded-xl bg-primary text-xs font-bold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary/90 active:scale-[0.98] disabled:cursor-wait disabled:opacity-60">
                 <span wire:loading.remove wire:target="claim({{ $item->id }})" x-show="!submitting" class="flex items-center gap-1.5">
                     <span class="material-symbols-rounded text-[16px]">skillet</span> Start Prep
                 </span>
@@ -121,7 +121,7 @@
                             :aria-busy="submitting ? 'true' : 'false'"
                             wire:loading.attr="disabled"
                             wire:target="markReady({{ $item->id }})"
-                            class="flex min-h-10 flex-1 items-center justify-center rounded-xl bg-positive text-xs font-bold text-on-positive shadow-sm transition-all duration-200 hover:bg-positive active:scale-[0.98] disabled:cursor-wait disabled:opacity-60">
+                            class="flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center rounded-xl bg-positive text-xs font-bold text-on-positive shadow-sm transition-all duration-200 hover:bg-positive active:scale-[0.98] disabled:cursor-wait disabled:opacity-60">
                         <span wire:loading.remove wire:target="markReady({{ $item->id }})" x-show="!submitting" class="flex items-center gap-1.5">
                             <span class="material-symbols-rounded text-[16px]">check_circle</span> Complete
                         </span>
@@ -138,7 +138,7 @@
                         wire:loading.attr="disabled"
                         wire:target="release({{ $item->id }})"
                         title="Release item" aria-label="Release item"
-                        class="flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-sm transition-all duration-200 hover:bg-secondary active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 {{ $isMine ? '' : 'flex-1 gap-1.5 text-xs font-bold' }}">
+                        class="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-sm transition-all duration-200 hover:bg-secondary active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 {{ $isMine ? '' : 'flex-1 gap-1.5 text-xs font-bold' }}">
                     <span wire:loading.remove wire:target="release({{ $item->id }})" x-show="!submitting" class="flex items-center gap-1">
                         <span class="material-symbols-rounded text-[20px]">undo</span>
                         @unless ($isMine) Release @endunless
@@ -158,7 +158,7 @@
                     :aria-busy="submitting ? 'true' : 'false'"
                     wire:loading.attr="disabled"
                     wire:target="recall({{ $item->id }})"
-                    class="mt-3.5 flex min-h-10 w-full items-center justify-center rounded-xl border border-border bg-card shadow-sm transition-all duration-200 hover:bg-secondary active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 text-xs font-bold text-foreground">
+                    class="mt-3.5 flex min-h-[44px] min-w-[44px] w-full items-center justify-center rounded-xl border border-border bg-card shadow-sm transition-all duration-200 hover:bg-secondary active:scale-[0.98] disabled:cursor-wait disabled:opacity-60 text-xs font-bold text-foreground">
                 <span wire:loading.remove wire:target="recall({{ $item->id }})" x-show="!submitting" class="flex items-center gap-1.5">
                     <span class="material-symbols-rounded text-[20px]">undo</span> Recall to Prep
                 </span>

@@ -94,7 +94,7 @@
             <span class="material-symbols-rounded text-[20px] text-shell-foreground-active shrink-0">search</span>
             <input type="search"
                 x-model="searchQuery"
-                placeholder="Filter ERP apps & modules (e.g. POS, Inventory, HR, Finance)…"
+                placeholder="Filter ERP apps & modules (e.g. POS, Inventory, Workforce, Finance)…"
                 class="w-full bg-transparent text-sm text-shell-foreground-active placeholder:text-shell-foreground/60 border-0 focus:outline-none focus:ring-0 p-0" />
             <kbd class="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-sans text-shell-foreground bg-shell-accent border border-shell-border rounded">
                 <span>ESC</span> to exit

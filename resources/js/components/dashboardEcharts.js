@@ -365,6 +365,7 @@ export default function dashboardEcharts(config = {}) {
                     ...(this.activeSeries.prior && prior.length > 0 ? [{
                         name: 'Prior Period',
                         type: 'line',
+                        sampling: 'lttb',
                         data: prior,
                         lineStyle: { width: 1.25, type: 'dashed', color: t.priorColor },
                         itemStyle: { color: t.priorColor },
@@ -374,6 +375,7 @@ export default function dashboardEcharts(config = {}) {
                     ...(this.activeSeries.target && target.length > 0 ? [{
                         name: 'Target Penjualan',
                         type: 'line',
+                        sampling: 'lttb',
                         data: target,
                         lineStyle: { width: 1.25, type: 'dotted', color: t.targetColor },
                         itemStyle: { color: t.targetColor },
@@ -579,6 +581,7 @@ export default function dashboardEcharts(config = {}) {
                     {
                         name: 'Margin %',
                         type: 'line',
+                        sampling: 'lttb',
                         yAxisIndex: 1,
                         lineStyle: { width: 2.25, color: t.isDark ? '#FAFAFA' : '#18181B' },
                         itemStyle: { color: t.isDark ? '#FAFAFA' : '#18181B' },
@@ -795,6 +798,7 @@ export default function dashboardEcharts(config = {}) {
                 yAxis: { type: 'value', show: false },
                 series: [{
                     type: 'line',
+                    sampling: 'lttb',
                     data: vals,
                     showSymbol: false,
                     smooth: true,

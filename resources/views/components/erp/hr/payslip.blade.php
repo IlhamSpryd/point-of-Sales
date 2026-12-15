@@ -126,7 +126,7 @@
         <div>
             <p>Authorized By,</p>
             <div class="h-16"></div>
-            <p class="font-bold text-foreground underline">HR & Payroll Manager</p>
+            <p class="font-bold text-foreground underline">Workforce & Payroll Manager</p>
         </div>
         <div>
             <p>Received By,</p>
