@@ -1,4 +1,10 @@
-import { loadEcharts } from './echartsLoader.js';
+/**
+ * Compact Indonesian Rupiah Formatter
+ */
+export async function loadEcharts() {
+    const { loadEcharts: loadEchartsCore } = await import('./echartsLoader.js');
+    return loadEchartsCore();
+}
 
 /**
  * Compact Indonesian Rupiah Formatter

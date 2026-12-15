@@ -1,5 +1,3 @@
-import { loadEcharts } from './echartsLoader.js';
-
 /**
  * Apeiron Systems — Professional Apache ECharts Dashboard Suite
  * Dark/Light auto-reactive, click-to-drilldown, and per-chart filtering.
@@ -131,7 +129,8 @@ export default function dashboardEcharts(config = {}) {
 
             setupInProgress = true;
             try {
-                const echarts = await loadEcharts();
+                const { loadEcharts: loadEchartsCore } = await import('./echartsLoader.js');
+                const echarts = await loadEchartsCore();
                 if (isDisposed || !container.isConnected) return;
 
                 chartInstance = echarts.init(container, null, {
