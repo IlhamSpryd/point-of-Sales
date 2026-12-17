@@ -24,8 +24,10 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -140,6 +142,13 @@ class AdvancedAnalyticsDashboard extends Component
             $this->activeTab = $tab;
             $this->exportFeedback = '';
         }
+    }
+
+    #[Renderless]
+    public function selectTrendCompany(?int $companyId): void
+    {
+        $this->trendCompanyId = $companyId;
+        $this->renderIsland('sales-trend');
     }
 
     /**
@@ -262,63 +271,8 @@ class AdvancedAnalyticsDashboard extends Component
         $end = Carbon::parse($this->endDate, 'Asia/Jakarta');
 
         match ($this->activeTab) {
-            'sales' => (function () use (&$data, $salesService, $start, $end, $storeId, $user, $tenantId, $stores, $canExportAnalytics) {
-                $branches = $storeId === null ? $stores->modelKeys() : [$storeId];
-                $data['trendCompanies'] = Company::query()->where('tenant_id', $tenantId)
-                    ->where(function ($companies) use ($branches, $tenantId): void {
-                        $companies->whereExists(fn ($stores) => $stores->selectRaw('1')->from('stores')
-                            ->where('stores.tenant_id', $tenantId)->whereIn('stores.id', $branches)
-                            ->whereColumn('stores.company_id', 'companies.id'))
-                            ->orWhereExists(fn ($orders) => $orders->selectRaw('1')->from('orders')
-                                ->where('orders.tenant_id', $tenantId)->whereIn('orders.store_id', $branches)
-                                ->whereColumn('orders.company_id', 'companies.id'));
-                    })
-                    ->orderBy('company_name')->get(['id', 'company_name']);
-                $storeScope = $this->trendStoreScope($user, $tenantId, $storeId);
-                $asOf = now()->utc()->toIso8601String();
-                $trend = $salesService->getSalesTrend($start, $end, 'daily', $storeScope, $this->trendCompanyId, includeGl: false);
-                if ($canExportAnalytics) {
-                    $this->salesTrendSnapshotId = (string) Str::uuid();
-                    Cache::put('bi-sales-trend:'.$this->salesTrendSnapshotId, [
-                        'scope' => $this->trendScope($tenantId, $user->id, $storeId, $storeScope),
-                        'branch_name' => $storeId === null ? null : $stores->firstWhere('id', $storeId)?->name,
-                        'company_name' => $this->trendCompanyId === null ? null : $data['trendCompanies']->firstWhere('id', $this->trendCompanyId)?->company_name,
-                        'as_of' => $asOf,
-                        'rows' => array_map(fn (array $point): array => [$point['period_key'], $point['net_sales'], $point['date_basis']], $trend),
-                    ], now()->addMinutes(15));
-                }
-                $data['salesTrend'] = $trend;
-                $data['salesTrendAsOf'] = $asOf;
-
-                // Siapkan opsi ECharts interaktif untuk memvisualisasikan salesTrend
-                $netSales = [];
-                foreach ($trend as $point) {
-                    $netSales[] = [$point['period_key'].'T12:00:00Z', (float) $point['net_sales']];
-                }
-
-                $data['salesTrendChartOptions'] = [
-                    'useUTC' => true,
-                    'tooltip' => ['trigger' => 'axis'],
-                    'xAxis' => [
-                        'type' => 'time',
-                        'min' => $start->toDateString().'T00:00:00Z',
-                        'max' => $end->toDateString().'T23:59:59Z',
-                    ],
-                    'yAxis' => [
-                        'type' => 'value',
-                    ],
-                    'series' => [
-                        [
-                            'name' => 'Penjualan net POS (IDR)',
-                            'type' => 'line',
-                            'data' => $netSales,
-                            'symbolSize' => 6,
-                        ],
-                    ],
-                ];
-
+            'sales' => (function () use (&$data, $salesService, $start, $end, $storeId) {
                 $data['topProducts'] = $salesService->getTopProducts($start, $end, $storeId, 10);
-                $data['momComparison'] = $salesService->getMomComparison($end, $storeId, comparableThroughDate: true);
                 $data['basketAnalysis'] = $salesService->getBasketAnalysis($start, $end, $storeId, 8, 1);
             })(),
             'inventory' => (function () use (&$data, $inventoryService, $start, $end, $storeId) {
@@ -339,6 +293,85 @@ class AdvancedAnalyticsDashboard extends Component
         };
 
         return view('livewire.reports.advanced-analytics-dashboard', $data);
+    }
+
+    #[Computed]
+    public function salesKpis(): ?array
+    {
+        if ($this->activeTab !== 'sales' || validator(['startDate' => $this->startDate, 'endDate' => $this->endDate], $this->dateRules())->fails()) {
+            return null;
+        }
+
+        return app(SalesAnalyticsService::class)->getMomComparison(
+            Carbon::parse($this->endDate, 'Asia/Jakarta'),
+            $this->resolveStoreId(app(TenantContext::class)),
+            comparableThroughDate: true,
+        );
+    }
+
+    #[Computed]
+    public function salesTrendData(): array
+    {
+        if ($this->activeTab !== 'sales' || validator(['startDate' => $this->startDate, 'endDate' => $this->endDate], $this->dateRules())->fails()) {
+            $this->salesTrendSnapshotId = null;
+
+            return [];
+        }
+
+        $context = app(TenantContext::class);
+        $tenantId = $context->requireTenantId();
+        $user = Auth::user();
+        abort_unless($user instanceof User, 401);
+        $storeId = $this->resolveStoreId($context);
+        $access = app(ReportingAccess::class);
+        $canExportAnalytics = $access->hasAnalyticsExportEntitlement($tenantId);
+        $branches = $storeId === null ? $access->storeIds($user, $tenantId) : [$storeId];
+        $trendCompanies = Company::query()->where('tenant_id', $tenantId)
+            ->where(function ($companies) use ($branches, $tenantId): void {
+                $companies->whereExists(fn ($stores) => $stores->selectRaw('1')->from('stores')
+                    ->where('stores.tenant_id', $tenantId)->whereIn('stores.id', $branches)
+                    ->whereColumn('stores.company_id', 'companies.id'))
+                    ->orWhereExists(fn ($orders) => $orders->selectRaw('1')->from('orders')
+                        ->where('orders.tenant_id', $tenantId)->whereIn('orders.store_id', $branches)
+                        ->whereColumn('orders.company_id', 'companies.id'));
+            })
+            ->orderBy('company_name')->get(['id', 'company_name']);
+
+        $start = Carbon::parse($this->startDate, 'Asia/Jakarta');
+        $end = Carbon::parse($this->endDate, 'Asia/Jakarta');
+        $storeScope = $this->trendStoreScope($user, $tenantId, $storeId);
+        $asOf = now()->utc()->toIso8601String();
+        $trend = app(SalesAnalyticsService::class)->getSalesTrend($start, $end, 'daily', $storeScope, $this->trendCompanyId, includeGl: false);
+
+        if ($canExportAnalytics) {
+            $this->salesTrendSnapshotId = (string) Str::uuid();
+            Cache::put('bi-sales-trend:'.$this->salesTrendSnapshotId, [
+                'scope' => $this->trendScope($tenantId, $user->id, $storeId, $storeScope),
+                'branch_name' => $storeId === null ? null : Store::query()->where('tenant_id', $tenantId)->find($storeId)?->name,
+                'company_name' => $this->trendCompanyId === null ? null : $trendCompanies->firstWhere('id', $this->trendCompanyId)?->company_name,
+                'as_of' => $asOf,
+                'rows' => array_map(fn (array $point): array => [$point['period_key'], $point['net_sales'], $point['date_basis']], $trend),
+            ], now()->addMinutes(15));
+        }
+
+        return [
+            'canExportAnalytics' => $canExportAnalytics,
+            'trendCompanies' => $trendCompanies,
+            'salesTrend' => $trend,
+            'salesTrendAsOf' => $asOf,
+            'salesTrendChartOptions' => [
+                'useUTC' => true,
+                'tooltip' => ['trigger' => 'axis'],
+                'xAxis' => ['type' => 'time', 'min' => $this->startDate.'T00:00:00Z', 'max' => $this->endDate.'T23:59:59Z'],
+                'yAxis' => ['type' => 'value'],
+                'series' => [[
+                    'name' => 'Penjualan net POS (IDR)',
+                    'type' => 'line',
+                    'data' => array_map(fn (array $point): array => [$point['period_key'].'T12:00:00Z', (float) $point['net_sales']], $trend),
+                    'symbolSize' => 6,
+                ]],
+            ],
+        ];
     }
 
     /** @param int|list<int> $storeScope */

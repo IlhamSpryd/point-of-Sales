@@ -16,6 +16,7 @@
 
         {{-- Export Action & Feedback --}}
         @if ($canExportAnalytics)
+        <form id="bi-export-trend" wire:submit="dispatchExport('sales_trend_series')"></form>
         <div class="flex flex-wrap items-center gap-3">
             @if ($exportFeedback)
                 <div role="status" class="text-xs px-3 py-1.5 rounded-md border border-border text-foreground">
@@ -133,7 +134,7 @@
     </div>
 
     {{-- Loading Skeleton State --}}
-    <div wire:loading class="w-full">
+    <div wire:loading wire:target="setTab,applyDatePreset,selectedStoreId,startDate,endDate" class="w-full">
         <div class="p-8 bg-card rounded-xl border border-border flex items-center justify-center gap-3">
             <span class="material-symbols-rounded text-2xl animate-spin text-primary">progress_activity</span>
             <span class="text-sm font-medium text-muted-foreground">Loading analytics data...</span>
@@ -141,15 +142,13 @@
     </div>
 
     {{-- Active Tab Content --}}
-    <div wire:loading.remove>
-        @if (!empty($invalidDateRange))
-            <p role="status" class="text-sm text-muted-foreground">Pilih rentang tanggal yang valid, maksimal 366 hari.</p>
-        @else
-        {{-- ================= TAB 1: PENJUALAN ================= --}}
-        @if ($activeTab === 'sales')
-            <div class="space-y-6">
-                {{-- MoM Growth Metric Cards --}}
-                @if (isset($momComparison))
+    <div wire:loading.remove wire:target="setTab,applyDatePreset,selectedStoreId,startDate,endDate" class="space-y-6">
+        @island(name: 'sales-kpis', always: true)
+            @php
+                $momComparison = $this->salesKpis;
+            @endphp
+                @if ($momComparison !== null)
+                    <div class="space-y-2" data-testid="bi-sales-kpis">
                     <p class="text-xs text-muted-foreground">
                         Perbandingan kalender POS: awal bulan s.d. {{ $momComparison['current_through'] }} vs awal bulan sebelumnya s.d. {{ $momComparison['previous_through'] }}.
                         Filter company berlaku untuk tren.
@@ -204,11 +203,20 @@
                             <span class="text-[11px] text-muted-foreground mt-1 block">Comparison: {{ $momComparison['current_period'] }} vs {{ $momComparison['previous_period'] }}</span>
                         </div>
                     </div>
+                    </div>
                 @endif
+        @endisland
 
-                {{-- Interactive ECharts Sales Trend Visualizer --}}
-                @if (isset($salesTrend))
-                    <div class="bg-card p-5 sm:p-6 rounded-xl border border-border shadow-xs">
+        @island(name: 'sales-trend', always: true)
+                @php
+                    $trendData = $this->salesTrendData;
+                @endphp
+                @if ($trendData !== [])
+                    @php
+                        ['salesTrend' => $salesTrend, 'salesTrendAsOf' => $salesTrendAsOf, 'trendCompanies' => $trendCompanies,
+                            'salesTrendChartOptions' => $salesTrendChartOptions, 'canExportAnalytics' => $canExportAnalytics] = $trendData;
+                    @endphp
+                    <div class="min-w-0 bg-card p-5 sm:p-6 rounded-xl border border-border shadow-xs">
                         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                             <div>
                                 <h3 class="text-sm font-bold text-foreground">Sales Trend & Revenue Evolution</h3>
@@ -216,14 +224,14 @@
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <label for="bi-trend-company" class="text-xs text-muted-foreground">Company (tren)</label>
-                                <select id="bi-trend-company" wire:model.live="trendCompanyId" class="min-h-11 rounded-md border border-input bg-background px-2 text-sm text-foreground">
+                                <select id="bi-trend-company" x-on:change="$wire.selectTrendCompany($event.target.value ? Number($event.target.value) : null)" class="min-h-11 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
                                     <option value="">Semua company</option>
                                     @foreach ($trendCompanies as $company)
-                                        <option value="{{ $company->id }}">{{ $company->company_name }}</option>
+                                        <option wire:key="bi-company-{{ $company->id }}" value="{{ $company->id }}" @selected($trendCompanyId === $company->id)>{{ $company->company_name }}</option>
                                     @endforeach
                                 </select>
                                 @if ($canExportAnalytics)
-                                    <button type="button" wire:click="dispatchExport('sales_trend_series')" wire:loading.attr="disabled"
+                                    <button type="submit" form="bi-export-trend" wire:loading.attr="disabled" wire:target="dispatchExport"
                                             class="min-h-11 rounded-md border border-border bg-card px-3 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
                                         Ekspor seri chart CSV
                                     </button>
@@ -263,7 +271,14 @@
                         @endif
                     </div>
                 @endif
+        @endisland
 
+        @if (!empty($invalidDateRange))
+            <p role="status" class="text-sm text-muted-foreground">Pilih rentang tanggal yang valid, maksimal 366 hari.</p>
+        @else
+        {{-- ================= TAB 1: PENJUALAN ================= --}}
+        @if ($activeTab === 'sales')
+            <div class="space-y-6">
                 {{-- Top Products & Basket Analysis Tables --}}
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     {{-- Top 10 SKU --}}

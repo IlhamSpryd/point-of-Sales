@@ -80,7 +80,8 @@ class Wave7ExportAndDashboardTest extends TestCase
             'trendCompanyId' => $company->id,
             'startDate' => $date,
             'endDate' => $date,
-        ])->assertViewHas('salesTrendChartOptions', fn (array $options): bool => $options['series'][0]['data'] === [[$date.'T12:00:00Z', 107500.0]]);
+        ])->assertSeeHtml('id="advanced-analytics-sales-trend"')
+            ->assertSee('Rp 107.500,00');
 
         Order::forceCreate([
             'tenant_id' => $this->tenantA->id,
