@@ -201,10 +201,9 @@ class HrLivewireComponentsTest extends TestCase
         $lw = Livewire::actingAs($this->ownerUser)->test(WorkforceScheduler::class);
         $lw->assertOk();
         $lw->assertSee('Schedules', false);
-        $lw->set('selectedStoreId', $this->store->id)
-            ->set('assignEmployeeId', $this->employee->id)
-            ->set('assignDate', '2026-11-02')
-            ->set('assignShiftTemplateId', $shift->id)
+        $lw->call('selectStore', $this->store->id)
+            ->call('openAssignModal', $this->employee->id, '2026-11-02')
+            ->call('selectShiftTemplate', $shift->id)
             ->call('saveScheduleAssignment')
             ->assertHasNoErrors();
 

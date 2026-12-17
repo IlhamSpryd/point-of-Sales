@@ -59,6 +59,9 @@ class FixedAssetManagerUiAuditTest extends TestCase
             ['name' => 'Finance'],
             ['description' => 'Finance Specialist', 'is_admin' => false]
         );
+        $role->update([
+            'permissions' => ['finance.fixed_assets.view', 'finance.fixed_assets.manage'],
+        ]);
 
         $this->user = User::factory()->create([
             'tenant_id' => $this->tenant->id,
