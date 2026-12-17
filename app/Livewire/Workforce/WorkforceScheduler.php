@@ -8,19 +8,21 @@ use App\Core\Context\TenantContext;
 use App\Livewire\Concerns\RequiresTenantContext;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Workforce\Enums\EmploymentStatusEnum;
-use App\Modules\Workforce\Enums\WorkScheduleStatusEnum;
 use App\Modules\Workforce\Models\Employee;
 use App\Modules\Workforce\Models\ShiftTemplate;
 use App\Modules\Workforce\Models\WorkSchedule;
+use App\Modules\Workforce\Services\WorkforceSchedulingService;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class WorkforceScheduler extends Component
 {
     use RequiresTenantContext;
 
+    #[Locked]
     public ?int $selectedStoreId = null;
 
     public string $weekStartDate = '';
@@ -28,32 +30,26 @@ class WorkforceScheduler extends Component
     // Modal state for assigning schedule
     public bool $isAssignModalOpen = false;
 
+    #[Locked]
     public ?int $assignEmployeeId = null;
 
+    #[Locked]
     public string $assignDate = '';
 
+    #[Locked]
     public ?int $assignShiftTemplateId = null;
 
     public function mount(): void
     {
         $this->weekStartDate = now()->startOfWeek()->toDateString();
-        $tenantContext = app(TenantContext::class);
-        $tenantId = (int) $tenantContext->requireTenantId();
-        $activeStoreId = $tenantContext->getStoreId();
+        $this->selectedStoreId = app(TenantContext::class)->getStoreId();
+    }
 
-        if ($activeStoreId !== null && Store::query()->where('tenant_id', $tenantId)->where('id', $activeStoreId)->exists()) {
-            $this->selectedStoreId = $activeStoreId;
-
-            return;
-        }
-
-        $defaultStore = Store::query()
-            ->where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->orderBy('id')
-            ->first();
-
-        $this->selectedStoreId = $defaultStore?->id;
+    public function selectStore(int $storeId): void
+    {
+        abort_unless(in_array($storeId, app(TenantContext::class)->getAllowedStoreIds(), true), 403);
+        $this->selectedStoreId = $storeId;
+        $this->closeAssignModal();
     }
 
     public function previousWeek(): void
@@ -68,6 +64,13 @@ class WorkforceScheduler extends Component
 
     public function openAssignModal(int $employeeId, string $date): void
     {
+        $this->authorize('manage', [WorkSchedule::class, $this->selectedStoreId]);
+        validator(['date' => $date], ['date' => ['required', 'date_format:Y-m-d']])->validate();
+        $tenantId = app(TenantContext::class)->requireTenantId();
+        Employee::query()->where('tenant_id', $tenantId)
+            ->whereIn('employment_status', [EmploymentStatusEnum::ACTIVE, EmploymentStatusEnum::ON_PROBATION])
+            ->findOrFail($employeeId);
+
         $this->assignEmployeeId = $employeeId;
         $this->assignDate = $date;
         $this->assignShiftTemplateId = null;
@@ -76,53 +79,47 @@ class WorkforceScheduler extends Component
 
     public function closeAssignModal(): void
     {
-        $this->isAssignModalOpen = false;
+        $this->reset('isAssignModalOpen', 'assignEmployeeId', 'assignShiftTemplateId', 'assignDate');
     }
 
-    public function saveScheduleAssignment(): void
+    public function selectShiftTemplate(?int $templateId): void
     {
-        if (! $this->assignEmployeeId || ! $this->assignShiftTemplateId || ! $this->selectedStoreId) {
+        $this->authorize('manage', [WorkSchedule::class, $this->selectedStoreId]);
+        if ($templateId !== null) {
+            ShiftTemplate::query()->where('tenant_id', app(TenantContext::class)->requireTenantId())
+                ->where('store_id', $this->selectedStoreId)->where('is_active', true)->findOrFail($templateId);
+        }
+        $this->assignShiftTemplateId = $templateId;
+    }
+
+    public function saveScheduleAssignment(WorkforceSchedulingService $service): void
+    {
+        $this->authorize('manage', [WorkSchedule::class, $this->selectedStoreId]);
+
+        if (! $this->isAssignModalOpen || ! $this->assignEmployeeId || ! $this->assignShiftTemplateId || ! $this->selectedStoreId) {
             return;
         }
 
-        $tenantId = (int) app(TenantContext::class)->requireTenantId();
-
-        /** @var ShiftTemplate|null $template */
-        $template = ShiftTemplate::query()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $this->assignShiftTemplateId)
-            ->first();
-
-        if (! $template) {
-            return;
-        }
-
-        WorkSchedule::updateOrCreate(
-            [
-                'tenant_id' => $tenantId,
-                'employee_id' => $this->assignEmployeeId,
-                'schedule_date' => $this->assignDate,
-            ],
-            [
-                'store_id' => $this->selectedStoreId,
-                'shift_template_id' => $template->id,
-                'scheduled_start_time' => "{$this->assignDate} {$template->start_time}",
-                'scheduled_end_time' => "{$this->assignDate} {$template->end_time}",
-                'status' => WorkScheduleStatusEnum::SCHEDULED,
-            ]
+        $service->saveRosterAssignment(
+            $this->assignEmployeeId,
+            $this->selectedStoreId,
+            $this->assignShiftTemplateId,
+            $this->assignDate,
         );
 
-        $this->isAssignModalOpen = false;
+        $this->closeAssignModal();
         session()->flash('success', 'Shift schedule updated successfully.');
     }
 
     public function render(): View
     {
-        $tenantId = (int) app(TenantContext::class)->requireTenantId();
+        $context = app(TenantContext::class);
+        $tenantId = $context->requireTenantId();
 
         /** @var Collection<int, Store> $stores */
         $stores = Store::query()
             ->where('tenant_id', $tenantId)
+            ->whereIn('id', $context->getAllowedStoreIds())
             ->get();
 
         $start = Carbon::parse($this->weekStartDate)->startOfWeek();
@@ -143,6 +140,8 @@ class WorkforceScheduler extends Component
         /** @var Collection<int, WorkSchedule> $schedules */
         $schedules = WorkSchedule::query()
             ->where('tenant_id', $tenantId)
+            ->whereIn('store_id', $context->getAllowedStoreIds())
+            ->where('store_id', $this->selectedStoreId)
             ->whereBetween('schedule_date', [$this->weekStartDate, $endDate])
             ->with(['shiftTemplate'])
             ->get();
@@ -150,6 +149,8 @@ class WorkforceScheduler extends Component
         /** @var Collection<int, ShiftTemplate> $shiftTemplates */
         $shiftTemplates = ShiftTemplate::query()
             ->where('tenant_id', $tenantId)
+            ->whereIn('store_id', $context->getAllowedStoreIds())
+            ->where('store_id', $this->selectedStoreId)
             ->where('is_active', true)
             ->get();
 

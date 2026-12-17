@@ -23,6 +23,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -48,6 +49,7 @@ class EmployeeManager extends Component
 
     public string $modalMode = 'create'; // 'create' | 'edit'
 
+    #[Locked]
     public ?int $editingEmployeeId = null;
 
     public string $employeeNumber = '';

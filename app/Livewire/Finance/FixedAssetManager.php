@@ -82,6 +82,8 @@ class FixedAssetManager extends Component
 
     public function saveAsset(FixedAssetService $service): void
     {
+        $this->authorize('create', FixedAsset::class);
+
         $this->validate([
             'categoryId' => ['required', 'integer'],
             'assetCode' => ['required', 'string', 'max:32'],
@@ -119,6 +121,8 @@ class FixedAssetManager extends Component
 
     public function activateAsset(int $assetId, FixedAssetService $service): void
     {
+        $this->authorize('capitalize', FixedAsset::class);
+
         /** @var User $actor */
         $actor = Auth::user();
         $tenantId = (int) $actor->tenant_id;
@@ -127,6 +131,8 @@ class FixedAssetManager extends Component
             ->where('tenant_id', $tenantId)
             ->where('id', $assetId)
             ->firstOrFail();
+
+        $this->authorize('capitalize', $asset);
 
         try {
             $service->activateAsset($asset, $actor);

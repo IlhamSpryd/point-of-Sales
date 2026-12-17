@@ -1,6 +1,6 @@
 {{-- SPLIT PAYMENT & CHECKOUT MODAL --}}
 <x-ui.modal name="checkout-payment" maxWidth="2xl" :closeButton="false" :instant="true" class="p-0 overflow-hidden">
-    <div x-data="checkoutPayment()" x-init="init()" @pos-cart-state-changed.window="idempotencyKey = null" class="bg-card text-card-foreground w-full flex flex-col overflow-hidden max-h-[92vh]">
+    <div x-data="checkoutPayment()" @pos-cart-state-changed.window="idempotencyKey = null" class="bg-card text-card-foreground w-full flex flex-col overflow-hidden max-h-[92vh]">
         <!-- Header Modal Checkout -->
         <div class="p-4 border-b border-border flex items-center justify-between bg-muted shrink-0">
             <div>
@@ -456,6 +456,7 @@
             awaitingSnapToken: null,
             verifyingMidtrans: false,
             pollTimer: null,
+            snapOpenTimer: null,
             receiptReady: false,
             receiptOrderCode: null,
             receiptPaidAmount: 0,
@@ -571,7 +572,8 @@
                         this.errorMsg = '';
 
                         if (this.awaitingSnapToken) {
-                            setTimeout(() => this.openSnapPopup(), 250);
+                            clearTimeout(this.snapOpenTimer);
+                            this.snapOpenTimer = setTimeout(() => this.openSnapPopup(), 250);
                         }
                         this.startPolling();
                     }),
@@ -579,6 +581,7 @@
                     Livewire.on('midtrans-payment-failed', (e) => {
                         const payload = Array.isArray(e) ? e[0] : (e?.detail ?? e);
                         this.stopPolling();
+                        this.awaitingSnapToken = null;
                         this.verifyingMidtrans = false;
                         this.errorMsg = 'Midtrans payment was ' + (payload?.status || 'cancelled/expired') + '. Please create a new order.';
                     }),
@@ -624,15 +627,24 @@
             },
 
             openSnapPopup() {
-                if (!this.awaitingSnapToken) return;
+                this.snapOpenTimer = null;
+                const token = this.awaitingSnapToken;
+                if (!token) return;
                 if (typeof window.snap !== 'undefined' && window.snap?.pay) {
-                    window.snap.pay(this.awaitingSnapToken, {
-                        onSuccess: () => { this.checkMidtransStatus(); },
-                        onPending: () => { this.checkMidtransStatus(); },
+                    const verify = () => {
+                        if (this.awaitingSnapToken === token) this.checkMidtransStatus();
+                    };
+                    window.snap.pay(token, {
+                        onSuccess: verify,
+                        onPending: verify,
                         onError: () => {
-                            this.errorMsg = 'Midtrans payment attempt encountered an error. You may retry or verify status.';
+                            if (this.awaitingSnapToken === token) {
+                                this.errorMsg = 'Midtrans reported a payment error. Checking payment status…';
+                                verify();
+                            }
                         },
-                        onClose: () => {}
+                        // Snap may close when its local timer ends, while provider settlement is still pending.
+                        onClose: verify,
                     });
                 }
             },
@@ -671,11 +683,15 @@
             closeModal() {
                 this.receiptReady = false;
                 this.receiptOrderCode = null;
+                if (this.awaitingSnapToken) this.checkMidtransStatus();
+                clearTimeout(this.snapOpenTimer);
                 this.stopPolling();
                 window.dispatchEvent(new CustomEvent('close-modal', { detail: 'checkout-payment' }));
             },
 
             destroy() {
+                clearTimeout(this.snapOpenTimer);
+                this.awaitingSnapToken = null;
                 this.stopPolling();
                 if (this._openModalHandler) {
                     window.removeEventListener('open-checkout-modal', this._openModalHandler);

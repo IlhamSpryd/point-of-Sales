@@ -67,18 +67,13 @@ class FixedAssetPolicy
             || $this->isOwner($user);
     }
 
-    public function capitalize(User $user, FixedAsset $asset): bool
+    public function capitalize(User $user, ?FixedAsset $asset = null): bool
     {
-        if ($user->tenant_id !== $asset->tenant_id) {
+        if ($asset !== null && ($user->tenant_id !== $asset->tenant_id || $asset->status !== FixedAssetStatusEnum::DRAFT)) {
             return false;
         }
 
-        if ($asset->status !== FixedAssetStatusEnum::DRAFT) {
-            return false;
-        }
-
-        return $user->hasPermission('finance.fixed_assets.manage')
-            || $this->isOwner($user);
+        return $this->create($user);
     }
 
     public function dispose(User $user, FixedAsset $asset): bool

@@ -27,6 +27,7 @@ class Board extends Component
 {
     use RequiresTenantContext;
 
+    #[Locked]
     public string $stationFilter = 'all';
 
     #[Locked]

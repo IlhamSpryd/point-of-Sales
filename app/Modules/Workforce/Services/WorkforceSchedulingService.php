@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Workforce\Services;
 
+use App\Core\Context\TenantContext;
 use App\Modules\Organization\Models\Store;
 use App\Modules\Workforce\Enums\EmploymentStatusEnum;
 use App\Modules\Workforce\Enums\WorkScheduleStatusEnum;
@@ -14,10 +15,39 @@ use App\Modules\Workforce\Models\WorkSchedule;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 
 class WorkforceSchedulingService
 {
+    public function saveRosterAssignment(int $employeeId, int $storeId, int $shiftTemplateId, string $date): void
+    {
+        $tenantId = app(TenantContext::class)->requireTenantId();
+
+        DB::transaction(function () use ($tenantId, $employeeId, $storeId, $shiftTemplateId, $date): void {
+            Employee::query()->where('tenant_id', $tenantId)
+                ->whereIn('employment_status', [EmploymentStatusEnum::ACTIVE, EmploymentStatusEnum::ON_PROBATION])
+                ->lockForUpdate()->findOrFail($employeeId);
+
+            $template = ShiftTemplate::query()->where('tenant_id', $tenantId)
+                ->where('store_id', $storeId)->where('is_active', true)->findOrFail($shiftTemplateId);
+
+            $schedule = WorkSchedule::query()->firstOrNew([
+                'tenant_id' => $tenantId,
+                'employee_id' => $employeeId,
+                'schedule_date' => $date,
+            ]);
+            if ($schedule->exists && $schedule->store_id !== $storeId) {
+                Gate::authorize('manage', [WorkSchedule::class, $schedule->store_id]);
+            }
+            $schedule->fill([
+                'store_id' => $storeId,
+                'shift_template_id' => $template->id,
+                'status' => WorkScheduleStatusEnum::SCHEDULED,
+            ])->save();
+        });
+    }
+
     /**
      * Menjadwalkan shift kerja untuk karyawan pada tanggal tertentu.
      *

@@ -72,9 +72,9 @@
     <div class="card-surface p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-border">
         <div class="flex items-center gap-3">
             <span class="text-xs font-bold text-muted-foreground uppercase tracking-wider">Branch:</span>
-            <x-ui.select wire:model.live="selectedStoreId" class="w-auto text-xs sm:text-sm">
+            <x-ui.select aria-label="Branch" x-on:change="$wire.selectStore(Number($event.target.value))" class="w-auto text-xs sm:text-sm">
                 @foreach ($stores as $store)
-                    <option value="{{ $store->id }}">{{ $store->name }}</option>
+                    <option wire:key="roster-store-{{ $store->id }}" value="{{ $store->id }}" @selected($selectedStoreId === $store->id)>{{ $store->name }}</option>
                 @endforeach
             </x-ui.select>
         </div>
@@ -158,10 +158,10 @@
 
             <div>
                 <label class="block text-xs font-semibold text-foreground mb-1.5">Select Shift Pattern</label>
-                <x-ui.select wire:model="assignShiftTemplateId" class="w-full text-sm">
+                <x-ui.select aria-label="Select Shift Pattern" wire:key="roster-shift-{{ $selectedStoreId }}" x-on:change="$wire.selectShiftTemplate($event.target.value ? Number($event.target.value) : null)" class="w-full text-sm">
                     <option value="">Select Shift...</option>
                     @foreach ($shiftTemplates as $tmpl)
-                        <option value="{{ $tmpl->id }}">{{ $tmpl->name }} ({{ substr($tmpl->start_time, 0, 5) }} - {{ substr($tmpl->end_time, 0, 5) }})</option>
+                        <option wire:key="roster-template-{{ $tmpl->id }}" value="{{ $tmpl->id }}" @selected($assignShiftTemplateId === $tmpl->id)>{{ $tmpl->name }} ({{ substr($tmpl->start_time, 0, 5) }} - {{ substr($tmpl->end_time, 0, 5) }})</option>
                     @endforeach
                 </x-ui.select>
             </div>
