@@ -135,9 +135,12 @@
                 }, 160);
                 const main = document.getElementById('main-content');
                 if (main) main.scrollTop = 0;
+            },
+            destroy() {
+                this.endNav(true);
             }
         }"
-        x-init="expanded = (localStorage.getItem('sidebarExpanded') !== null) ? (localStorage.getItem('sidebarExpanded') === 'true') : (window.innerWidth >= 1024); $watch('expanded', val => localStorage.setItem('sidebarExpanded', val)); if (typeof $cleanup === 'function') { $cleanup(() => endNav(true)); }"
+        x-init="expanded = (localStorage.getItem('sidebarExpanded') !== null) ? (localStorage.getItem('sidebarExpanded') === 'true') : (window.innerWidth >= 1024); $watch('expanded', val => localStorage.setItem('sidebarExpanded', val))"
         x-effect="if (sidebarMobileOpen) { document.body.classList.add('overflow-hidden'); } else { document.body.classList.remove('overflow-hidden'); }"
         @resize.window.debounce.100ms="isMobile = window.innerWidth < 768"
         x-on:livewire:navigating.window="startNav()"
@@ -206,11 +209,6 @@
                     <button type="button"
                         x-data="{
                             isDark: document.documentElement.classList.contains('dark'),
-                            init() {
-                                window.addEventListener('apeiron:theme-changed', (e) => {
-                                    this.isDark = e.detail.isDark;
-                                });
-                            },
                             toggle() {
                                 if (window.ApeironTheme) {
                                     window.ApeironTheme.toggle();
@@ -220,6 +218,7 @@
                                 this.isDark = document.documentElement.classList.contains('dark');
                             }
                         }"
+                        @apeiron:theme-changed.window="isDark = $event.detail.isDark"
                         @click="toggle()"
                         role="switch"
                         :aria-checked="isDark.toString()"

@@ -1,9 +1,10 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig } from '@playwright/test';
 
 const appUrl = process.env.APP_URL || 'http://127.0.0.1:8000';
 const parsedUrl = new URL(appUrl);
 const serverHost = parsedUrl.hostname || '127.0.0.1';
 const serverPort = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
+const mobileReflow = /@mobile-reflow/;
 
 /**
  * Apeiron Systems — Playwright E2E & Accessibility Configuration (Wave 2D)
@@ -30,6 +31,7 @@ export default defineConfig({
         {
             name: 'Desktop 14-inch Light',
             dependencies: ['setup'],
+            grepInvert: mobileReflow,
             use: {
                 viewport: { width: 1366, height: 768 },
                 colorScheme: 'light',
@@ -38,6 +40,7 @@ export default defineConfig({
         {
             name: 'Desktop 14-inch Dark',
             dependencies: ['setup'],
+            grepInvert: mobileReflow,
             use: {
                 viewport: { width: 1366, height: 768 },
                 colorScheme: 'dark',
@@ -46,18 +49,26 @@ export default defineConfig({
         {
             name: 'Tablet POS (iPad)',
             dependencies: ['setup'],
+            grepInvert: mobileReflow,
             use: {
                 viewport: { width: 1024, height: 768 },
                 colorScheme: 'light',
                 hasTouch: true,
             },
         },
+        ...[{ width: 390, height: 844 }, { width: 320, height: 568 }].flatMap(viewport =>
+            (['light', 'dark'] as const).map(colorScheme => ({
+                name: `Mobile ${viewport.width}×${viewport.height} ${colorScheme}`,
+                dependencies: ['setup'],
+                grep: mobileReflow,
+                use: { viewport, colorScheme, isMobile: true, hasTouch: true },
+            })),
+        ),
     ],
     webServer: {
         command: `php artisan serve --host=${serverHost} --port=${serverPort}`,
         url: `${parsedUrl.origin}/login`,
-        reuseExistingServer: true,
+        reuseExistingServer: !process.env.DB_SOCKET,
         timeout: 120000,
     },
 });
-

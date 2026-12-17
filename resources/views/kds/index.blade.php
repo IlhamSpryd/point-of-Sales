@@ -17,10 +17,10 @@
 <body class="bg-card font-sans antialiased text-foreground p-4 lg:p-8 h-screen overflow-hidden flex flex-col">
     
     <!-- KDS Header / Nav -->
-    <header class="flex items-center justify-between mb-6 shrink-0">
+    <header class="flex flex-wrap items-center justify-between gap-3 mb-6 shrink-0">
         <div class="flex items-center gap-4">
-            <a href="{{ route('home') }}" class="flex h-11 w-11 items-center justify-center rounded-xl bg-secondary border border-border shadow-sm hover:bg-card transition-colors" wire:navigate>
-                <span class="material-symbols-rounded text-[20px]">arrow_back</span>
+            <a href="{{ route('home') }}" aria-label="Kembali ke beranda" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-secondary border border-border shadow-sm hover:bg-card transition-colors" wire:navigate>
+                <span class="material-symbols-rounded text-[20px]" aria-hidden="true">arrow_back</span>
             </a>
             <div>
                 <h1 class="text-[18px] leading-tight font-bold tracking-tight leading-none">Kitchen Display</h1>
@@ -76,7 +76,7 @@
     </header>
 
     <!-- KDS Board Container -->
-    <main class="flex-1 overflow-hidden min-h-0">
+    <main class="flex-1 overflow-y-auto lg:overflow-hidden min-h-0">
         {{ $slot }}
     </main>
 

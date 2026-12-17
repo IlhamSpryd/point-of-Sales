@@ -61,26 +61,11 @@
         modalId: @js($modalId),
         _hasScrollLock: false,
         syncScrollLock(isOpen) {
-            if (!window.__apeironAcquireScrollLock) {
-                window.__apeironScrollLockCount = window.__apeironScrollLockCount || 0;
-                window.__apeironAcquireScrollLock = () => {
-                    window.__apeironScrollLockCount = (window.__apeironScrollLockCount || 0) + 1;
-                    document.body.style.overflow = 'hidden';
-                };
-                window.__apeironReleaseScrollLock = () => {
-                    window.__apeironScrollLockCount = Math.max(0, (window.__apeironScrollLockCount || 0) - 1);
-                    if (window.__apeironScrollLockCount === 0) {
-                        document.body.style.overflow = '';
-                    }
-                };
-            }
-            if (isOpen && !this._hasScrollLock) {
-                this._hasScrollLock = true;
-                window.__apeironAcquireScrollLock();
-            } else if (!isOpen && this._hasScrollLock) {
-                this._hasScrollLock = false;
-                window.__apeironReleaseScrollLock();
-            }
+            window.__apeironScrollLockCount ??= 0;
+            if (isOpen === this._hasScrollLock) return;
+            this._hasScrollLock = isOpen;
+            window.__apeironScrollLockCount = Math.max(0, window.__apeironScrollLockCount + (isOpen ? 1 : -1));
+            document.body.style.overflow = window.__apeironScrollLockCount > 0 ? 'hidden' : '';
         },
         closeModal() {
             this.modalOpen = false;

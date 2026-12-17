@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 /**
@@ -13,11 +13,11 @@ test.describe('Apeiron Accessibility & Interaction Suite', () => {
         const consoleErrors: string[] = [];
         page.on('console', msg => {
             if (msg.type() === 'error') {
-                consoleErrors.push(msg.text());
+                consoleErrors.push(`${msg.location().url}: ${msg.text()}`);
             }
         });
 
-        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
         await page.goto('/login');
         await expect(page).toHaveTitle(/Apeiron/i);
         await page.waitForLoadState('networkidle');
@@ -653,3 +653,77 @@ test.describe('Apeiron Accessibility & Interaction Suite', () => {
     });
 });
 
+const reflowSurfaces: { path: string; primaryAction: (page: Page) => Locator }[] = [
+    { path: '/dashboard?view=executive', primaryAction: page => page.getByRole('button', { name: 'Atur target' }) },
+    { path: '/analytics', primaryAction: page => page.getByRole('button', { name: 'Export summary CSV' }) },
+    { path: '/transaction', primaryAction: page => page.locator('#search-input') },
+    { path: '/kds', primaryAction: page => page.getByRole('button', { name: 'Semua Stasiun' }) },
+];
+
+async function expectViewportReflow(page: Page, path: string): Promise<void> {
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), {
+        message: `${path} does not scroll horizontally`,
+    }).toBeLessThanOrEqual(0);
+}
+
+async function expectUnobscuredAction(action: Locator): Promise<void> {
+    await action.scrollIntoViewIfNeeded();
+    await expect.poll(() => action.evaluate(element => {
+        const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
+        const insetX = Math.min(4, width / 4);
+        const insetY = Math.min(4, height / 4);
+        return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
+            && [left + insetX, right - insetX].every(x =>
+                [top + insetY, bottom - insetY].every(y => element.contains(document.elementFromPoint(x, y))));
+    })).toBe(true);
+}
+
+test.describe('Authenticated reflow and focus', () => {
+    test.use({ storageState: 'playwright/.auth/owner.json', reducedMotion: 'reduce' });
+
+    test('POS, KDS and ERP reflow @mobile-reflow', async ({ page, colorScheme }) => {
+        await page.addInitScript(theme => localStorage.setItem('apeiron-theme', theme), colorScheme ?? 'light');
+        for (const { path, primaryAction } of reflowSurfaces) {
+            await test.step(path, async () => {
+                const response = await page.goto(path);
+                expect(response?.ok()).toBe(true);
+                await expect(page).toHaveURL(url => url.pathname === path.split('?')[0]);
+                await expect(primaryAction(page)).toBeVisible();
+                await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(colorScheme);
+                expect(await page.evaluate(() => innerWidth)).toBe(page.viewportSize()?.width);
+                await expectViewportReflow(page, path);
+                await expectUnobscuredAction(primaryAction(page));
+            });
+        }
+    });
+
+    test('200% zoom reflows primary actions and keeps keyboard focus above sticky bars', async ({ page, context }) => {
+        // Model Chromium page zoom: at 200%, a 1280×900 client has a 640×450 CSS viewport
+        // and renders each CSS pixel at twice its normal size, including media-query reflow.
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width: 640, height: 450, deviceScaleFactor: 2, mobile: false,
+        });
+
+        for (const { path, primaryAction } of reflowSurfaces) {
+            await test.step(path, async () => {
+                await page.goto(path);
+                expect(await page.evaluate(() => ({ width: innerWidth, ratio: devicePixelRatio }))).toEqual({ width: 640, ratio: 2 });
+                await expectViewportReflow(page, path);
+                const action = primaryAction(page);
+                await expect(action).toBeVisible();
+                await action.focus();
+                // Traverse backwards then forwards so the browser applies keyboard focus styles and scrolling.
+                await page.keyboard.press('Shift+Tab');
+                await page.keyboard.press('Tab');
+                await expect(action).toBeFocused();
+                expect(await action.evaluate(element => {
+                    const style = getComputedStyle(element);
+                    return element.matches(':focus-visible')
+                        && ((style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== 'none');
+                })).toBe(true);
+                await expectUnobscuredAction(action);
+            });
+        }
+    });
+});

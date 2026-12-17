@@ -82,8 +82,8 @@
     @enderror
 
     {{-- Station Filter Bar (FINDING-P2-05) --}}
-    <div class="flex items-center justify-between card-surface bg-card border border-border rounded-2xl px-5 py-3 shadow-xs">
-        <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-3 card-surface bg-card border border-border rounded-2xl px-3 sm:px-5 py-3 shadow-xs">
+        <div class="flex flex-wrap items-center gap-2">
             <span class="material-symbols-rounded text-muted-foreground text-lg">tune</span>
             <span class="text-xs font-bold uppercase tracking-wider text-muted-foreground">Stasiun:</span>
         </div>

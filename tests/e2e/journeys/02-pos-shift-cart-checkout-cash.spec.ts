@@ -39,6 +39,7 @@ test.describe('Journey 02 — POS Shift, Barcode, Modifiers, Discount, Cash Chec
         await configModal.getByRole('checkbox', { name: /Extra Shot/i }).click();
         await configModal.getByRole('button', { name: /Tambah ke Pesanan/i }).click();
         await expect(configModal).toBeHidden();
+        await expect(kopiCard).toBeFocused();
 
         // 4. Focus search with F2 & search + add Tumbler Senja
         await page.keyboard.press('F2');
@@ -127,4 +128,3 @@ test.describe('Journey 02 — POS Shift, Barcode, Modifiers, Discount, Cash Chec
         assertCleanConsole();
     });
 });
-
