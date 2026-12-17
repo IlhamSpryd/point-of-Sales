@@ -1,5 +1,5 @@
 <!-- MOBILE & TABLET DRAWER / FLOATING TRIGGER -->
-<div class="lg:hidden" x-data="{ isMobileCartOpen: false }">
+<div class="md:hidden" x-data="{ isMobileCartOpen: false }">
     {{-- Floating Cart Summary Bar (Tampil di mobile saat keranjang tidak kosong) --}}
     @if(count($this->cartLines) > 0)
         <div class="fixed bottom-0 inset-x-0 z-40 bg-card/95 backdrop-blur-md border-t border-border px-4 py-3 shadow-lg flex items-center justify-between gap-3 select-none">
@@ -12,7 +12,7 @@
 
             <button type="button"
                 @click="$dispatch('open-drawer', 'pos-mobile-cart-drawer')"
-                class="px-4 py-2.5 bg-foreground hover:opacity-90 text-background font-medium text-xs rounded-xl shadow-sm active:scale-95 transition-all flex items-center gap-2">
+                class="min-h-11 shrink-0 px-4 py-2.5 bg-foreground hover:opacity-90 text-background font-medium text-xs rounded-xl shadow-sm active:scale-95 transition-all flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-ring">
                 <span class="material-symbols-rounded text-[20px]">shopping_bag</span>
                 <span>View Order</span>
                 <span class="bg-secondary text-foreground text-xs px-1.5 py-0.5 rounded font-sans tabular-nums font-semibold border border-border">

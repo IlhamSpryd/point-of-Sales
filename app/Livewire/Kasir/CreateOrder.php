@@ -282,6 +282,11 @@ class CreateOrder extends Component
             ])->find($this->selectingVariantProductId);
         }
 
-        return view('livewire.kasir.create-order', compact('selectingProduct', 'selectingVariantProduct', 'variantStocks'));
+        return view('livewire.kasir.create-order', [
+            'selectingProduct' => $selectingProduct,
+            'selectingVariantProduct' => $selectingVariantProduct,
+            'variantStocks' => $variantStocks,
+            'tablesEnabled' => $this->tablesFeatureEnabled,
+        ]);
     }
 }

@@ -172,7 +172,7 @@ class Wave11UiAndAssetOptimizationTest extends TestCase
         $this->assertLessThanOrEqual(135_000, filesize($appJsPath), 'Main app.js bundle must stay <= 135 KB');
 
         $echartsChunks = glob(public_path('build/assets/vendor-echarts-*.js')) ?: [];
-        $this->assertNotEmpty($echartsChunks);
-        $this->assertLessThanOrEqual(650_000, filesize($echartsChunks[0]), 'Tree-shaken ECharts vendor chunk must stay <= 650 KB');
+        $this->assertCount(1, $echartsChunks);
+        $this->assertLessThan(650_000, filesize($echartsChunks[0]), 'Tree-shaken ECharts vendor chunk must stay below 650 KB');
     }
 }

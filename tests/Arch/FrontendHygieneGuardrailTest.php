@@ -258,6 +258,30 @@ class FrontendHygieneGuardrailTest extends TestCase
         );
     }
 
+    /**
+     * Wave FE-1B: Forbid direct `isTablesEnabled` / `hasEntitlement` invocations inside
+     * Blade views so entitlement booleans are resolved server-side and passed as view data.
+     */
+    public function test_blade_views_do_not_invoke_tables_enabled_or_entitlement_checks_directly(): void
+    {
+        $violations = [];
+
+        foreach ($this->iterateBladeFiles() as $filePath) {
+            $contents = file_get_contents($filePath) ?: '';
+            $relative = str_replace($this->projectRoot.'/', '', $filePath);
+
+            if (preg_match('/->\s*(?:isTablesEnabled|hasEntitlement)\b|\b(?:isTablesEnabled|hasEntitlement)\s*\(/i', $contents) === 1) {
+                $violations[] = $relative;
+            }
+        }
+
+        $this->assertEmpty(
+            $violations,
+            "Direct `isTablesEnabled` or `hasEntitlement` calls are forbidden in Blade views (pass resolved boolean state from Livewire/controllers):\n"
+            .implode("\n", $violations)
+        );
+    }
+
     // ---------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------

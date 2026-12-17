@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import laravel from 'laravel-vite-plugin';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
     plugins: [
         laravel({
             input: ['resources/css/app.css', 'resources/js/app.js'],
@@ -10,30 +10,28 @@ export default defineConfig({
         }),
         tailwindcss(),
     ],
+    publicDir: command === 'build' ? 'public' : false,
+    experimental: {
+        renderBuiltUrl(filename, { type }) {
+            if (type === 'public') {
+                return `/${filename}`;
+            }
+        },
+    },
     build: {
+        copyPublicDir: false,
+        chunkSizeWarningLimit: 650,
         rollupOptions: {
             output: {
                 manualChunks(id) {
-                    if (id.includes('echarts/core')) {
-                        return 'vendor-echarts-a-core';
+                    if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) {
+                        return 'vendor-echarts';
                     }
-                    if (id.includes('echarts/lib/chart/')) {
-                        return 'vendor-echarts-b-charts';
-                    }
-                    if (id.includes('echarts/lib/component/')) {
-                        return 'vendor-echarts-c-components';
-                    }
-                    if (id.includes('echarts/lib/renderer/')) {
-                        return 'vendor-echarts-d-renderer';
-                    }
-                    if (id.includes('echarts')) {
-                        return 'vendor-echarts-e-other';
-                    }
-                    if (id.includes('gsap')) {
+                    if (id.includes('/node_modules/gsap/')) {
                         return 'vendor-gsap';
                     }
                 },
             },
         },
     },
-});
+}));

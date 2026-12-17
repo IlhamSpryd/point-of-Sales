@@ -2,7 +2,7 @@
  * Apeiron Systems — Professional Apache ECharts Dashboard Suite
  * Dark/Light auto-reactive, click-to-drilldown, and per-chart filtering.
  */
-import { loadEcharts } from './erpChart.js';
+import { loadEcharts } from './echartsLoader.js';
 
 const activeDashboardCharts = new Set();
 
@@ -271,6 +271,7 @@ export default function dashboardEcharts(config = {}) {
                 animationDuration: 320,
                 animationEasing: 'cubicOut',
                 tooltip: {
+                    className: 'echarts-tooltip',
                     trigger: 'axis',
                     backgroundColor: t.tooltipBg,
                     borderColor: t.tooltipBorder,
@@ -395,6 +396,7 @@ export default function dashboardEcharts(config = {}) {
                 textStyle: { fontFamily: t.fontFamily },
                 animationDuration: 320,
                 tooltip: {
+                    className: 'echarts-tooltip',
                     trigger: 'axis',
                     axisPointer: { type: 'shadow' },
                     backgroundColor: t.tooltipBg,
@@ -497,6 +499,7 @@ export default function dashboardEcharts(config = {}) {
                 textStyle: { fontFamily: t.fontFamily },
                 animationDuration: 320,
                 tooltip: {
+                    className: 'echarts-tooltip',
                     trigger: 'axis',
                     backgroundColor: t.tooltipBg,
                     borderColor: t.tooltipBorder,
@@ -631,6 +634,7 @@ export default function dashboardEcharts(config = {}) {
                 textStyle: { fontFamily: t.fontFamily },
                 animationDuration: 320,
                 tooltip: {
+                    className: 'echarts-tooltip',
                     trigger: 'axis',
                     axisPointer: { type: 'shadow' },
                     backgroundColor: t.tooltipBg,
@@ -719,6 +723,7 @@ export default function dashboardEcharts(config = {}) {
                 textStyle: { fontFamily: t.fontFamily },
                 animationDuration: 320,
                 tooltip: {
+                    className: 'echarts-tooltip',
                     position: 'top',
                     backgroundColor: t.tooltipBg,
                     borderColor: t.tooltipBorder,
@@ -759,6 +764,7 @@ export default function dashboardEcharts(config = {}) {
                     axisLabel: { color: t.mutedTextColor, fontFamily: t.fontFamily, fontSize: 11 },
                 },
                 visualMap: {
+                    type: 'continuous',
                     min: 0,
                     max: Math.max(10, maxVal),
                     calculable: false,

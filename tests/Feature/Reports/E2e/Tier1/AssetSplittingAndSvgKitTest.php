@@ -58,8 +58,10 @@ class AssetSplittingAndSvgKitTest extends BaseE2eReportTestCase
         $content = file_get_contents($erpChartPath);
         $this->assertNotFalse($content);
 
-        $this->assertStringContainsString("import('echarts/core')", $content, 'erpChart.js must dynamically import echarts/core.');
-        $this->assertStringContainsString('loadEcharts', $content, 'erpChart.js must define an async loadEcharts helper.');
+        $this->assertStringContainsString("import { loadEcharts } from './echartsLoader.js'", $content);
+        $loader = (string) file_get_contents(resource_path('js/components/echartsLoader.js'));
+        $this->assertStringContainsString("import('echarts/core')", $loader);
+        $this->assertStringNotContainsString('echarts/components', $loader);
     }
 
     /**

@@ -160,25 +160,25 @@
             <button class="min-h-[44px] h-11 px-1 rounded-md bg-primary text-primary-foreground text-xs text-center font-medium shadow-2xs transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer"
                 type="button"
                 @click="$dispatch('open-checkout-modal', { total: {{ (int) $this->totalAmount }}, method: 'cash' }); $dispatch('open-modal', 'checkout-payment')"
-                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $this->isTablesEnabled && !$tableId))>
+                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $tablesEnabled && !$tableId))>
                 Cash
             </button>
             <button class="min-h-[44px] h-11 px-1 rounded-md bg-card border border-border hover:bg-muted text-foreground text-xs text-center font-medium transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer"
                 type="button"
                 @click="$dispatch('open-checkout-modal', { total: {{ (int) $this->totalAmount }}, method: 'qris' }); $dispatch('open-modal', 'checkout-payment')"
-                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $this->isTablesEnabled && !$tableId))>
+                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $tablesEnabled && !$tableId))>
                 QRIS
             </button>
             <button class="min-h-[44px] h-11 px-1 rounded-md bg-card border border-border hover:bg-muted text-foreground text-xs text-center font-medium transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer"
                 type="button"
                 @click="$dispatch('open-checkout-modal', { total: {{ (int) $this->totalAmount }}, method: 'card' }); $dispatch('open-modal', 'checkout-payment')"
-                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $this->isTablesEnabled && !$tableId))>
+                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $tablesEnabled && !$tableId))>
                 Card
             </button>
             <button class="min-h-[44px] h-11 px-1 rounded-md bg-card border border-border hover:bg-muted text-foreground text-xs text-center font-medium transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer"
                 type="button"
                 @click="$dispatch('open-checkout-modal', { total: {{ (int) $this->totalAmount }}, method: 'store_credit' }); $dispatch('open-modal', 'checkout-payment')"
-                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $this->isTablesEnabled && !$tableId))>
+                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $tablesEnabled && !$tableId))>
                 Transfer
             </button>
         </div>
@@ -204,7 +204,7 @@
             <button wire:click.prevent="parkCurrentCart" id="btn-dispatch-kitchen"
                 wire:loading.attr="disabled" wire:target="parkCurrentCart"
                 class="w-full h-11 px-4 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground transition-all flex items-center justify-between shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                @disabled(count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $this->isTablesEnabled && !$tableId))>
+                @disabled(count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $tablesEnabled && !$tableId))>
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-rounded text-lg">restaurant</span>
                     <span class="text-sm font-medium">Kirim ke Dapur (KDS)</span>
@@ -236,7 +236,7 @@
                 wire:loading.class.add="pointer-events-none"
                 aria-label="Pay pending QR order (F4)"
                 class="w-full h-11 px-4 rounded-lg bg-foreground hover:opacity-90 text-background transition-all flex items-center justify-between shadow-sm disabled:bg-muted disabled:text-muted-foreground disabled:border disabled:border-border disabled:opacity-75 disabled:cursor-not-allowed"
-                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $this->isTablesEnabled && !$tableId))>
+                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $tablesEnabled && !$tableId))>
                 <div class="flex items-center gap-2">
                     <span wire:loading wire:target="submitOrder" class="h-4 w-4 animate-spin rounded-full border-2 border-current/30 border-t-current"></span>
                     <span wire:loading.remove wire:target="submitOrder" class="text-sm font-medium">Pay Now</span>
@@ -253,7 +253,7 @@
                 aria-haspopup="dialog" aria-controls="checkout-payment"
                 class="w-full h-11 px-4 rounded-lg bg-foreground hover:opacity-90 text-background transition-all flex items-center justify-between shadow-sm disabled:bg-muted disabled:text-muted-foreground disabled:border disabled:border-border disabled:opacity-75 disabled:cursor-not-allowed"
                 @click="$dispatch('open-checkout-modal', { total: {{ (int) $this->totalAmount }} }); $dispatch('open-modal', 'checkout-payment')"
-                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $this->isTablesEnabled && !$tableId))>
+                @disabled(!$this->canCheckout || count($this->cartLines) === 0 || !$orderType || ($orderType === 'dine_in' && $tablesEnabled && !$tableId))>
                 <div class="flex items-center gap-2">
                     <span class="text-sm font-medium">Pay Now</span>
                     <span class="px-1.5 py-0.5 rounded bg-background/20 text-xs tabular-nums uppercase">F4</span>

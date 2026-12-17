@@ -1,5 +1,5 @@
 <!-- Persistent Full-Height Cart & Checkout Summary (380px) -->
-<aside class="w-[360px] xl:w-[380px] shrink-0 flex flex-col h-full bg-card rounded-2xl p-3.5 lg:p-4 shadow-sm border border-border select-none overflow-hidden">
+<aside class="hidden md:flex w-[360px] xl:w-[380px] shrink-0 flex-col h-full bg-card rounded-2xl p-3.5 lg:p-4 shadow-sm border border-border select-none overflow-hidden">
     <!-- Cart Header: Current Order, Counter, Mode, Reset -->
     <div class="flex items-center justify-between pb-2.5 border-b border-border mb-2 shrink-0">
         <h2 class="text-sm font-semibold text-foreground">Current Order</h2>
